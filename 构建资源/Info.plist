@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>流量看板</string>
-  <key>CFBundleDisplayName</key><string>流量看板</string>
+  <key>CFBundleName</key><string>流光拾账</string>
+  <key>CFBundleDisplayName</key><string>流光拾账</string>
   <key>CFBundleIdentifier</key><string>com.trafficboard.app</string>
   <key>CFBundleVersion</key><string>0.9.64</string>
   <key>CFBundleShortVersionString</key><string>0.9.64</string>

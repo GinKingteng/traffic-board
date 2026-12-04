@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-流量看板 - macOS 本地流量监控
+流光拾账 - macOS 本地流量监控
 
 只用系统自带的 /usr/bin/python3 + nettop + netstat，零第三方依赖。
 数据统一放在 ~/Library/Application Support/流量看板/（本 App 专属目录），
@@ -1372,6 +1372,7 @@ RESIDENT_CATALOG = {
     "Keynote Creator Studio": ("创作工具", "演示文稿"),
     "Numbers Creator Studio": ("创作工具", "电子表格"),
     "Pages Creator Studio": ("创作工具", "排版文稿"),
+    "流光拾账": ("其他工具", "就是这个应用自己"),
     "流量看板": ("其他工具", "就是这个应用自己"),
 }
 
@@ -2189,12 +2190,12 @@ CANON = [
     ("microsoft", "Microsoft"), ("office", "Microsoft"),
     ("leigod", "雷神加速器"), ("hedge.group", "刺猬VPN 残留助手"),
     ("wechat", "微信"), ("xinwechat", "微信"), ("qq", "QQ"),
-    ("trafficboard", "流量看板"), ("流量看板", "流量看板"),
-    ("liuliangkanban", "流量看板"),
+    ("trafficboard", "流光拾账"), ("liuliangkanban", "流光拾账"),
+    ("流光拾账", "流光拾账"), ("流量看板", "流光拾账"),
 ]
 
 # 这些软件即便出现残留，也不在看板里提供「停止」：停了会断网 / 自杀 / 影响输入外设
-PROTECT_NAME = ("流量看板", "Clash Verge 代理", "Google Chrome", "WPS Office",
+PROTECT_NAME = ("流光拾账", "流量看板", "Clash Verge 代理", "Google Chrome", "WPS Office",
                 "搜狗输入法", "Logi Options+", "雷神加速器", "WorkBuddy")
 # 服务级保护用精确 label，避免误伤正在使用的代理、输入法与外设驱动
 SVC_PROTECT_LABELS = {
@@ -3115,7 +3116,7 @@ APP_INFO = {
     "com.weaver.e-mobile": ("泛微 e-mobile，企业 OA 移动办公客户端", "办公"),
     "me.vkr.fg": ("浮引，剪贴板与悬浮引用小工具", "效率"),
     "netdcy.FlowVision": ("菜单栏实时显示网络上下行速率", "监控"),
-    "com.trafficboard.app": ("流量看板，本机流量统计工具（就是它自己）", "监控"),
+    "com.trafficboard.app": ("流光拾账，本机流量统计工具（就是它自己）", "监控"),
     "com.apple.iWork.Pages": ("苹果 Pages，写文档", "办公"),
     "com.apple.iWork.Numbers": ("苹果 Numbers，做表格", "办公"),
     "com.apple.iWork.Keynote": ("苹果 Keynote，做演示文稿", "办公"),
@@ -3490,7 +3491,7 @@ _FAILS = {}
 PHONE_HTML = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>文件互传 · 流量看板</title>
+<title>文件互传 · 流光拾账</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:16px 14px 32px;background:#f5f7fb;color:#20293a;
@@ -3528,7 +3529,7 @@ input[type=file]{display:none}
 .foot{font-size:12px;color:#8b97ab;text-align:center;margin-top:18px;line-height:1.8}
 </style></head><body>
 <h1>文件互传</h1>
-<div class="sub">流量看板 · 同一 WiFi · 无需安装 App</div>
+<div class="sub">流光拾账 · 同一 WiFi · 无需安装 App</div>
 
 <div class="card">
   <h2>传到电脑</h2>

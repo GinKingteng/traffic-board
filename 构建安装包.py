@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""流量看板 · 从持久源码重建 App 与可携带 DMG。
+"""流光拾账 · 从持久源码重建 App 与可携带 DMG。
 
 源码统一放在 ~/Library/Application Support/流量看板/构建资源/，
 不再放在 /tmp —— macOS 会隔夜清理 /tmp，构建脚本和源码缓存曾经一起消失。
@@ -24,14 +24,14 @@ from pathlib import Path
 HOME = str(Path.home())
 SUPPORT = os.path.join(HOME, "Library", "Application Support", "流量看板")
 BASE = os.path.join(SUPPORT, "构建资源")
-APP = "/Applications/流量看板.app"
+APP = "/Applications/流光拾账.app"
 CONTENTS = os.path.join(APP, "Contents")
 RES = os.path.join(CONTENTS, "Resources")
 MACOS = os.path.join(CONTENTS, "MacOS")
-DMG = os.path.join(HOME, "Desktop", "流量看板-安装包.dmg")
+DMG = os.path.join(HOME, "Desktop", "流光拾账-安装包.dmg")
 STAGE = os.path.join(SUPPORT, "构建临时")
 BACKUP = os.path.join(SUPPORT, "构建回滚")
-OLD_APP = os.path.join(BACKUP, "流量看板.app")
+OLD_APP = os.path.join(BACKUP, "流光拾账.app")
 VERSION_FILE = os.path.join(BASE, "VERSION")
 NEW_DMG = DMG + ".building.dmg"
 
@@ -195,7 +195,7 @@ def build_bundle(exe):
 def build_dmg():
     shutil.rmtree(STAGE, ignore_errors=True)
     os.makedirs(STAGE)
-    shutil.copytree(APP, os.path.join(STAGE, "流量看板.app"), symlinks=True)
+    shutil.copytree(APP, os.path.join(STAGE, "流光拾账.app"), symlinks=True)
     os.symlink("/Applications", os.path.join(STAGE, "Applications"))
     for n in ("安装说明.txt", "卸载.command", "为Intel电脑编译.command"):
         dst = os.path.join(STAGE, n)
@@ -204,7 +204,7 @@ def build_dmg():
             os.chmod(dst, 0o755)
     if os.path.exists(NEW_DMG):
         os.remove(NEW_DMG)
-    r = run(["/usr/bin/hdiutil", "create", "-volname", "流量看板",
+    r = run(["/usr/bin/hdiutil", "create", "-volname", "流光拾账",
              "-srcfolder", STAGE, "-ov", "-format", "UDZO", NEW_DMG], timeout=300)
     if not r or r.returncode != 0 or not os.path.exists(NEW_DMG):
         if os.path.exists(NEW_DMG):
@@ -216,12 +216,12 @@ def build_dmg():
 
 
 def restart_client():
-    run(["/usr/bin/pkill", "-f", "流量看板.app/Contents/MacOS/TrafficBoard"])
+    run(["/usr/bin/pkill", "-f", "流光拾账.app/Contents/MacOS/TrafficBoard"])
     time.sleep(1)
     r = run(["/usr/bin/pgrep", "-f", "Contents/MacOS/TrafficBoard"])
     if r and [x for x in (r.stdout or "").split() if x.isdigit()]:
         run(["/usr/bin/pkill", "-9", "-f",
-             "流量看板.app/Contents/MacOS/TrafficBoard"])
+             "流光拾账.app/Contents/MacOS/TrafficBoard"])
         time.sleep(1)
     for _ in range(3):
         run(["/usr/bin/open", "-a", APP])

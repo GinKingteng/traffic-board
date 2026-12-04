@@ -14,7 +14,7 @@ let kHTML = kSupport + "/看板.html"
 let kPlist = kHome + "/Library/LaunchAgents/" + kLabel + ".plist"
 let kOffFlag = kSupport + "/autostart-off"
 // v2.6 文件互传：共享目录放在「下载」里，访达一眼能看到；状态文件供 App 与服务端同步
-let kShareDir = kHome + "/Downloads/流量看板-互传"
+let kShareDir = kHome + "/Downloads/流光拾账-互传"
 let kShareState = kSupport + "/文件互传状态.json"
 // v2.6.7：「移除 / 清空」只改这份清单，绝不移动、重命名、删除共享文件夹里的文件。
 // Mac 端与 Python HTTP 服务共用同一份 JSON，字段与键规则必须保持一致。
@@ -227,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         main.addItem(appItem)
         let appMenu = NSMenu()
         // 故意不放「退出」项：⌘Q 不生效，退出只能走设置页或菜单栏右键
-        appMenu.addItem(withTitle: "关于流量看板",
+        appMenu.addItem(withTitle: "关于流光拾账",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         appItem.submenu = appMenu
@@ -252,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
             if let img = NSImage(systemSymbolName: "arrow.up.arrow.down.circle.fill",
-                                 accessibilityDescription: "流量看板") {
+                                 accessibilityDescription: "流光拾账") {
                 img.isTemplate = true
                 btn.image = img
             } else {
@@ -260,14 +260,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             // 0.9.63：左键直接开面板，不再先弹一层菜单。状态、开关、维护入口
             // 全部搬进「设置」页；右键只留退出，守住「关窗不退出」这条约定。
-            btn.toolTip = "流量看板 · 点击打开看板，右键退出"
+            btn.toolTip = "流光拾账 · 点击打开看板，右键退出"
             btn.title = " 读取中"
             btn.target = self
             btn.action = #selector(statusBarClicked(_:))
             btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         statusMenu = NSMenu()
-        let quit = NSMenuItem(title: "退出流量看板（停止记录）",
+        let quit = NSMenuItem(title: "退出流光拾账（停止记录）",
                               action: #selector(quitApp), keyEquivalent: "")
         quit.target = self
         statusMenu.addItem(quit)
@@ -288,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window = NSWindow(contentRect: rect,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "流量看板"
+        window.title = "流光拾账"
         window.minSize = NSSize(width: 800, height: 560)
         window.isReleasedWhenClosed = false
         window.center()
@@ -382,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let first = parts.first, !first.isEmpty {
             statusItem.button?.title = " " + String(first)
         } else {
-            statusItem.button?.title = " 流量看板"
+            statusItem.button?.title = " 流光拾账"
         }
     }
 

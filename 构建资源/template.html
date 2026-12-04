@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>流量看板</title>
+<title>流光拾账</title>
 <style>
 :root{
   --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --ink2:#3d4759; --muted:#8792a6;
@@ -644,7 +644,7 @@ body.noscroll{overflow:hidden}
         </svg>
       </div>
       <div>
-        <h1>流量看板</h1>
+        <h1>流光拾账</h1>
         <p>总共用了多少 · 分别是谁用的</p>
       </div>
     </div>
@@ -818,7 +818,7 @@ body.noscroll{overflow:hidden}
       <div class="quick" style="margin-top:10px">
         <button class="sbtn" id="btnToggleShare">文件互传：读取中</button>
         <button class="sbtn" id="btnToggleAuto">开机自启：读取中</button>
-        <button class="sbtn quit" id="btnQuit">退出流量看板（停止记录）</button>
+        <button class="sbtn quit" id="btnQuit">退出流光拾账（停止记录）</button>
       </div>
     </section>
 
@@ -901,7 +901,7 @@ body.noscroll{overflow:hidden}
   </div>
 
   <footer>
-    流量看板 · 数据只保存在这台电脑，不联网、不上报、不记录访问内容；进程数据只在本机读取，关窗后不保留<br>
+    流光拾账 · 数据只保存在这台电脑，不联网、不上报、不记录访问内容；进程数据只在本机读取，关窗后不保留<br>
     要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」<br>
     测试版 · 数据只保存在这台电脑
   </footer>
@@ -1152,7 +1152,7 @@ function renderStatus(){
   const r = DATA.runtime || {};
   const items = [
     {ok:!!r.appInstalled, t:"客户端已安装", d:r.appInstalled ? "已安装 · 菜单栏常驻运行" : "未安装 · 请拖入应用程序文件夹"},
-    {ok:!!r.daemon, t:"记录状态", d:r.daemon ? "客户端运行中 · 每 20 秒采集一次" : "未运行 · 打开流量看板即开始"},
+    {ok:!!r.daemon, t:"记录状态", d:r.daemon ? "客户端运行中 · 每 20 秒采集一次" : "未运行 · 打开流光拾账即开始"},
     {ok:!!r.launchd, t:"开机自启", d:r.launchd ? "已注册 · 登录自动运行" : (r.plistExists ? "配置已写好 · 下次登录生效" : "双击 App 自动配置")},
     {ok:true, t:"版本与数据", d:"v" + (r.version || "1.0") + " · 已记录 " + DATA.days.filter(x => x.total > 0).length + " 天"},
   ];
@@ -1386,7 +1386,7 @@ function tbCall(action, params){
         : {ok:true, power:d.power, services:d.services, msg:"预览模式，未改动系统设置"}), 60);
       return;
     }
-    reject({ok:false, msg:"进程数据需要在「流量看板」客户端里查看（当前是浏览器预览）"});
+    reject({ok:false, msg:"进程数据需要在「流光拾账」客户端里查看（当前是浏览器预览）"});
   });
 }
 function esc(s){
@@ -1761,7 +1761,7 @@ function renderShare(r){
   }
   $("#shareURL").textContent = r.running ? r.url : "开启后显示地址和二维码";
   $("#shareToken").textContent = r.running
-    ? "口令已包含在二维码里 · 端口 " + (r.port || "—") + " · 共享目录：下载 / 流量看板-互传"
+    ? "口令已包含在二维码里 · 端口 " + (r.port || "—") + " · 共享目录：下载 / 流光拾账-互传"
     : "默认不开启，不会占用端口，也不会留后台进程";
   const t = $("#btnShareToggle");
   t.textContent = r.running ? "关闭文件互传" : "开启文件互传";
@@ -1840,7 +1840,7 @@ $("#btnToggleShare").onclick = () => {
   }).catch(() => toast("需要在客户端里使用", true));
 };
 $("#btnQuit").onclick = () => {
-  askConfirm("退出流量看板会停止记录。关掉窗口不算退出，只有这里才真正退出。")
+  askConfirm("退出流光拾账会停止记录。关掉窗口不算退出，只有这里才真正退出。")
     .then(yes => { if(!yes) return null; return tbCall("quitAppAction", {}); })
     .catch(() => {});
 };
@@ -1891,7 +1891,7 @@ $("#btnShareRestart").onclick = () => {
 $("#btnShareClear").onclick = () => {
   const n = $("#shareList").querySelectorAll(".srow").length;
   if(!n){ toast("共享列表已经是空的"); return; }
-  askConfirm("把列表里的 " + n + " 个文件从共享列表移除？\n\n文件会原样留在「下载 / 流量看板-互传」，不会删除、不会移动；随时可在标题旁的小链接里恢复。")
+  askConfirm("把列表里的 " + n + " 个文件从共享列表移除？\n\n文件会原样留在「下载 / 流光拾账-互传」，不会删除、不会移动；随时可在标题旁的小链接里恢复。")
     .then(yes => { if(!yes) return null; return tbCall("fileShareClear", {}); })
     .then(r => { if(!r) return; toast(r.msg || "已清空", !r.ok); loadShare(); })
     .catch(e => toast((e && e.msg) || "操作失败", true));
