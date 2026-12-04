@@ -1,0 +1,1081 @@
+import Cocoa
+import WebKit
+import Darwin
+import CoreImage
+import ImageIO
+import CoreGraphics
+
+let kVersion = "0.9.64"
+let kLabel = "com.liuliangkanban.app"
+let kHome = NSHomeDirectory()
+let kSupport = kHome + "/Library/Application Support/流量看板"
+let kDB = kSupport + "/流量记录.db"
+let kHTML = kSupport + "/看板.html"
+let kPlist = kHome + "/Library/LaunchAgents/" + kLabel + ".plist"
+let kOffFlag = kSupport + "/autostart-off"
+// v2.6 文件互传：共享目录放在「下载」里，访达一眼能看到；状态文件供 App 与服务端同步
+let kShareDir = kHome + "/Downloads/流量看板-互传"
+let kShareState = kSupport + "/文件互传状态.json"
+// v2.6.7：「移除 / 清空」只改这份清单，绝不移动、重命名、删除共享文件夹里的文件。
+// Mac 端与 Python HTTP 服务共用同一份 JSON，字段与键规则必须保持一致。
+let kShareHidden = kSupport + "/不显示清单.json"
+// v2.6.4 按需放行：本 App 临时收起的后台服务清单
+let kManaged = kSupport + "/按需放行.json"
+
+// 0.9.62：共享文件缩略图。ImageIO 直接读原图生成小图，HEIC / JPG / PNG 都支持，
+// 不用 QuickLook 的异步回调、不 spawn 外部命令。缓存按「名字+大小+修改时间」，
+// 文件换了自然会重新生成；写进 App 数据目录，网页用相对路径就能读到。
+let kShareThumbDir = kSupport + "/文件缩略图"
+private let kThumbRelDir = "文件缩略图"
+private let kThumbExts: Set<String> = [
+    "jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "webp", "bmp"]
+
+private func thumbKey(_ name: String, _ size: Int64, _ mtime: Int64) -> String {
+    var h: UInt64 = 0xcbf29ce484222325
+    for b in "\(name)|\(size)|\(mtime)".utf8 {
+        h = (h ^ UInt64(b)) &* 0x100000001b3
+    }
+    return String(format: "%016llx", h)
+}
+
+private func thumbRelPath(_ name: String, _ size: Int64, _ mtime: Int64) -> String? {
+    guard kThumbExts.contains((name as NSString).pathExtension.lowercased()) else { return nil }
+    return kThumbRelDir + "/" + thumbKey(name, size, mtime) + ".jpg"
+}
+
+/// 生成一张缩略图，已有缓存直接返回。只在后台队列调用，不占主线程。
+private func makeShareThumb(name: String, fullPath: String,
+                            size: Int64, mtime: Int64) -> String? {
+    guard let rel = thumbRelPath(name, size, mtime) else { return nil }
+    let dest = (kSupport as NSString).appendingPathComponent(rel)
+    if FileManager.default.fileExists(atPath: dest) { return rel }
+    try? FileManager.default.createDirectory(atPath: kShareThumbDir,
+                                             withIntermediateDirectories: true)
+    guard let src = CGImageSourceCreateWithURL(
+            URL(fileURLWithPath: fullPath) as CFURL, nil) else { return nil }
+    let opts: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceThumbnailMaxPixelSize: 128,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true
+    ]
+    guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+        return nil
+    }
+    let rep = NSBitmapImageRep(cgImage: cg)
+    guard let data = rep.representation(using: .jpeg,
+                                        properties: [.compressionFactor: 0.72]) else { return nil }
+    try? data.write(to: URL(fileURLWithPath: dest), options: .atomic)
+    return FileManager.default.fileExists(atPath: dest) ? rel : nil
+}
+
+// 0.9.6：中文右键菜单。WKWebView 在 macOS 上没有公开的自定义右键委托方法
+// （contextMenuItemsForElement 只属于旧 WebView），但右键菜单打开前一定会
+// 经过 willOpenMenu —— 在这里把英文默认菜单整体换成中文精简版：
+// 拷贝/全选走 responder chain（target 为 nil，送达 WebKit 内部文本视图），
+// 刷新直接指回自身；不再出现 Look Up / Translate / Speech 等英文项。
+final class BoardWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        menu.removeAllItems()
+        let copyItem = NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+        copyItem.target = nil
+        let allItem = NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
+        allItem.target = nil
+        let reloadItem = NSMenuItem(title: "刷新", action: #selector(BoardWebView.boardReload), keyEquivalent: "")
+        reloadItem.target = self
+        menu.addItem(copyItem)
+        menu.addItem(allItem)
+        menu.addItem(.separator())
+        menu.addItem(reloadItem)
+    }
+
+    @objc func boardReload() { reload() }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+    var statusItem: NSStatusItem!
+    var window: NSWindow!
+    var webView: WKWebView!
+    var timer: Timer?
+    var tickCount = 0
+    // 当前停在哪个标签页；每次重载看板都要把它带回去
+    var currentTab = "traffic"
+    // 0.9.60：停在软件监控页时攒下的重载，等离开这一页再补，别打断正在看的位置
+    var pendingReload = false
+    // 0.9.64：一次采样还没跑完时，别被「窗口刚露出来」再叠一次
+    var isRefreshing = false
+    var refreshStartedAt = Date.distantPast
+    // 0.9.63：左键直接开面板，右键只留一个退出口；状态与开关都搬进「设置」页
+    var statusMenu: NSMenu!
+    // 由 App 自己拉起的常驻子进程；退出时一定停掉，不留后台服务
+    var shareProc: Process?
+    var shareURL = ""
+    var shareToken = ""
+    var sharePort = 0
+    let worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
+    // 动作单独一条队列：系统授权窗口可能要等用户输密码，不能挡住 20 秒采样
+    let actionQueue = DispatchQueue(label: "com.liuliangkanban.actions", qos: .userInitiated)
+    // 自动放行单独一条队列：绝不能被「等用户输入管理员密码」的电源操作挡住
+    let releaseQueue = DispatchQueue(label: "com.liuliangkanban.release", qos: .userInitiated)
+    var launchObserver: NSObjectProtocol?
+    var appWatcher: Timer?
+    var lastAppSet: Set<String> = []
+
+    var res: String { Bundle.main.resourcePath ?? "" }
+    var script: String { res + "/monitor.py" }
+    var exePath: String { Bundle.main.bundlePath + "/Contents/MacOS/TrafficBoard" }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
+        setupStatusItem()
+        setupWindow()
+        // 0.9.64：窗口整晚关着、或者被挪到别的桌面时，页面会停在几小时前。
+        // 只要它重新露出来 / 被点中，就先看数据旧不旧，旧了立刻补采一次。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(boardBecameActive),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(boardBecameActive),
+            name: NSWindow.didBecomeKeyNotification, object: window)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(boardBecameActive),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        writeAutostartPlist()
+        reapOrphanShare()   // 上次强退可能留下占端口的互传子进程
+        // 上次若是强退 / 崩溃，可能留下「服务被收起、看板却不在了」的半残状态。
+        // 启动先把上次代管的全部放回；正常退出时清单本就是空的，这里是空操作。
+        releaseQueue.async { _ = self.runAction("restoreManaged", payload: [:]) }
+        setupReleaseWatchers()
+        refresh()
+        timer = Timer.scheduledTimer(timeInterval: 20, target: self,
+                                     selector: #selector(tick),
+                                     userInfo: nil, repeats: true)
+        // 启动只驻留菜单栏，不自动弹窗口；点菜单栏图标才打开
+    }
+
+    // MARK: - v2.6.4 按需放行
+    // 用户自己双击软件图标时，把它被「收工」临时收起的后台服务立刻放回：
+    // 不弹密码、不用提前报备、不用手动点「恢复服务」。
+    private func hasManagedItems() -> Bool {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: kManaged)),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let items = o["items"] as? [Any] else { return false }
+        return !items.isEmpty
+    }
+
+    private func currentAppSet() -> Set<String> {
+        Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+    }
+
+    private func releaseNow(payload: [String: Any]) {
+        releaseQueue.async {
+            _ = self.runAction("releaseServices", payload: payload)
+        }
+    }
+
+    private func setupReleaseWatchers() {
+        // ① 系统一广播「有 App 启动」就立刻放行。不依赖 userInfo 的键名，
+        //    由 Python 用 lsappinfo / pgrep 自己判断是哪个软件启动了。
+        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            if self.hasManagedItems() { self.releaseNow(payload: [:]) }
+        }
+        // ② 命令行启动 / 通知漏掉的兜底：4 秒比对一次运行中的 App 集合，
+        //    只有集合变化且确实有代管服务时才起一次 Python，平时零开销。
+        lastAppSet = currentAppSet()
+        appWatcher = Timer.scheduledTimer(withTimeInterval: 4,
+                                          repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let now = self.currentAppSet()
+            if now != self.lastAppSet {
+                self.lastAppSet = now
+                if self.hasManagedItems() { self.releaseNow(payload: [:]) }
+            }
+        }
+    }
+
+    // 关掉窗口不退出：菜单栏图标继续在，采集继续跑
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        appWatcher?.invalidate()
+        if let obs = launchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        stopShare()
+        // 退出（任何一条路径，含注销/关机）= 把代理的进程识别开关还原成看板进来时的样子
+        _ = runOnce("stop")
+        // 退出看板就把临时收起的服务全部放回：
+        // 绝不留「看板已经不在了、服务却还是停的」这种半残状态。
+        _ = runAction("restoreManaged", payload: [:])
+    }
+
+    // 退出入口在「设置」页或菜单栏右键；系统关机、卸载脚本发的终止事件仍正常放行
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        return .terminateNow
+    }
+
+    // MARK: - 最小主菜单（只留关窗；没有「退出」项，⌘Q 不会退出）
+    func setupMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        // 故意不放「退出」项：⌘Q 不生效，退出只能走设置页或菜单栏右键
+        appMenu.addItem(withTitle: "关于流量看板",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                        keyEquivalent: "")
+        appItem.submenu = appMenu
+
+        let winItem = NSMenuItem()
+        main.addItem(winItem)
+        let winMenu = NSMenu(title: "窗口")
+        winMenu.addItem(withTitle: "关闭窗口",
+                        action: #selector(NSWindow.performClose(_:)),
+                        keyEquivalent: "w")
+        winMenu.addItem(withTitle: "打开看板窗口",
+                        action: #selector(showWindow), keyEquivalent: "o")
+        winMenu.items.last?.target = self
+        winItem.submenu = winMenu
+
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = winMenu
+    }
+
+    // MARK: - 菜单栏
+    func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let btn = statusItem.button {
+            if let img = NSImage(systemSymbolName: "arrow.up.arrow.down.circle.fill",
+                                 accessibilityDescription: "流量看板") {
+                img.isTemplate = true
+                btn.image = img
+            } else {
+                btn.title = "⇅"
+            }
+            // 0.9.63：左键直接开面板，不再先弹一层菜单。状态、开关、维护入口
+            // 全部搬进「设置」页；右键只留退出，守住「关窗不退出」这条约定。
+            btn.toolTip = "流量看板 · 点击打开看板，右键退出"
+            btn.title = " 读取中"
+            btn.target = self
+            btn.action = #selector(statusBarClicked(_:))
+            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        statusMenu = NSMenu()
+        let quit = NSMenuItem(title: "退出流量看板（停止记录）",
+                              action: #selector(quitApp), keyEquivalent: "")
+        quit.target = self
+        statusMenu.addItem(quit)
+    }
+
+    @objc func statusBarClicked(_ sender: Any) {
+        guard let btn = statusItem.button else { return }
+        if let e = NSApp.currentEvent, e.type == .rightMouseUp {
+            NSMenu.popUpContextMenu(statusMenu, with: e, for: btn)
+        } else {
+            showWindow()
+        }
+    }
+
+    // MARK: - 原生窗口（WKWebView 嵌在 AppKit 窗口里，不是浏览器标签页）
+    func setupWindow() {
+        let rect = NSRect(x: 0, y: 0, width: 1180, height: 900)
+        window = NSWindow(contentRect: rect,
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "流量看板"
+        window.minSize = NSSize(width: 800, height: 560)
+        window.isReleasedWhenClosed = false
+        window.center()
+        // v2.5：注册网页 → 原生的消息桥，让看板按钮能调用本机白名单动作
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "tbBridge")
+        // 0.9.6：右键菜单中文。WKWebView 在 macOS 上没有提供自定义右键菜单的
+        // 公开委托方法（contextMenuItemsForElement 只存在于旧 WebView），但右键
+        // 菜单打开前一定会经过 willOpenMenu —— 在这里把英文默认菜单整体换成中文精简版。
+        webView = BoardWebView(frame: NSRect(x: 0, y: 0, width: rect.width, height: rect.height),
+                               configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        window.contentView = webView
+    }
+
+    // 正常软件的入口：界面不显示裸路径，想找数据由菜单在访达里定位
+    @objc func openDataFolder() {
+        if FileManager.default.fileExists(atPath: kDB) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: kDB)])
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: kSupport))
+        }
+    }
+
+    @objc func showWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        loadHTML()
+        // 0.9.64：先把旧页面换上去，但立刻检查它是不是几小时前的；
+        // 是就当场补采，采完再重载，不让「菜单栏是今天、窗口是昨天」挂在那儿。
+        refreshIfStale()
+        // 窗口刚立起来时 occlusion 状态可能还没更新，半秒后再看一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.refreshIfStale()
+        }
+    }
+
+    func loadHTML() {
+        guard FileManager.default.fileExists(atPath: kHTML) else { return }
+        let url = URL(fileURLWithPath: kHTML)
+        // 采集每 60 秒会重载一次页面。把当前标签放在 URL fragment 上，
+        // 网页启动时读 location.hash 恢复，就不会被拽回看板首页。
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        comps?.fragment = currentTab
+        let page = comps?.url ?? url
+        webView.loadFileURL(page, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    // MARK: - 采集：由 App 自己的定时器驱动，退出即停止，没有隐藏守护进程
+    @objc func tick() {
+        refresh()
+        // ③ 最后一层兜底：任何漏掉的信号，20 秒内一定补上
+        if hasManagedItems() { releaseNow(payload: [:]) }
+    }
+    @objc func refreshFromMenu() { refresh(force: true) }
+
+    // 采样每 20 秒一次；但页面只在窗口可见时每 3 次采样（约 60 秒）重载一次，
+    // 避免加密采集后网页频繁刷新，打断正在看的标签页 / 滚动位置 / 展开的明细。
+    // 0.9：把「现在有哪些 App 在跑、哪个在前台、它们的中文名」交给采集器。
+    // 这样 nettop 的 pid 能归回用户装的软件，而不是甩一个截断进程名。
+    private func appContextSnapshot() -> [String: Any] {
+        let ws = NSWorkspace.shared
+        var apps: [String: [String: Any]] = [:]
+        var bundles: [String] = []
+        var names: [String: String] = [:]
+        for app in ws.runningApplications {
+            let pid = String(app.processIdentifier)
+            let bundle = app.bundleIdentifier ?? ""
+            let name = app.localizedName ?? ""
+            apps[pid] = ["name": name, "bundle": bundle,
+                         "path": app.bundleURL?.path ?? "",
+                         "policy": app.activationPolicy.rawValue]
+            if !bundle.isEmpty {
+                bundles.append(bundle)
+                if !name.isEmpty { names[bundle] = name }
+            }
+        }
+        return ["frontPid": ws.frontmostApplication?.processIdentifier ?? 0,
+                "apps": apps, "bundles": bundles, "names": names]
+    }
+
+    private func writeAppContext(_ ctx: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ctx, options: []) else { return }
+        let p = kSupport + "/应用上下文.json"
+        try? data.write(to: URL(fileURLWithPath: p), options: .atomic)
+    }
+
+    // 0.9.61：菜单栏标题只认 brief 给的那一个数，不在别处另算一遍
+    private func applyBrief(_ s: String) {
+        let parts = s.split(separator: "|", omittingEmptySubsequences: false)
+        if let first = parts.first, !first.isEmpty {
+            statusItem.button?.title = " " + String(first)
+        } else {
+            statusItem.button?.title = " 流量看板"
+        }
+    }
+
+    // 0.9.64：看板 HTML 多久没重写了。窗口关一夜，它就是几小时前的。
+    private func htmlAge() -> TimeInterval {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: kHTML),
+              let d = a[.modificationDate] as? Date else { return 86400 }
+        return -d.timeIntervalSinceNow
+    }
+
+    @objc func boardBecameActive() { refreshIfStale() }
+
+    // 只在「确实旧了」的时候补采：露一次面就采一次太费，20 秒的定时器本来也在跑。
+    private func refreshIfStale() {
+        guard window.isVisible, window.occlusionState.contains(.visible),
+              !isRefreshing, htmlAge() > 90 else { return }
+        refresh(force: true)
+    }
+
+    func refresh(force: Bool = false) {
+        // 上一次采样还没回来就别叠（超过 30 秒视为卡住，放行一次重试）
+        if isRefreshing && Date().timeIntervalSince(refreshStartedAt) < 30 {
+            // 被挡掉的这次如果是「现在就要」，记一笔，等这次采完补重载
+            if force { pendingReload = true }
+            return
+        }
+        isRefreshing = true
+        refreshStartedAt = Date()
+        let ctx = appContextSnapshot()
+        warmShareThumbs()   // 0.9.62：缩略图在后台备好，网页只读缓存
+        worker.async {
+            self.writeAppContext(ctx)
+            // 0.9.61：brief 现在只读一份概览文件，毫秒级。先刷一次标题，采样再慢
+            // 也不会把菜单栏数字卡在几小时前的旧值上。
+            let early = self.runOnce("brief")
+            DispatchQueue.main.async { self.applyBrief(early) }
+            _ = self.runOnce("sample")
+            // sample 重写看板 HTML 的同时写下同一份概览；标题和窗口在这里一起更新，
+            // 两个显示拿到的是同一批数据。
+            let brief = self.runOnce("brief")
+            DispatchQueue.main.async {
+                self.isRefreshing = false
+                self.tickCount += 1
+                // 0.9.60：软件监控页是独立滚动容器，整页重载会把它拽回顶部、
+                // 还会收起展开的自启分组。停留期间只攒一笔、不重载；进程 / 自启 /
+                // 互传本来由网页每 10 秒走消息桥自己刷新，数据不会因此变旧。
+                // 离开这一页后下一次采样立刻补上重载，看板数据照样更新。
+                if force {
+                    self.loadHTML()
+                    self.pendingReload = false
+                } else if self.window.isVisible {
+                    if self.tickCount % 3 == 0 {
+                        if self.currentTab == "resident" {
+                            self.pendingReload = true
+                        } else {
+                            self.loadHTML()
+                            self.pendingReload = false
+                        }
+                    } else if self.pendingReload && self.currentTab != "resident" {
+                        self.loadHTML()
+                        self.pendingReload = false
+                    }
+                }
+                self.applyBrief(brief)
+            }
+        }
+    }
+
+    func runOnce(_ cmd: String) -> String {
+        var env = ProcessInfo.processInfo.environment
+        env["TRAFFICBOARD_RES"] = res
+        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        env["TRAFFICBOARD_NATIVE"] = "1"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = [script, cmd]
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do {
+            try p.run()
+        } catch {
+            return ""
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (String(data: data, encoding: .utf8) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - v2.5 消息桥：网页按钮 → 本机白名单动作
+    // 只放行白名单内的预定义动作，绝不把网页传来的字符串当命令执行。
+    private let allowedActions: Set<String> = [
+        "getProcesses", "stopResidual", "serviceSwitch", "powerMode", "getStatus",
+        "getAutostart", "setAutostart", "resetAutostart",
+        "fileShareStart", "fileShareStop", "fileShareStatus", "fileShareAdd", "fileShareReveal",
+        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore",
+        "releaseServices", "restoreManaged", "residentSwitch",
+        "getApps", "uninstallApp",
+        "setCurrentTab",
+        // 0.9.63：设置页里的本机操作，只放行预定义动作，绝不执行网页传来的字符串
+        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle"
+    ]
+    // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
+    private let nativeActions: Set<String> = [
+        "fileShareStart", "fileShareStop", "fileShareStatus", "fileShareAdd", "fileShareReveal",
+        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore",
+        "setCurrentTab",
+        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle"
+    ]
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == "tbBridge",
+              let body = message.body as? [String: Any],
+              let idNum = body["id"] as? NSNumber,
+              let action = body["action"] as? String else { return }
+        let id = idNum.intValue
+        guard allowedActions.contains(action) else {
+            DispatchQueue.main.async {
+                self.reply(id: id, ok: false,
+                           text: "{\"ok\":false,\"msg\":\"动作不在白名单内\"}")
+            }
+            return
+        }
+        var payload: [String: Any] = [:]
+        for (k, v) in body where k != "id" && k != "action" {
+            payload[k] = v
+        }
+        if nativeActions.contains(action) {
+            DispatchQueue.main.async {
+                let text = self.runNativeAction(action, payload: payload)
+                self.reply(id: id, ok: true, text: text)
+            }
+            return
+        }
+        actionQueue.async {
+            let text = self.runAction(action, payload: payload)
+            DispatchQueue.main.async {
+                self.reply(id: id, ok: true, text: text)
+            }
+        }
+    }
+
+    private func reply(id: Int, ok: Bool, text: String) {
+        // base64 传回，避免中文 / 引号 / 换行破坏 JS 字符串
+        let b64 = Data(text.utf8).base64EncodedString()
+        let js = "window.__tbCallback(\(id), \(ok ? "true" : "false"), '\(b64)')"
+        webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    // MARK: - v2.6 文件互传（原生桥动作）
+    private func jsonReply(_ obj: [String: Any]) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: []),
+              let str = String(data: d, encoding: .utf8) else {
+            return "{\"ok\":false,\"msg\":\"结果编码失败\"}"
+        }
+        return str
+    }
+
+    /// 网页切标签时告诉原生当前在哪一页；下次自动重载就带上这个 fragment。
+    /// 只改内存里的一个字符串，不动文件、不动系统设置。
+    private func setCurrentTab(_ payload: [String: Any]) -> String {
+        if let t = payload["tab"] as? String,
+           ["traffic", "resident", "process", "files"].contains(t) {
+            currentTab = t
+        }
+        return jsonReply(["ok": true])
+    }
+
+    // MARK: - v2.6.7 不显示清单：列表 = 目录内容 − 清单，文件实体永不改动
+    // 与 monitor.py 共用同一份 JSON；键用「文件名|字节数|整数秒时间戳」，
+    // 整数秒是为了避开 Swift / Python 的浮点精度差异，两边算出来必须一致。
+    private struct HiddenItem {
+        let name: String
+        let key: String
+        let size: Int64
+        let mtime: Int64
+    }
+
+    private func hiddenKey(_ name: String, _ size: Int64, _ mtime: Int64) -> String {
+        return "\(name)|\(size)|\(mtime)"
+    }
+
+    private func hiddenSave(_ items: [HiddenItem]) {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let arr: [[String: Any]] = items.map {
+            ["name": $0.name, "size": $0.size, "mtime": $0.mtime]
+        }
+        let obj: [String: Any] = ["version": 1, "items": arr,
+                                  "updated": df.string(from: Date())]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
+        // .atomic：先写临时文件再原子替换，Python 服务同时读不会拿到半截 JSON
+        try? d.write(to: URL(fileURLWithPath: kShareHidden), options: .atomic)
+    }
+
+    private func hiddenLoad() -> [HiddenItem] {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: kShareHidden)),
+              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let arr = j["items"] as? [[String: Any]] else { return [] }
+        var out: [HiddenItem] = []
+        var changed = false
+        for x in arr {
+            guard let n = x["name"] as? String, !n.isEmpty,
+                  !n.hasPrefix("."), !n.contains("/"),
+                  (n as NSString).lastPathComponent == n else {
+                changed = true
+                continue
+            }
+            let sz = (x["size"] as? NSNumber)?.int64Value ?? -1
+            let mt = (x["mtime"] as? NSNumber)?.int64Value ?? -1
+            let fp = (kShareDir as NSString).appendingPathComponent(n)
+            guard let a = try? FileManager.default.attributesOfItem(atPath: fp),
+                  a[.type] as? FileAttributeType == .typeRegular,
+                  let s = (a[.size] as? NSNumber)?.int64Value,
+                  let dt = a[.modificationDate] as? Date else {
+                changed = true       // 文件已不在 → 隐藏标记自动失效
+                continue
+            }
+            let im = Int64(dt.timeIntervalSince1970)
+            if s != sz || im != mt {
+                changed = true       // 同名文件被替换 → 当成新文件，重新可见
+                continue
+            }
+            out.append(HiddenItem(name: n, key: hiddenKey(n, s, im), size: s, mtime: im))
+        }
+        if changed { hiddenSave(out) }
+        return out
+    }
+
+    private func hiddenItem(_ name: String) -> HiddenItem? {
+        let safe = (name as NSString).lastPathComponent
+        guard !safe.isEmpty, !safe.hasPrefix("."), !safe.hasSuffix(".part") else { return nil }
+        let p = (kShareDir as NSString).appendingPathComponent(safe)
+        guard let a = try? FileManager.default.attributesOfItem(atPath: p),
+              a[.type] as? FileAttributeType == .typeRegular,
+              let s = (a[.size] as? NSNumber)?.int64Value,
+              let dt = a[.modificationDate] as? Date else { return nil }
+        let im = Int64(dt.timeIntervalSince1970)
+        return HiddenItem(name: safe, key: hiddenKey(safe, s, im), size: s, mtime: im)
+    }
+
+    private func hiddenAdd(_ newItems: [HiddenItem]) -> Int {
+        var cur = hiddenLoad()
+        var keys = Set(cur.map { $0.key })
+        for it in newItems {
+            if keys.insert(it.key).inserted { cur.append(it) }
+        }
+        hiddenSave(cur)
+        return cur.count
+    }
+
+    private func hiddenDrop(name: String?) -> Int {
+        let cur = hiddenLoad()
+        let left: [HiddenItem]
+        if let n = name { left = cur.filter { $0.name != n } } else { left = [] }
+        let removed = cur.count - left.count
+        if removed > 0 { hiddenSave(left) }
+        return removed
+    }
+
+    private func runNativeAction(_ name: String, payload: [String: Any]) -> String {
+        switch name {
+        case "fileShareStart":   return startShare()
+        case "fileShareStop":    stopShare(); return jsonReply(["ok": true, "msg": "已关闭文件互传"])
+        case "fileShareStatus":  return shareStatus()
+        case "fileShareAdd":     return addShareFiles()
+        case "fileShareReveal":  return revealShare(payload["name"] as? String)
+        case "fileShareRemove":  return removeShareFile(payload["name"] as? String)
+        case "fileShareClear":   return clearShareFiles()
+        case "fileShareRestore": return restoreShareFiles(payload)
+        case "fileShareRestart": return restartShare()
+        case "setCurrentTab":   return setCurrentTab(payload)
+        // 0.9.63：原来菜单栏下拉菜单里的操作，现在由「设置」页走桥调用
+        case "refreshNow":       refreshFromMenu(); return jsonReply(["ok": true])
+        case "openDataFolder":   openDataFolder();  return jsonReply(["ok": true])
+        case "quitAppAction":    quitApp();         return jsonReply(["ok": true])
+        case "appAutostartToggle": return appAutostartSwitch()
+        default:                 return jsonReply(["ok": false, "msg": "未知动作"])
+        }
+    }
+
+    private func readShareState() -> [String: Any]? {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: kShareState)),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              o["ok"] as? Bool == true else { return nil }
+        return o
+    }
+
+
+    /// 只清理「确实还占着我们那个端口、且 pid 对得上」的进程，避免 pid 复用误杀。
+    private func listeningPID(_ port: Int) -> Int? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        p.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do { try p.run() } catch { return nil }
+        p.waitUntilExit()
+        let txt = String(data: pipe.fileHandleForReading.readDataToEndOfFile(),
+                         encoding: .utf8) ?? ""
+        return txt.split(separator: "\n").first.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
+
+    /// 状态文件已丢失、但端口还被旧 serve 占着：按命令行特征精确清理。
+    private func killStaleServers() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-f", "Contents/Resources/monitor.py serve"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do { try p.run() } catch { return }
+        p.waitUntilExit()
+        let txt = String(data: pipe.fileHandleForReading.readDataToEndOfFile(),
+                         encoding: .utf8) ?? ""
+        var killed = 0
+        for line in txt.split(separator: "\n") {
+            guard let pid = Int(line.trimmingCharacters(in: .whitespaces)),
+                  pid > 1 else { continue }
+            if kill(pid_t(pid), SIGTERM) == 0 { killed += 1 }
+        }
+        if killed > 0 { Thread.sleep(forTimeInterval: 0.4) }
+    }
+
+    private func reapOrphanShare() {
+        let state = readShareState()
+        if state == nil { killStaleServers() }
+        defer { try? FileManager.default.removeItem(atPath: kShareState) }
+        guard let st = state,
+              let pidNum = st["pid"] as? NSNumber, pidNum.intValue > 1,
+              let portNum = st["port"] as? NSNumber, portNum.intValue > 0 else { return }
+        let pid = pidNum.intValue
+        if let owner = listeningPID(portNum.intValue), owner == pid {
+            kill(pid_t(pid), SIGTERM)
+            for _ in 0..<10 {
+                if kill(pid_t(pid), 0) != 0 { break }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+    }
+
+    private func currentLanIP() -> String {
+        for it in ["en0", "en1"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/ipconfig")
+            p.arguments = ["getifaddr", it]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = Pipe()
+            do { try p.run() } catch { continue }
+            p.waitUntilExit()
+            let v = (String(data: pipe.fileHandleForReading.readDataToEndOfFile(),
+                            encoding: .utf8) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if v.contains(".") && !v.hasPrefix("127.") { return v }
+        }
+        return ""
+    }
+
+    private func clearShare() {
+        shareURL = ""
+        sharePort = 0
+        shareToken = ""
+        try? FileManager.default.removeItem(atPath: kShareState)
+    }
+
+    private func startShare() -> String {
+        if shareProc?.isRunning == true && !shareURL.isEmpty { return shareStatus() }
+        reapOrphanShare()
+        stopShare()
+        try? FileManager.default.createDirectory(atPath: kShareDir,
+                                                  withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: kSupport,
+                                                  withIntermediateDirectories: true)
+        let chars = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+        var token = ""
+        for _ in 0..<8 { token.append(chars.randomElement()!) }
+        shareToken = token
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = [script, "serve", token, kShareDir]
+        var env = ProcessInfo.processInfo.environment
+        env["TRAFFICBOARD_RES"] = res
+        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        p.environment = env
+        p.standardOutput = Pipe()
+        p.standardError = Pipe()
+        do {
+            try p.run()
+        } catch {
+            return jsonReply(["ok": false, "msg": "无法启动互传服务：\(error.localizedDescription)"])
+        }
+        shareProc = p
+        p.terminationHandler = { _ in
+            DispatchQueue.main.async {
+                if self.shareProc === p { self.clearShare() }
+            }
+        }
+        // 服务端把实际 IP / 端口写进状态文件（端口被占用时会自动顺延）
+        for _ in 0..<20 {
+            if let st = readShareState(), let u = st["url"] as? String {
+                shareURL = u
+                sharePort = st["port"] as? Int ?? 0
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        if shareURL.isEmpty {
+            stopShare()
+            return jsonReply(["ok": false, "msg": "互传服务没能起来，请点菜单栏「立即刷新」后重试"])
+        }
+        return shareStatus()
+    }
+
+    private func stopShare() {
+        if let p = shareProc, p.isRunning { p.terminate() }
+        shareProc = nil
+        clearShare()
+    }
+
+    private func qrBase64(_ text: String) -> String? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let ci = filter.outputImage else { return nil }
+        let big = ci.transformed(by: CGAffineTransform(scaleX: 9, y: 9))
+        guard let cg = CIContext().createCGImage(big, from: big.extent) else { return nil }
+        return NSBitmapImageRep(cgImage: cg)
+            .representation(using: .png, properties: [:])?.base64EncodedString()
+    }
+
+    private func uniquePath(_ path: String) -> String {
+        if !FileManager.default.fileExists(atPath: path) { return path }
+        let ns = path as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        for i in 2..<1000 {
+            let p = ext.isEmpty ? "\(stem) (\(i))" : "\(stem) (\(i)).\(ext)"
+            if !FileManager.default.fileExists(atPath: p) { return p }
+        }
+        return "\(stem)-\(Int(Date().timeIntervalSince1970)).\(ext)"
+    }
+
+    private func addShareFiles() -> String {
+        try? FileManager.default.createDirectory(atPath: kShareDir,
+                                                  withIntermediateDirectories: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.message = "选择要发给手机的文件（会复制到共享文件夹，原文件不动）"
+        panel.prompt = "加入"
+        guard panel.runModal() == .OK else {
+            return jsonReply(["ok": true, "cancelled": true, "msg": "已取消"])
+        }
+        var n = 0
+        for u in panel.urls {
+            let dst = uniquePath((kShareDir as NSString).appendingPathComponent(u.lastPathComponent))
+            if (try? FileManager.default.copyItem(at: u, to: URL(fileURLWithPath: dst))) != nil {
+                n += 1
+            }
+        }
+        warmShareThumbs()   // 0.9.62：刚加的文件马上备好缩略图
+        return jsonReply(["ok": true, "added": n, "msg": "已加入 \(n) 个文件"])
+    }
+
+    /// 单个移除：只记进不显示清单，磁盘上的文件一个字节都不动。
+    private func removeShareFile(_ name: String?) -> String {
+        guard let n = name, !n.isEmpty else {
+            return jsonReply(["ok": false, "msg": "没指定要移除的文件"]) }
+        guard let it = hiddenItem(n) else {
+            return jsonReply(["ok": false, "msg": "文件已经不在共享文件夹里"]) }
+        _ = hiddenAdd([it])
+        return jsonReply(["ok": true,
+                          "msg": "已从共享列表移除，文件仍原样留在共享文件夹"])
+    }
+
+    /// 清空：把当前可见条目全部记进不显示清单，已隐藏的不重复记。
+    private func clearShareFiles() -> String {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: kShareDir)) ?? []
+        let keys = Set(hiddenLoad().map { $0.key })
+        var items: [HiddenItem] = []
+        for name in names where !name.hasPrefix(".") && !name.hasSuffix(".part") {
+            guard let it = hiddenItem(name), !keys.contains(it.key) else { continue }
+            items.append(it)
+        }
+        let total = hiddenAdd(items)
+        return jsonReply(["ok": true, "removed": items.count, "hidden": total,
+                          "msg": items.count > 0
+                            ? "已从共享列表移除 \(items.count) 个文件，文件都还在共享文件夹"
+                            : "共享列表已经是空的"])
+    }
+
+    /// 恢复显示：从清单里摘掉一条或全部，文件本来就没被移动过。
+    private func restoreShareFiles(_ payload: [String: Any]) -> String {
+        let all = payload["all"] as? Bool ?? false
+        let name = payload["name"] as? String
+        if !all && (name ?? "").isEmpty {
+            return jsonReply(["ok": false, "msg": "没指定要恢复的文件"]) }
+        let n = hiddenDrop(name: all ? nil : name)
+        return jsonReply(["ok": true, "restored": n,
+                          "msg": n > 0 ? "已恢复显示 \(n) 个文件" : "没有需要恢复的文件"])
+    }
+
+    /// 换 WiFi 后旧 IP 失效：一键停掉再用新 IP 起，重新生成二维码。
+    private func restartShare() -> String {
+        stopShare()
+        Thread.sleep(forTimeInterval: 0.4)
+        return startShare()
+    }
+
+    private func revealShare(_ name: String?) -> String {
+        try? FileManager.default.createDirectory(atPath: kShareDir,
+                                                  withIntermediateDirectories: true)
+        if let n = name, !n.isEmpty {
+            let p = (kShareDir as NSString).appendingPathComponent((n as NSString).lastPathComponent)
+            if FileManager.default.fileExists(atPath: p) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
+                return jsonReply(["ok": true])
+            }
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: kShareDir))
+        return jsonReply(["ok": true])
+    }
+
+    /// 0.9.62：后台把共享目录里图片的缩略图备好。网页只读缓存，不生成、不卡顿；
+    /// 新加的文件最迟下一次 20 秒刷新就能看到图。
+    private func warmShareThumbs() {
+        actionQueue.async {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: kShareDir) else {
+                return
+            }
+            for n in names where !n.hasPrefix(".") && !n.hasSuffix(".part") {
+                let fp = (kShareDir as NSString).appendingPathComponent(n)
+                guard let a = try? FileManager.default.attributesOfItem(atPath: fp),
+                      a[.type] as? FileAttributeType == .typeRegular,
+                      let sz = a[.size] as? NSNumber,
+                      let mt = a[.modificationDate] as? Date else { continue }
+                _ = makeShareThumb(name: n, fullPath: fp, size: sz.int64Value,
+                                   mtime: Int64(mt.timeIntervalSince1970))
+            }
+        }
+    }
+
+    private func shareStatus() -> String {
+        let running = shareProc?.isRunning == true && !shareURL.isEmpty
+        var files: [[String: Any]] = []
+        var total: Int64 = 0
+        let df = DateFormatter()
+        df.dateFormat = "MM-dd HH:mm"
+        let hidden = hiddenLoad()
+        let hiddenKeys = Set(hidden.map { $0.key })
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: kShareDir) {
+            for n in names where !n.hasPrefix(".") && !n.hasSuffix(".part") {
+                let fp = (kShareDir as NSString).appendingPathComponent(n)
+                guard let a = try? FileManager.default.attributesOfItem(atPath: fp),
+                      a[.type] as? FileAttributeType == .typeRegular,
+                      let sz = a[.size] as? NSNumber,
+                      let mt = a[.modificationDate] as? Date else { continue }
+                let im = Int64(mt.timeIntervalSince1970)
+                if hiddenKeys.contains(hiddenKey(n, sz.int64Value, im)) {
+                    continue          // 只是不显示，文件仍在磁盘上原处
+                }
+                total += sz.int64Value
+                var row: [String: Any] = ["name": n, "size": sz.int64Value,
+                                          "mtime": df.string(from: mt),
+                                          "ts": mt.timeIntervalSince1970]
+                // 0.9.62：只认后台已经备好的缓存，绝不在主线程临时生成图片
+                if let rel = thumbRelPath(n, sz.int64Value, im),
+                   FileManager.default.fileExists(
+                       atPath: (kSupport as NSString).appendingPathComponent(rel)) {
+                    row["thumb"] = rel
+                }
+                files.append(row)
+            }
+            files.sort { ($0["ts"] as? Double ?? 0) > ($1["ts"] as? Double ?? 0) }
+        }
+        var out: [String: Any] = ["ok": true, "running": running, "url": shareURL,
+                                  "token": shareToken, "port": sharePort,
+                                  "dir": kShareDir, "files": files,
+                                  "total": total, "count": files.count,
+                                  "hidden": hidden.map {
+                                      ["name": $0.name, "size": $0.size] },
+                                  "hiddenCount": hidden.count]
+        if running, let q = qrBase64(shareURL) { out["qr"] = q }
+        if running {
+            let st = readShareState()
+            let oldIP = st?["ip"] as? String ?? ""
+            let curIP = currentLanIP()
+            if !curIP.isEmpty && !oldIP.isEmpty && curIP != oldIP {
+                out["stale"] = true
+                out["warning"] = "Wi-Fi 换了，旧地址已经失效。点「重新开启」刷新二维码，手机再扫一次。"
+            } else if st?["tun"] as? Bool == true {
+                out["warning"] = "检测到代理的 TUN / 全局模式，手机可能连不上；建议切回规则模式再传。"
+            }
+        }
+        return jsonReply(out)
+    }
+
+    private func runAction(_ name: String, payload: [String: Any]) -> String {
+        var jsonText = "{}"
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+           let s = String(data: data, encoding: .utf8) {
+            jsonText = s
+        }
+        var env = ProcessInfo.processInfo.environment
+        env["TRAFFICBOARD_RES"] = res
+        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        env["TRAFFICBOARD_NATIVE"] = "1"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = [script, "action", name, jsonText]
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do {
+            try p.run()
+        } catch {
+            return "{\"ok\":false,\"msg\":\"无法启动采集器\"}"
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let out = (String(data: data, encoding: .utf8) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.isEmpty
+            ? "{\"ok\":false,\"msg\":\"采集器没有返回数据\"}" : out
+    }
+
+    // MARK: - 开机自启（只写 plist，不立即 bootstrap，避免启动第二个实例）
+    func writeAutostartPlist() {
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: kSupport, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: (kPlist as NSString).deletingLastPathComponent,
+                                withIntermediateDirectories: true)
+        if fm.fileExists(atPath: kOffFlag) { return }
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>Label</key><string>\(kLabel)</string>
+        <key>ProgramArguments</key><array><string>\(exePath)</string></array>
+        <key>RunAtLoad</key><true/>
+        <key>KeepAlive</key><false/>
+        <key>ProcessType</key><string>Interactive</string>
+        </dict></plist>
+        """
+        try? xml.write(toFile: kPlist, atomically: true, encoding: .utf8)
+    }
+
+    @objc func toggleAutostart() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: kPlist) {
+            let t = Process()
+            t.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            t.arguments = ["bootout", "gui/\(getuid())/\(kLabel)"]
+            t.standardOutput = Pipe()
+            t.standardError = Pipe()
+            try? t.run()
+            t.waitUntilExit()
+            try? fm.removeItem(atPath: kPlist)
+            try? "off".write(toFile: kOffFlag, atomically: true, encoding: .utf8)
+        } else {
+            try? fm.removeItem(atPath: kOffFlag)
+            writeAutostartPlist()
+        }
+    }
+
+    /// 0.9.63：设置页的开机自启开关走这里；返回切换后的真实状态，不靠前端猜。
+    private func appAutostartSwitch() -> String {
+        toggleAutostart()
+        return jsonReply(["ok": true,
+                          "on": FileManager.default.fileExists(atPath: kPlist)])
+    }
+
+    @objc func quitApp() {
+        timer?.invalidate()
+        // 退出前把为归因临时打开的 mihomo 进程识别开关还原，别给用户留后台改动
+        _ = runOnce("stop")
+        NSApp.terminate(nil)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+// accessory = 菜单栏工具：不显示 Dock 图标、不出现在 Cmd+Tab
+app.setActivationPolicy(.accessory)
+app.run()
