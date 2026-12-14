@@ -746,7 +746,7 @@ body.noscroll{overflow:hidden}
   <div id="tabResident" style="display:none">
     <div class="rsumline" id="rSum"></div>
     <div class="rtoolbar">
-      <input id="rSearch" type="search" placeholder="找软件或自启项…" autocomplete="off">
+      <input id="rSearch" type="search" placeholder="找软件、自启项或已安装的应用…" autocomplete="off">
       <button class="qbtn" id="btnOff" title="临时收起，打开软件会自动放回">一键收起</button>
       <button class="qbtn" id="btnRestore" title="把收起的服务全部放回">全部放回</button>
     </div>
@@ -819,6 +819,17 @@ body.noscroll{overflow:hidden}
         <button class="sbtn" id="btnToggleShare">文件互传：读取中</button>
         <button class="sbtn" id="btnToggleAuto">开机自启：读取中</button>
         <button class="sbtn quit" id="btnQuit">退出流光拾账（停止记录）</button>
+      </div>
+    </section>
+
+    <section class="panel" style="padding:16px 20px">
+      <div class="head"><div>
+        <h2 style="font-size:16px;margin-bottom:10px">关于</h2>
+        <div class="desc">流光拾账 · 剑青藤出品</div>
+      </div></div>
+      <div class="quick">
+        <span class="badge">版本：<b id="aboutVersion">—</b></span>
+        <button class="sbtn" id="btnCheckUpdate">检查更新</button><button class="sbtn" id="btnOfficialSite">青藤坊官网</button>
       </div>
     </section>
 
@@ -1815,6 +1826,12 @@ function loadAppSettings(){
     tbCall("fileShareStatus", {}).catch(() => ({}))
   ]).then(a => renderAppSettings(a[0], a[1])).catch(() => {});
 }
+$("#btnCheckUpdate").onclick = () => {
+  tbCall("openUpdateSite", {}).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnOfficialSite").onclick = () => {
+  tbCall("openOfficialSite", {}).catch(() => toast("需要在客户端里使用", true));
+};
 $("#btnRefreshNow").onclick = () => {
   tbCall("refreshNow", {}).then(r => toast(r && r.ok ? "已刷新" : "刷新失败", !(r && r.ok)))
     .catch(() => toast("需要在客户端里使用", true));

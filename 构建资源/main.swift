@@ -230,6 +230,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         appMenu.addItem(withTitle: "关于流光拾账",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
+        appMenu.addItem(withTitle: "青藤坊官网",
+                        action: #selector(openOfficialSite), keyEquivalent: "")
+        appMenu.items.last?.target = self
         appItem.submenu = appMenu
 
         let winItem = NSMenuItem()
@@ -305,6 +308,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     // 正常软件的入口：界面不显示裸路径，想找数据由菜单在访达里定位
+    @objc func openOfficialSite() {
+        if let url = URL(string: "http://www.jianqingteng.com/qingtengfang/?ch=liuguang") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func openDataFolder() {
         if FileManager.default.fileExists(atPath: kDB) {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: kDB)])
@@ -485,7 +494,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "getApps", "uninstallApp",
         "setCurrentTab",
         // 0.9.63：设置页里的本机操作，只放行预定义动作，绝不执行网页传来的字符串
-        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle"
+        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle",
+        "openOfficialSite", "openUpdateSite"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
@@ -663,6 +673,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "openDataFolder":   openDataFolder();  return jsonReply(["ok": true])
         case "quitAppAction":    quitApp();         return jsonReply(["ok": true])
         case "appAutostartToggle": return appAutostartSwitch()
+        case "openUpdateSite":
+            NSWorkspace.shared.open(URL(string: "http://www.jianqingteng.com/qingtengfang/app/liuguang?ch=liuguang")!)
+            return jsonReply(["ok": true])
+        case "openOfficialSite":
+            NSWorkspace.shared.open(URL(string: "http://www.jianqingteng.com/qingtengfang/?ch=liuguang")!)
+            return jsonReply(["ok": true])
         default:                 return jsonReply(["ok": false, "msg": "未知动作"])
         }
     }
