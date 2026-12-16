@@ -831,6 +831,11 @@ body.noscroll{overflow:hidden}
         <span class="badge">版本：<b id="aboutVersion">—</b></span>
         <button class="sbtn" id="btnCheckUpdate">检查更新</button><button class="sbtn" id="btnOfficialSite">青藤坊官网</button>
       </div>
+      <div class="desc" style="margin-top:10px">平时不联网；只有你点「检查更新」时才会访问青藤坊官网的版本清单，不上报任何数据。</div>
+      <div class="quick" style="margin-top:10px">
+        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUpdateNet"> 允许联网检查更新</label>
+      </div>
+      <div class="desc" id="updateResult" style="margin-top:10px;white-space:pre-wrap"></div>
     </section>
 
     <section class="panel" style="padding:16px 20px">
@@ -912,7 +917,7 @@ body.noscroll{overflow:hidden}
   </div>
 
   <footer>
-    流光拾账 · 数据只保存在这台电脑，不联网、不上报、不记录访问内容；进程数据只在本机读取，关窗后不保留<br>
+    流光拾账 · 流量与进程数据只保存在这台电脑，不上报、不记录访问内容；只有你主动点「检查更新」时才会联网查询版本<br>
     要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」<br>
     测试版 · 数据只保存在这台电脑
   </footer>
@@ -1310,6 +1315,14 @@ function rSumHtml(){
 function renderResidents(){ $("#rSum").innerHTML = rSumHtml(); }
 
 function exportCsv(){
+  if(HAS_BRIDGE){
+    tbCall("exportCsv", {}).then(r => {
+      if(!r || !r.ok){ toast((r && r.msg) || "导出失败", true); return; }
+      if(r.canceled) return;
+      toast(r.msg || "已导出 CSV 明细");
+    }).catch(() => toast("导出失败", true));
+    return;
+  }
   let s = "日期,时段,名称,类别,进程名,下载字节,上传字节,合计字节\n";
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g,"'") + '"';
   DATA.days.forEach(d => {
@@ -1809,12 +1822,19 @@ function renderShare(r){
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, appShareOn = false;
-function appAutoText(on){ return "开机自启：" + (on ? "开（点击关闭）" : "关（点击开启）"); }
+let updatePrefOn = true;
+function appAutoText(on){ return on ? "开机自启：已开启 · 下次登录生效" : "开机自启：未开启（点击开启）"; }
 function appShareText(on){ return "文件互传：" + (on ? "开（点击关闭）" : "关（点击开启）"); }
-function renderAppSettings(r, s){
+function renderUpdateResult(html){
+  const el = $("#updateResult");
+  if(el) el.innerHTML = html || "";
+}
+function renderAppSettings(r, s, auto){
   r = r || {}; s = s || {};
-  if($("#appVer")) $("#appVer").textContent = "v" + (r.version || "—");
-  appAutoOn = !!(r.launchd || r.plistExists);
+  const ver = r.version || "";
+  if($("#appVer")) $("#appVer").textContent = "v" + (ver || "—");
+  if($("#aboutVersion")) $("#aboutVersion").textContent = ver || "—";
+  appAutoOn = (auto && typeof auto.on === "boolean") ? !!auto.on : !!(r.launchd || r.plistExists);
   $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
   $("#btnToggleShare").textContent = typeof s.running === "boolean"
     ? appShareText(s.running) : "文件互传：—";
@@ -1823,14 +1843,70 @@ function renderAppSettings(r, s){
 function loadAppSettings(){
   Promise.all([
     tbCall("getStatus", {}).catch(() => ({})),
-    tbCall("fileShareStatus", {}).catch(() => ({}))
-  ]).then(a => renderAppSettings(a[0], a[1])).catch(() => {});
+    tbCall("fileShareStatus", {}).catch(() => ({})),
+    tbCall("getAppAutostart", {}).catch(() => null),
+    tbCall("getUpdatePref", {}).catch(() => null)
+  ]).then(a => {
+    renderAppSettings(a[0], a[1], a[2]);
+    if($("#chkUpdateNet")){
+      updatePrefOn = a[3] && typeof a[3].enabled === "boolean" ? !!a[3].enabled : true;
+      $("#chkUpdateNet").checked = updatePrefOn;
+    }
+  }).catch(() => {});
 }
 $("#btnCheckUpdate").onclick = () => {
-  tbCall("openUpdateSite", {}).catch(() => toast("需要在客户端里使用", true));
+  if(!HAS_BRIDGE){ toast("需要在客户端里使用", true); return; }
+  renderUpdateResult("正在检查…");
+  tbCall("checkUpdate", {}).then(r => {
+    if(!r || !r.ok){
+      renderUpdateResult("");
+      toast((r && r.msg) || "检查更新失败", true);
+      if(r && r.needEnable && $("#chkUpdateNet")){
+        updatePrefOn = false; $("#chkUpdateNet").checked = false;
+      }
+      return;
+    }
+    if(r.hasUpdate){
+      let h = "发现新版本 " + esc(r.latest) + "（当前 " + esc(r.current) + "）";
+      if(r.date) h += " · " + esc(r.date);
+      if(r.notes) h += "\n" + esc(r.notes);
+      h += '\n<button class="sbtn" id="btnGoUpdate">前往官网下载新版</button>';
+      renderUpdateResult(h);
+      const go = $("#btnGoUpdate");
+      if(go) go.onclick = () => {
+        tbCall("openUpdateSite", {}).then(x => {
+          if(!x || !x.ok) toast((x && x.msg) || "无法打开下载页", true);
+        }).catch(() => toast("需要在客户端里使用", true));
+      };
+    } else {
+      renderUpdateResult("已是最新版本 " + esc(r.latest || r.current || ""));
+      toast((r && r.msg) || "已是最新版本");
+    }
+  }).catch(() => {
+    renderUpdateResult("");
+    toast("检查更新失败，请稍后再试", true);
+  });
 };
 $("#btnOfficialSite").onclick = () => {
-  tbCall("openOfficialSite", {}).catch(() => toast("需要在客户端里使用", true));
+  tbCall("openOfficialSite", {}).then(r => {
+    if(!r || !r.ok) toast((r && r.msg) || "无法打开官网", true);
+  }).catch(() => toast("需要在客户端里使用", true));
+};
+if($("#chkUpdateNet")) $("#chkUpdateNet").onchange = e => {
+  const enabled = !!e.target.checked;
+  tbCall("setUpdatePref", {enabled: enabled}).then(r => {
+    if(!r || !r.ok){
+      e.target.checked = !enabled;
+      toast((r && r.msg) || "保存失败", true);
+      return;
+    }
+    updatePrefOn = !!r.enabled;
+    e.target.checked = updatePrefOn;
+    toast(updatePrefOn ? "已开启联网检查更新（仅点击检查时联网）" : "已关闭联网检查更新");
+  }).catch(() => {
+    e.target.checked = !enabled;
+    toast("需要在客户端里使用", true);
+  });
 };
 $("#btnRefreshNow").onclick = () => {
   tbCall("refreshNow", {}).then(r => toast(r && r.ok ? "已刷新" : "刷新失败", !(r && r.ok)))
@@ -1841,10 +1917,17 @@ $("#btnOpenData").onclick = () => {
 };
 $("#btnToggleAuto").onclick = () => {
   tbCall("appAutostartToggle", {}).then(r => {
-    if(!r || !r.ok){ toast("切换失败", true); return; }
+    if(!r || !r.ok){
+      toast((r && r.msg) || "切换失败", true);
+      if(r && typeof r.on === "boolean"){
+        appAutoOn = !!r.on;
+        $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
+      }
+      return;
+    }
     appAutoOn = !!r.on;
     $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
-    toast(appAutoOn ? "开机自启已开启" : "开机自启已关闭");
+    toast(r.msg || (appAutoOn ? "开机自启已开启，下次登录生效" : "开机自启已关闭"));
   }).catch(() => toast("需要在客户端里使用", true));
 };
 $("#btnToggleShare").onclick = () => {

@@ -6,7 +6,7 @@
 只用系统自带的 /usr/bin/python3 + nettop + netstat，零第三方依赖。
 数据统一放在 ~/Library/Application Support/流量看板/（本 App 专属目录），
 日志按 macOS 规范放 ~/Library/Logs/流量看板.log，由原生菜单栏客户端驱动。
-不联网、不上报、不写死用户名，换电脑可直接用。
+默认不联网、不上报；仅手动检查更新时访问官网版本清单；不写死用户名，换电脑可直接用。
 
 命令（均由菜单栏客户端调用，无隐藏后台进程）：
     python3 monitor.py sample    采集一次（计算增量并入库）
@@ -50,7 +50,7 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "0.9.64"
+VERSION = "0.9.66"
 
 NETTOP = "/usr/bin/nettop"
 NETSTAT = "/usr/sbin/netstat"
@@ -264,10 +264,22 @@ def install_launchd(activate=True):
     return True
 
 
+def db_connect(timeout=10.0):
+    """统一的数据库连接：busy_timeout + WAL。
+    20 秒采样与界面读取/导出同时打开数据库时不会互相 database is locked。"""
+    conn = sqlite3.connect(DB, timeout=timeout)
+    try:
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
+    return conn
+
+
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(APP_SUPPORT, exist_ok=True)
-    c = sqlite3.connect(DB)
+    c = db_connect()
     cur = c.cursor()
     cur.execute("""CREATE TABLE IF NOT EXISTS iface_daily (
         day TEXT NOT NULL, kind TEXT NOT NULL, down INTEGER NOT NULL, up INTEGER NOT NULL,
@@ -338,7 +350,7 @@ def backfill_hours():
     时段分布，把当天网卡总量摊回 24 小时，并全部标成 estimated=1（估算），
     界面上用斜纹和文字明确说明，绝不冒充精确分时。只跑一次。
     """
-    c = sqlite3.connect(DB)
+    c = db_connect()
     cur = c.cursor()
     if cur.execute("SELECT 1 FROM meta WHERE k='hour_backfill_v23'").fetchone():
         c.close()
@@ -700,7 +712,7 @@ def restore_process_attr():
     """退出时把 mihomo 的进程识别开关还原，不留改动。"""
     orig = ""
     try:
-        c = sqlite3.connect(DB)
+        c = db_connect()
         try:
             row = c.execute("SELECT v FROM meta WHERE k=?", (FPM_META,)).fetchone()
             orig = (row[0] if row else "") or ""
@@ -713,7 +725,7 @@ def restore_process_attr():
     if not _mihomo_patch("/configs", {"find-process-mode": orig}):
         return "还原失败（mihomo 未响应）"
     try:
-        c = sqlite3.connect(DB)
+        c = db_connect()
         c.execute("DELETE FROM meta WHERE k=?", (FPM_META,))
         c.commit()
         c.close()
@@ -1085,7 +1097,7 @@ def sample():
     paths = pid_paths([p["pid"] for p in procs])
     starts = pid_starts()
 
-    conn = sqlite3.connect(DB)
+    conn = db_connect()
     cur = conn.cursor()
     meta = dict(cur.execute("SELECT k,v FROM meta").fetchall())
     # 0.9.23：每次采样确保代理把「发起进程」写进连接元数据；不改它的配置文件。
@@ -1722,7 +1734,7 @@ def assemble():
     不产出差额、覆盖率、质量分级这类没有物理意义的派生数字。
     """
     init_db()
-    conn = sqlite3.connect(DB)
+    conn = db_connect()
     cur = conn.cursor()
 
     iface = defaultdict(lambda: {"physical": (0, 0), "vpn": (0, 0)})
@@ -2037,7 +2049,7 @@ def assemble():
 
     meta = {}
     try:
-        conn2 = sqlite3.connect(DB)
+        conn2 = db_connect()
         for k, v in conn2.execute("SELECT k, v FROM meta"):
             meta[k] = v
         conn2.close()
@@ -2128,7 +2140,7 @@ def export_csv():
 
 def status():
     init_db()
-    conn = sqlite3.connect(DB)
+    conn = db_connect()
     meta = dict(conn.execute("SELECT k,v FROM meta").fetchall())
     n = conn.execute("SELECT COUNT(*) FROM app_daily").fetchone()[0]
     conn.close()
@@ -3441,7 +3453,10 @@ def cmd_action(name, payload):
             return uninstall_run(str(payload.get("bundle", "")),
                                  str(payload.get("path", "")))
         if name == "getStatus":
-            return {"ok": True, "power": power_state(), "services": service_state()}
+            st = runtime_status()
+            return {"ok": True, "power": power_state(), "services": service_state(),
+                    "version": VERSION, "launchd": st["launchd"],
+                    "plistExists": st["plistExists"]}
         if name == "releaseServices":
             return release_services(payload)
         if name == "restoreManaged":
