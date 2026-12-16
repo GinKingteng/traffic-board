@@ -1,0 +1,2099 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>流光拾账</title>
+<style>
+:root{
+  --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --ink2:#3d4759; --muted:#8792a6;
+  --line:#e8ecf4; --blue:#4f6ef7; --blue-soft:#eaf0ff; --cyan:#36b9e6;
+  --amber:#f0a028; --amber-soft:#fff3e0; --purple:#8b5cf6; --purple-soft:#f2ecff;
+  --shadow:0 2px 14px rgba(28,48,90,.055);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased; padding:26px 18px 60px;
+}
+.wrap{max-width:1120px;margin:0 auto}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+
+/* ---------- 顶部 ---------- */
+.top{
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+  background:linear-gradient(115deg,#4f6ef7 0%,#5f7ef8 42%,#7f8ffb 100%);
+  border-radius:22px;padding:24px 28px;color:#fff;
+  box-shadow:0 10px 30px rgba(79,110,247,.22);position:relative;overflow:hidden;
+}
+.top:after{content:"";position:absolute;right:-60px;top:-90px;width:280px;height:280px;
+  border-radius:50%;background:rgba(255,255,255,.09)}
+.top:before{content:"";position:absolute;right:90px;bottom:-140px;width:230px;height:230px;
+  border-radius:50%;background:rgba(255,255,255,.07)}
+.brand{display:flex;align-items:center;gap:16px;position:relative;z-index:1}
+.logo{width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.2);
+  display:grid;place-items:center;flex:none}
+.brand h1{font-size:23px;font-weight:700;letter-spacing:.5px}
+.brand p{font-size:14px;opacity:.86;margin-top:4px;letter-spacing:.3px}
+.top-right{text-align:right;position:relative;z-index:1}
+.live{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.18);
+  padding:7px 13px;border-radius:20px;font-size:13.5px;font-weight:600}
+.live i{width:7px;height:7px;border-radius:50%;background:#8affc1;
+  box-shadow:0 0 0 3px rgba(138,255,193,.28);animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(138,255,193,.08)}}
+.stamp{display:block;font-size:13px;opacity:.82;margin-top:9px}
+.stamp.warn{color:#9a6a12;opacity:1;font-weight:600}
+
+/* ---------- 工具条 ---------- */
+.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 18px}
+.seg{display:flex;background:#e9edf6;border-radius:12px;padding:4px;gap:2px}
+.seg button{border:0;background:transparent;color:var(--muted);font-size:14px;
+  padding:8px 15px;border-radius:9px;cursor:pointer;font-weight:600;transition:.18s}
+.seg button.on{background:#fff;color:var(--blue);box-shadow:0 1px 5px rgba(30,50,90,.1)}
+.rangepick{display:flex;align-items:center;gap:9px}
+.rangepick label{font-size:13.5px;color:var(--muted);white-space:nowrap}
+.scope-hint{font-size:13.5px;color:var(--muted);line-height:1.7;margin:-8px 0 16px}
+.scope-hint b{color:var(--ink2);font-weight:600}
+.daypick{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);
+  border-radius:12px;padding:7px 12px;box-shadow:var(--shadow)}
+.daypick label{font-size:13.5px;color:var(--muted);white-space:nowrap}
+.daypick select{border:0;background:transparent;color:var(--ink);font-size:15px;
+  font-weight:600;outline:none;cursor:pointer;max-width:190px}
+.ghost{margin-left:auto;border:1px solid var(--line);background:var(--card);color:var(--ink2);
+  font-size:14px;font-weight:600;padding:10px 16px;border-radius:12px;cursor:pointer;
+  box-shadow:var(--shadow);transition:.18s}
+.ghost:hover{border-color:var(--blue);color:var(--blue)}
+
+/* ---------- 数据质量提示 ---------- */
+.qbar{display:none;margin:0 0 16px;padding:13px 17px;border-radius:14px;
+  font-size:13.5px;line-height:1.75;border:1px solid}
+.qbar.show{display:block}
+.qbar-t{font-size:15px;font-weight:700;display:block;margin-bottom:3px}
+.qbar.low{background:#fff7e9;border-color:#f3dcb4;color:#7c5522}
+.qbar.info{background:#f3f7ff;border-color:#dce6fb;color:#41537a}
+.qbar.none{background:#f6f7fa;border-color:#e6eaf1;color:#687487}
+.qbar b{font-weight:700}
+.ns-row.ns-alert{color:#b06a16;font-weight:600}
+.ns-row.ns-alert b{color:#b06a16}
+.col.qlow .bar{background:repeating-linear-gradient(135deg,var(--blue) 0 6px,#aebff8 6px 12px)}
+
+
+/* ---------- 0.9 第一屏 ---------- */
+.hero{background:var(--card);border:1px solid var(--line);border-radius:18px;
+  padding:22px 26px;box-shadow:var(--shadow);margin-bottom:16px}
+.hero-label{font-size:14px;color:var(--muted);font-weight:600}
+.hero-value{font-size:40px;font-weight:750;letter-spacing:-1px;margin:8px 0 4px;line-height:1.1}
+.hero-sub{font-size:14px;color:var(--muted)}
+.alertbox{background:#fff7e9;border:1px solid #f3dcb4;border-radius:14px;
+  padding:14px 18px;margin-bottom:12px;font-size:14px;line-height:1.75;color:#7c5522}
+.alertbox .a-t{font-size:15.5px;font-weight:700}
+.alertbox .a-a{color:#4f6ef7;font-size:13.5px;margin-top:3px}
+.calmbox{background:#f2faf6;border:1px solid #d8eee2;border-radius:14px;
+  padding:13px 18px;margin-bottom:16px;font-size:14px;color:#2f6b50}
+.applist{margin-top:6px}
+.app-row{display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.app-row:last-child{border-bottom:0}
+.app-ico{width:30px;height:30px;border-radius:9px;flex:none;display:grid;place-items:center;
+  font-size:14px;font-weight:700;color:#fff;background:var(--blue)}
+.app-n{flex:1;min-width:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-s{font-size:12.5px;color:var(--muted);background:#f2f4f9;border-radius:6px;padding:3px 8px;white-space:nowrap}
+.app-s.using{background:#eaf6ee;color:#2f7a4f}
+.app-s.residual{background:#fff1e5;color:#a8661c}
+.app-v{font-size:14px;font-weight:700;color:var(--ink2);min-width:78px;text-align:right}
+.morebtn,.foldbtn{border:0;background:transparent;color:var(--blue);
+  font-size:13.5px;font-weight:600;cursor:pointer;padding:10px 0}
+.foldbtn{display:flex;justify-content:space-between;align-items:center;width:100%;
+  color:var(--ink2);font-size:15.5px;font-weight:600}
+.catrow{display:flex;justify-content:space-between;padding:8px 0;font-size:13.5px;color:var(--muted)}
+.catrow b{color:var(--ink2);font-weight:600}
+.foldbar{display:flex;gap:20px;flex-wrap:wrap;align-items:center;
+  border-top:1px solid var(--line);margin-top:18px;padding-top:12px}
+.foldbar button{border:0;background:transparent;color:var(--ink2);font-size:14px;
+  font-weight:600;cursor:pointer;padding:6px 0}
+.foldbar button:hover{color:var(--blue)}
+/* ---------- 卡片 ---------- */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;
+  padding:22px 22px 20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.card.lead{background:linear-gradient(160deg,#f7faff 0%,#fff 60%);border-color:#dbe6fb}
+.stat-label{font-size:14px;color:var(--muted);font-weight:600;letter-spacing:.3px}
+.stat-value{font-size:34px;font-weight:750;letter-spacing:-.8px;margin:12px 0 6px;line-height:1.15}
+.stat-value.app{font-size:22px;letter-spacing:-.3px;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat-sub{font-size:13.5px;color:var(--muted);min-height:18px}
+.stat-sub b{color:var(--ink2);font-weight:600}
+.rangesum{font-size:13.8px;color:var(--muted);line-height:1.7;margin:-4px 0 18px;padding-left:2px}
+.rangesum b{color:var(--ink2);font-weight:600}
+.rangesum .rpick{color:var(--blue);cursor:pointer;text-decoration:none;border-bottom:1px dashed currentColor}
+.rangesum .rpick:hover{color:var(--blue-d)}
+.rangesum .rsep{color:#c9d3e4;margin:0 7px}
+.mini{display:flex;height:6px;border-radius:6px;overflow:hidden;background:#eef1f7;margin-top:16px}
+.mini span{display:block;height:100%}
+.mini .d{background:var(--blue)} .mini .u{background:var(--cyan)}
+/* ---------- 面板 ---------- */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;
+  padding:22px 24px;box-shadow:var(--shadow);margin-bottom:18px}
+.panel h2{font-size:17px;font-weight:700;letter-spacing:.2px}
+.panel .desc{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.6}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+
+/* ---------- 柱状图 ---------- */
+.chart{display:flex;align-items:flex-end;gap:6px;height:190px;padding-top:10px;
+  border-bottom:1px solid var(--line);position:relative}
+.col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;
+  align-items:center;height:100%;cursor:pointer;position:relative}
+.bar{width:100%;max-width:46px;border-radius:6px 6px 2px 2px;background:var(--blue);
+  position:relative;min-height:2px;transition:height .5s cubic-bezier(.2,.8,.3,1),filter .18s;
+  overflow:hidden}
+.bar:hover{filter:brightness(1.08)}
+.col:hover .bar{filter:brightness(1.12)}
+.col.on .bar{outline:2px solid var(--blue);outline-offset:2px}
+.col .tip{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);
+  background:#1b2333;color:#fff;font-size:12.5px;padding:7px 10px;border-radius:8px;
+  white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .07s linear;z-index:5}
+.col:hover .tip{opacity:1}
+.xlab{font-size:12px;color:var(--muted);margin-top:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.xlab.on{color:var(--blue);font-weight:700}
+.chart-wrap{position:relative}
+.axis{position:absolute;left:0;right:0;top:0;height:100%;pointer-events:none}
+.axis span{position:absolute;left:0;right:0;border-top:1px dashed #eef1f7;font-size:11px;color:#b9c2d0}
+.axis span i{position:absolute;right:2px;top:-7px;font-style:normal;background:#fff;padding:0 3px}
+
+.empty{padding:34px 10px;text-align:center;color:var(--muted);font-size:15px;line-height:1.8}
+.empty b{color:var(--ink2)}
+
+/* ---------- 两栏 ---------- */
+.grid2{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+.grid2 .panel{margin-bottom:18px}
+.mt{margin-top:26px}
+
+/* 应用排行 */
+.rank-row{display:grid;grid-template-columns:minmax(110px,1fr) 1.35fr auto;
+  align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #f1f4f9}
+.rank-row:last-child{border-bottom:0}
+.rank-name{display:flex;align-items:center;gap:9px;min-width:0}
+.dot{width:26px;height:26px;border-radius:8px;flex:none;display:grid;place-items:center;
+  font-size:13px;font-weight:700;color:#fff;background:var(--blue)}
+.rank-name span{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:100%}
+.track{height:9px;background:#f0f3f9;border-radius:9px;overflow:hidden}
+.fill{height:100%;border-radius:9px;background:linear-gradient(90deg,#6d86fa,#4f6ef7);
+  transition:width .5s cubic-bezier(.2,.8,.3,1)}
+.rank-val{font-size:13.5px;font-weight:700;color:var(--ink2);min-width:74px;text-align:right}
+.tags{display:flex;gap:5px;margin-top:3px}
+.tag{font-size:11px;padding:2px 6px;border-radius:5px;font-weight:600;white-space:nowrap}
+.tag.app{background:#eef3fb;color:#5b7bb8}
+.tag.sys{background:#f1f3f7;color:#98a2b3}
+.rank-row.isfaded{opacity:.72}
+.ns-note{margin-top:14px;border-top:1px dashed var(--line);padding-top:10px;
+  font-size:12.5px;color:var(--muted);line-height:1.8}
+.ns-note .ns-title{font-size:12.5px;color:#8a94a8;margin-bottom:3px}
+.ns-note .ns-row{display:flex;justify-content:space-between;gap:10px}
+.ns-note .ns-row b{font-weight:600;color:var(--ink2)}
+.sysbox{margin-top:14px}
+.sysbtn{border:0;background:#f4f6fb;color:var(--muted);font-size:13px;font-weight:600;
+  padding:8px 12px;border-radius:9px;cursor:pointer}
+.sysbtn:hover{color:var(--blue)}
+.syslist{display:none;margin-top:10px;background:#f8fafd;border-radius:10px;padding:10px 14px}
+.syslist.show{display:block}
+.syslist div{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);padding:4px 0}
+
+/* 时段 */
+.hour-chart{display:flex;align-items:flex-end;gap:3px;height:96px;margin-top:16px;
+  border-bottom:1px solid var(--line)}
+.hour-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;
+  align-items:center;position:relative}
+.hour-bar{width:100%;border-radius:3px 3px 0 0;min-height:2px;overflow:hidden;
+  display:flex;flex-direction:column;background:#eef2fb}
+.hour-seg{width:100%;min-height:0}
+.hour-col:hover .hour-bar{filter:brightness(1.14)}
+.hour-seg.normal{background:linear-gradient(180deg,#7d97fb,#c9d5ff)}
+.hour-seg.bg{background:repeating-linear-gradient(45deg,#edc184,#edc184 3px,#f9e6c8 3px,#f9e6c8 6px)}
+.hour-lab{position:absolute;bottom:-19px;font-size:10px;color:#aeb8c8}
+.hour-axis{display:flex;justify-content:space-between;font-size:11px;color:#b9c2d0;margin-top:22px}
+.hour-note{font-size:13px;color:var(--muted);line-height:1.7;margin-top:16px;
+  background:#fbf7ee;border:1px solid #f2e6cd;border-radius:10px;padding:11px 13px}
+.hour-note b{color:#8a6322}
+.hour-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+.hour-legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.gapbox{margin-top:14px;border:1px solid #eee1c8;border-radius:12px;padding:12px 14px;background:#fffcf6}
+.gap-title{font-size:14px;font-weight:650;color:#8a6322}
+.gap-sub{font-size:12px;color:var(--muted);line-height:1.75;margin:6px 0 9px}
+.gap-sub b{color:#8a6322}
+.gap-row{display:flex;justify-content:space-between;align-items:center;font-size:13px;
+  padding:5px 0;border-bottom:1px solid #f3ecdf;color:var(--ink2)}
+.gap-row:last-child{border-bottom:0}
+.gap-row b{font-weight:700;color:var(--ink)}
+.gap-row .tagmini{font-size:11px;color:#a6906c;font-style:normal;margin-left:4px}
+
+/* 说明交给交互：标题 / 按钮 title / 数据悬浮 / 空状态 / 操作反馈 */
+footer{text-align:center;font-size:13px;color:#9aa5b8;line-height:2;padding:10px 0 0}
+footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;color:#66738a}
+.notice{background:var(--blue-soft);border:1px solid #dce5ff;border-radius:14px;
+  padding:13px 17px;font-size:14px;color:#3c5296;line-height:1.7;margin-bottom:18px}
+.notice b{color:#2c3f80}
+
+.status-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:14px}
+.st-item{display:flex;align-items:center;gap:11px;background:#f8fafd;border:1px solid var(--line);
+  border-radius:12px;padding:12px 14px;min-width:0}
+.st-ico{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;
+  font-size:15.5px;font-weight:700;color:#fff;flex:none}
+.st-ico.ok{background:#22b07d}
+.st-ico.no{background:#c2cad8}
+.st-txt{min-width:0;flex:1}
+.st-txt b{display:block;font-size:13.5px;font-weight:700;margin-bottom:2px}
+.st-txt span{font-size:12.5px;color:var(--muted);display:block;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+
+@media (max-width:860px){
+  .status-grid{grid-template-columns:1fr}
+  .cards,.grid2{grid-template-columns:1fr}
+  .stat-value{font-size:30px}
+  .top{padding:20px}
+  .brand h1{font-size:20px}
+  .ghost{margin-left:0}
+  .prow,.phead{grid-template-columns:38px minmax(110px,150px) minmax(120px,1fr) 84px 78px 62px;gap:10px;padding:14px 8px}
+  .phead{font-size:12.5px}
+}
+/* ---------- v2.5 双 Tab 与顶部常驻工具条 ---------- */
+.tabbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  background:var(--card);border:1px solid var(--line);border-radius:16px;
+  padding:10px 14px;margin:18px 0 16px;box-shadow:var(--shadow)}
+.tabs{display:flex;gap:6px;background:#e9edf6;border-radius:12px;padding:4px}
+.tab{border:0;background:transparent;color:var(--muted);font-size:15px;font-weight:600;
+  padding:9px 20px;border-radius:9px;cursor:pointer;transition:.18s}
+.tab.on{background:#fff;color:var(--blue);box-shadow:0 1px 5px rgba(30,50,90,.1)}
+.quick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.badge{font-size:13px;color:var(--muted);white-space:nowrap}
+.badge b{color:var(--ink2);font-weight:600}
+.qbtn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13.5px;
+  font-weight:600;padding:8px 13px;border-radius:10px;cursor:pointer;transition:.18s}
+.qbtn:hover{border-color:var(--blue);color:var(--blue)}
+.qbtn:disabled{opacity:.5;cursor:default}
+.qsel{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13.5px;
+  font-weight:600;padding:8px 10px;border-radius:10px;outline:none;cursor:pointer}
+.toast{position:fixed;right:24px;bottom:24px;z-index:99;max-width:390px;
+  background:#1b2333;color:#fff;font-size:14px;line-height:1.75;padding:13px 17px;
+  border-radius:12px;box-shadow:0 8px 28px rgba(20,30,60,.25);opacity:0;
+  transform:translateY(8px);pointer-events:none;transition:.25s}
+.toast.show{opacity:1;transform:translateY(0)}
+.toast.bad{background:#a32d2d}
+/* ---------- 进程监控页 ---------- */
+.pcards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:18px;
+  padding:20px 22px;box-shadow:var(--shadow)}
+.pcard .pl{font-size:13.5px;color:var(--muted)}
+.pcard .pv{font-size:30px;font-weight:700;margin:8px 0 4px;color:var(--ink)}
+.pcard .ps{font-size:13px;color:var(--muted)}
+.pcard.warn .pv{color:var(--amber)}
+.pstatus{font-size:13.5px;color:var(--muted);margin:-4px 0 16px}
+.relbar{display:flex;align-items:center;gap:7px;font-size:13.5px;color:#1a6b45;
+ background:#eef8f2;border:1px solid #cbe9d8;border-radius:10px;
+ padding:8px 11px;margin:-4px 0 14px}
+/* 表头与数据行共用同一套网格列宽，保证每一列上下对齐 */
+.prow,.phead{display:grid;
+  grid-template-columns:42px minmax(190px,1.25fr) minmax(170px,1fr) 112px 96px 80px;
+  align-items:center;gap:16px;padding:16px 12px;border-bottom:1px solid #eef1f7}
+.prow:last-child{border-bottom:0}
+.prow{border-radius:12px;transition:background .14s}
+.prow:hover{background:#f7f9ff}
+.phead{padding:10px 12px 13px;font-size:13.5px;font-weight:600;color:#5c6880;
+  letter-spacing:.02em;background:transparent;border-bottom:1px solid var(--line);border-radius:0}
+.phead .pdot{visibility:hidden}
+.phead .ptraffic{text-align:right}
+.pnoact{font-size:14px;color:#aab4c6;text-align:left}
+/* 9px 状态点放大成带首字的应用标识，行才有分量 */
+.pdot{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
+  font-size:17px;font-weight:700;color:#fff;
+  background:linear-gradient(140deg,#6d86fb,#4f6ef7);
+  box-shadow:0 3px 9px rgba(79,110,247,.18)}
+.pdot.res{background:linear-gradient(140deg,#f5b85c,#ef9a26);box-shadow:0 3px 9px rgba(240,160,40,.18)}
+.pdot.always{background:linear-gradient(140deg,#aab6cc,#8e9bb3);box-shadow:0 3px 9px rgba(100,120,150,.15)}
+.pname{font-size:17px;font-weight:700;color:var(--ink);min-width:0;letter-spacing:.1px}
+.pn{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pnote{display:block;font-size:13px;font-weight:500;line-height:1.45;
+  color:#6b7690;margin-top:5px;white-space:normal}
+.pnote.orphan{color:#a8640a;font-weight:600}
+.pmeta{font-size:14px;color:#5c6880;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ptraffic{font-size:16px;color:var(--ink);font-weight:700;text-align:right;white-space:nowrap}
+.ptag{font-size:13.5px;padding:6px 12px;border-radius:20px;white-space:nowrap;justify-self:start;
+  background:var(--blue-soft);color:var(--blue);font-weight:600}
+.ptag.res{background:var(--amber-soft);color:#a8640a}
+.ptag.always{background:#f0f2f7;color:#5c6880}
+.pstop{border:1px solid #f3c9a8;background:#fff7f0;color:#a8640a;font-size:14px;
+  font-weight:600;padding:9px 16px;border-radius:10px;cursor:pointer;white-space:nowrap;justify-self:start}
+.pstop:hover{border-color:var(--amber)}
+.pstop:disabled{opacity:.5;cursor:default}
+.empty{padding:26px 4px;color:var(--muted);font-size:14px;line-height:1.8}
+.modal{position:fixed;inset:0;z-index:98;background:rgba(20,30,60,.36);
+  display:flex;align-items:center;justify-content:center;padding:20px}
+.modal-card{background:var(--card);border-radius:18px;padding:24px 26px;max-width:440px;
+  width:100%;box-shadow:0 18px 50px rgba(20,30,60,.25)}
+.modal-card h3{font-size:17px;font-weight:600;margin-bottom:10px}
+.modal-card p{font-size:15px;color:var(--ink2);line-height:1.8;white-space:pre-line}
+.modal-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+.qbtn.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+.qbtn.primary:hover{color:#fff;opacity:.9}
+
+/* ---------- v2.6 文件互传 ---------- */
+.share-hero{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap;margin-top:6px}
+.qrbox{width:230px;height:230px;flex:none;display:grid;place-items:center;
+  border:1px solid var(--line);border-radius:16px;background:#fff;padding:12px}
+.qrbox img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.qrph{color:var(--muted);font-size:14px;text-align:center;line-height:1.7}
+.share-info{flex:1;min-width:280px}
+.sstate{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600;
+  color:var(--muted);background:#f1f4fa;border-radius:20px;padding:5px 12px;margin-bottom:12px}
+.sstate.on{color:#1a8a56;background:#e7f6ee}
+.sstate.on:before{content:"";width:7px;height:7px;border-radius:50%;background:#1a8a56}
+.surl{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;color:var(--ink);
+  word-break:break-all;line-height:1.75;margin-bottom:6px}
+.stoken{font-size:13.5px;color:var(--muted);margin-bottom:16px}
+.sacts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.sbtn{border:1px solid var(--line);background:#fff;color:var(--ink2);font-size:15px;
+  font-weight:600;padding:10px 16px;border-radius:10px;cursor:pointer}
+.sbtn:hover{border-color:var(--blue);color:var(--blue)}
+.sbtn:disabled{opacity:.55;cursor:default}
+.sbtn.primary{background:var(--blue);border-color:var(--blue);color:#fff;padding:11px 22px;font-size:15.5px}
+.sbtn.primary:hover{background:#3f5ce0;color:#fff}
+.sbtn.primary.stop{background:#fff;border-color:#e4b2b2;color:#b23b3b}
+.sbtn.primary.stop:hover{background:#fff5f5;color:#b23b3b}
+.ssteps{font-size:13px;color:var(--muted)}
+.swarn{background:var(--amber-soft);border:1px solid #f3d9a6;color:#8a6322;
+  border-radius:10px;padding:10px 14px;font-size:13.5px;line-height:1.7;margin-bottom:14px}
+.sfilelist{margin-top:8px}
+/* 恢复显示是低频撤销路径：默认只留一个不抢眼的小文字入口，点开才展开 */
+.hidmore{border:0;background:none;color:var(--muted);font-size:13px;
+  padding:4px 2px;cursor:pointer;white-space:nowrap;
+  text-decoration:underline;text-underline-offset:3px}
+.hidmore:hover{color:var(--blue)}
+.hidpanel{border:1px solid var(--line);border-radius:10px;background:#fafbfe;
+  padding:10px 12px;margin-top:10px}
+.hidtop{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:13px;color:var(--muted);margin-bottom:6px}
+.hidlist{max-height:168px;overflow:auto}
+.hidrow{display:flex;align-items:center;gap:10px;padding:5px 0;
+  border-bottom:1px solid var(--line);font-size:13.5px}
+.hidrow:last-child{border-bottom:0}
+.hidname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hidbtn{border:0;background:none;color:var(--blue);font-size:13px;
+  cursor:pointer;white-space:nowrap;padding:2px 4px}
+.hidbtn:hover{text-decoration:underline}
+/* 0.9.62：列表左侧缩略图。图片盖在扩展名上，加载失败自行退回扩展名色块 */
+.sthumb{position:relative;width:44px;height:44px;flex:0 0 44px;border-radius:8px;
+  overflow:hidden;background:#eff2f9;display:flex;align-items:center;justify-content:center;
+  font-size:10px;font-weight:700;letter-spacing:.3px;color:#8a93a8}
+.sthumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.srow{display:flex;align-items:center;gap:12px;padding:11px 2px;
+  border-bottom:1px solid var(--line);font-size:15px}
+.srow:last-child{border-bottom:0}
+.sname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ssize{color:var(--muted);font-size:13.5px;white-space:nowrap}
+.slink{border:0;background:var(--blue-soft);color:var(--blue);font-size:13.5px;
+  padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.slink:hover{background:#dbe5ff}
+.slink.rm{background:#fff0f0;color:#b23b3b}
+.slink.rm:hover{background:#ffe0e0}
+/* 0.9.63：退出是低频危险操作，低调但一眼能认出 */
+.sbtn.quit{background:#fff0f0;color:#b23b3b;border-color:#e4b2b2}
+.sbtn.quit:hover{background:#ffe0e0}
+.stime{color:var(--muted);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.head-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ssum{font-size:13.5px;color:var(--muted);white-space:nowrap}
+.ghost.danger{color:#b23b3b;border-color:#e4b2b2}
+.ghost.danger:hover{background:#fff5f5}
+.ghost:disabled{opacity:.5;cursor:default}
+.sbtn.warn{border-color:#e0a94a;color:#8a6322;background:var(--amber-soft)}
+@media (max-width:860px){
+  .share-hero{gap:16px}.qrbox{width:190px;height:190px}
+  .stime{display:none}
+}
+
+/* ---------- 0.9.12 软件监控页 ---------- */
+.rsum{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px}
+.rstat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+.rstat b{display:block;font-size:23px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.rstat span{display:block;font-size:13px;color:var(--muted);margin-top:3px}
+.rstat.hi b{color:var(--blue)} .rstat.warn b{color:var(--amber)}
+.accountline{display:flex;align-items:center;gap:20px;background:var(--card);border:1px solid var(--line);
+ border-left:4px solid var(--blue);border-radius:14px;padding:16px 20px;margin-bottom:16px;box-shadow:var(--shadow)}
+.accountline .av{font-size:27px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.accountline .at{flex:1;font-size:13.5px;line-height:1.75;color:var(--ink2)}
+.accountline .at b{color:var(--ink)}
+.accountline .al{font-size:13px;color:var(--muted)}
+.rtoolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 12px}
+#rSearch{flex:1;min-width:200px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;
+ background:var(--card);font-size:15px;color:var(--ink);outline:none}
+#rSearch:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.rfilters{display:flex;gap:6px;flex-wrap:wrap}
+.rf{padding:7px 12px;border:1px solid var(--line);background:var(--card);border-radius:8px;
+ font-size:13.5px;color:var(--ink2);cursor:pointer}
+.rf.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.rgroup{background:var(--card);border:1px solid var(--line);border-radius:16px;
+ box-shadow:var(--shadow);margin-bottom:14px;overflow:hidden}
+.rgroup-h{display:flex;align-items:baseline;gap:10px;padding:14px 18px;
+ border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fbfcff,#fff)}
+.rgroup-h h2{font-size:16px;font-weight:650}
+.rgroup-h small{font-size:13px;color:var(--muted)}
+.rrow{display:flex;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid #f1f4fa}
+.rrow:last-child{border-bottom:0} .rrow:hover{background:#fafbff}
+.r-ico{width:36px;height:36px;flex:none;border-radius:10px;display:grid;place-items:center;
+ font-size:16px;font-weight:700;color:#fff;background:var(--blue)}
+.r-ico.off{background:#c3cbd9}
+.r-main{flex:1;min-width:0}
+.r-name{font-size:15.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-why{font-size:13px;color:var(--muted);margin-top:2px}
+.rsignals{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.rsig{font-size:12.5px;padding:2px 8px;border-radius:6px;background:#f1f4fa;color:var(--ink2)}
+.rsig.on{background:var(--blue-soft);color:#2d4bc4}
+.rsig.warn{background:var(--amber-soft);color:#8a6322}
+.rsig.lid{background:var(--purple-soft);color:#6b3fc0}
+.r-act{flex:none;display:flex;align-items:center;gap:8px}
+.rbtn{padding:7px 12px;border:1px solid var(--line);background:var(--card);border-radius:8px;
+ font-size:13.5px;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.rbtn:hover{border-color:var(--blue);color:var(--blue)} .rbtn:disabled{opacity:.5;cursor:default}
+.rbtn.resume{border-color:#a8d8bd;color:#187a4b;background:#f0faf4}
+.rno{font-size:12.5px;color:var(--muted);white-space:nowrap;max-width:140px;text-align:right}
+.cards.account{grid-template-columns:240px 1fr}
+.account-note{background:var(--card);border:1px solid var(--line);border-radius:14px;
+ padding:16px 18px;font-size:13.5px;line-height:1.8;color:var(--ink2);box-shadow:var(--shadow)}
+.account-note b{color:var(--ink)}
+@media(max-width:860px){
+ .rsum{grid-template-columns:repeat(2,1fr)}
+ .cards.account{grid-template-columns:1fr}
+ .accountline{flex-direction:column;align-items:flex-start;gap:8px}
+ .rno{display:none}
+}
+
+/* ---------- 0.9.2 图表看板 ---------- */
+.boardtop{display:flex;align-items:center;gap:24px;background:var(--card);border:1px solid var(--line);
+ border-left:4px solid var(--blue);border-radius:16px;padding:18px 22px;box-shadow:var(--shadow);margin-bottom:16px}
+.boardtop .bl{font-size:13px;color:var(--muted)}
+.boardtop .bv{font-size:33px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.boardtop .bs{font-size:13.5px;color:var(--ink2);margin-top:2px}
+.boardtop .bnote{flex:1;font-size:13px;line-height:1.75;color:var(--ink2);
+ border-left:1px solid var(--line);padding-left:22px}
+.boardtop .bnote b{color:var(--ink)}
+.rankgrid{display:flex;flex-direction:column}
+.brow{display:grid;grid-template-columns:172px 154px 1fr 78px 92px 84px;align-items:center;gap:12px;
+ padding:13px 6px;border-bottom:1px solid #f1f4fa}
+.brow:last-child{border-bottom:0} .brow:hover{background:#fafbff}
+.bname{font-size:15px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.heat{display:flex;gap:1px}
+.hc{width:5px;height:12px;border-radius:1.5px;background:#F1EFE8;display:block}
+.hc.ha{background:#85B7EB} .hc.hg{background:#EF9F27}
+.hc:hover{outline:1px solid #888780}
+.bbar{height:7px;border-radius:4px;background:#eef2fa;overflow:hidden}
+.bbar i{display:block;height:100%;border-radius:4px;background:#85B7EB}
+.bmb{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+.bst{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bst.on{color:#2d4bc4} .bst.warn{color:#8a6322}
+.bact{text-align:right}
+.bact .rbtn{padding:5px 10px;font-size:12.5px}
+@media(max-width:900px){
+ .brow{grid-template-columns:118px 1fr 68px 78px;gap:8px}
+ .heat{display:none}
+ .boardtop{flex-direction:column;align-items:flex-start;gap:10px}
+ .boardtop .bnote{border-left:0;padding-left:0}
+}
+.alertbar{display:flex;align-items:center;gap:10px;background:var(--amber-soft);
+ border:1px solid #f3dcb4;border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.ab-i{width:18px;height:18px;border-radius:50%;background:#f0a028;color:#fff;font-size:13px;
+ display:grid;place-items:center;flex:none;font-weight:600}
+.ab-t{flex:1;font-size:13.5px;color:#8a6322;line-height:1.5}
+.ab-more{border:0;background:transparent;color:#8a6322;font-size:13px;cursor:pointer;
+ text-decoration:underline;white-space:nowrap}
+.alertdetail{margin-bottom:10px}
+
+/* ---------- 0.9.3 减法 ---------- */
+.boardtop{display:flex;flex-direction:column;align-items:flex-start;gap:2px;background:var(--card);
+ border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:16px;padding:16px 22px;
+ box-shadow:var(--shadow)}
+.boardtop .bl{font-size:13px;color:var(--muted)}
+.boardtop .bv{font-size:36px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.boardtop .bs{font-size:13.5px;color:var(--ink2)}
+.brow{display:grid;grid-template-columns:210px 1fr 92px;align-items:center;gap:16px;
+ padding:11px 4px;border-bottom:1px solid #f1f4fa}
+.brow:last-child{border-bottom:0}
+.bmore-note{font-size:13px;color:var(--muted);padding:10px 4px 2px}
+.rsumline{font-size:14px;color:var(--ink2);background:var(--card);border:1px solid var(--line);
+ border-radius:12px;padding:13px 16px;margin-bottom:14px}
+.rsumline b{color:var(--ink);font-weight:600}
+.alwaysfold{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
+.alwaysfold .morebtn{font-size:13.5px}
+#alwaysBox .phead{margin-top:10px}
+/* 0.9.12：开机自启清单（按软件分组，可展开看每一项） */
+.arow{display:grid;grid-template-columns:1fr 200px 104px;align-items:center;gap:14px;
+ padding:15px 12px;border-bottom:1px solid #eef1f7;border-radius:12px;transition:background .14s}
+.arow:hover{background:#f7f9ff}
+.arow:last-child{border-bottom:0}
+.aname{font-size:16px;color:var(--ink);font-weight:600;display:flex;align-items:center;gap:9px;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adot{width:9px;height:9px;border-radius:50%;background:#ccd5e6;flex:none}
+.adot.on{background:#35c08a}
+.ameta{font-size:14px;color:#5c6880}
+.abtn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:14px;
+ font-weight:600;border-radius:9px;padding:8px 14px;cursor:pointer;white-space:nowrap}
+.abtn:hover{border-color:var(--blue);color:var(--blue)}
+.abtn:disabled{opacity:.45;cursor:default}
+.abtn.on:hover{border-color:#d9793f;color:#c1622c}
+.aitems{padding:0 4px 12px 15px;border-bottom:1px solid #eef1f7}
+.airow{display:flex;justify-content:space-between;align-items:center;gap:12px;
+ font-size:13.5px;color:#5c6880;padding:6px 0}
+.airow code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--ink2)}
+.airow .aioff{color:#d4443f}
+.autofoot{font-size:13.5px;color:#5c6880;margin-top:10px;line-height:1.8}
+.autofoot b{color:var(--ink2)}
+h2 small{font-size:13.5px;font-weight:600;color:#5c6880;margin-left:6px}
+
+.brow{grid-template-columns:1fr 1.2fr 92px 70px;padding:13px 6px}
+/* 0.9.9：排行行可点，选中后用右侧时段图看它的分时分布 */
+.brow{cursor:pointer;border-radius:10px;transition:background .12s}
+.brow:hover{background:#f7f9ff}
+.brow.sel{background:#eef2ff}
+.brow.sel .bname{color:var(--blue);font-weight:600}
+.hourclear{color:var(--blue);cursor:pointer;margin-left:8px;font-size:13px;
+ border-bottom:1px dashed currentColor;white-space:nowrap}
+.hourclear:hover{color:var(--blue-d)}
+/* 0.9.10：自绘悬浮提示。原生 title 由系统控制，约 1 秒才弹出，本地应用也一样慢，
+   所以柱状图全部改用 data-tip + 这个跟随鼠标的气泡，移上去立刻出现。 */
+#tipBox{position:fixed;z-index:99;left:0;top:0;max-width:340px;padding:7px 10px;
+ border-radius:9px;background:rgba(26,34,54,.95);color:#fff;font-size:13.5px;line-height:1.75;
+ pointer-events:none;opacity:0;transition:opacity .07s linear;
+ box-shadow:0 6px 20px rgba(20,30,60,.22);white-space:normal;word-break:break-word;font-variant-numeric:tabular-nums}
+#tipBox.on{opacity:1}
+#tipBox b{font-weight:600}
+#tipBox .tsub{color:#b9c4dc}
+.brow.rest{opacity:.72}
+
+/* ---------- 0.9.34 本机安装的应用 / 卸载 ---------- */
+.iapp{display:grid;grid-template-columns:42px minmax(240px,1fr) 108px 108px 100px 84px 84px;align-items:center;
+ gap:14px;padding:15px 12px;border-bottom:1px solid #eef1f7;border-radius:12px;transition:background .14s}
+.iapp:hover{background:#f7f9ff}
+.iapp-h .th{cursor:pointer;user-select:none;display:flex;align-items:center;gap:5px}
+.iapp-h .th.r{justify-content:flex-end}
+.iapp-h .ar{font-style:normal;font-size:12px;color:var(--blue);margin-left:1px}
+.iapp-h .ar.dim{color:#c9d2e3;opacity:0;transition:opacity .12s}
+.iapp-h .th:hover .ar.dim{opacity:1}
+.iapp-h .th{padding:2px 0}
+.iapp-h{position:sticky;top:56px;z-index:2;background:var(--card);display:grid;grid-template-columns:42px minmax(240px,1fr) 108px 108px 100px 84px 84px;gap:14px;
+ padding:8px 12px 12px;font-size:13.5px;font-weight:600;color:#5c6880;border-bottom:1px solid var(--line)}
+.iapp-ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
+ font-size:17px;font-weight:700;color:#fff;background:linear-gradient(140deg,#6d86fb,#4f6ef7);
+ box-shadow:0 3px 9px rgba(79,110,247,.18)}
+.iapp-b{font-size:13.5px;color:#5c6880;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iapp-cat{font-size:12px;font-weight:600;color:#4a5b7a;background:#eef2fa;border-radius:6px;
+ padding:2px 8px;margin-left:8px;vertical-align:1.5px;letter-spacing:.2px}
+.iapp-d{font-size:14.5px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.iapp-d.dim{color:#8792a6}
+.r{text-align:right}
+.pager{display:flex;align-items:center;justify-content:center;gap:14px;padding:16px 0 4px;
+ font-size:13.5px;color:#5c6880}
+.pbtn{border:1px solid var(--line);background:var(--card);color:var(--ink2);border-radius:8px;
+ padding:5px 12px;cursor:pointer;font-size:12.5px}
+.pbtn:disabled{opacity:.4;cursor:default}
+.iapp:last-child{border-bottom:0}
+.iapp-n{font-size:17px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.1px}
+.iapp-v{font-size:13.5px;font-weight:500;color:#5c6880;margin-left:8px}
+.iapp-s{grid-column:2 / 3;font-size:13px;color:#5c6880;margin-top:4px;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iapp-wrap{display:flex;flex-direction:column;min-width:0}
+.iapp-meta{font-size:15px;font-weight:700;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.iapp-run{font-size:13.5px;font-weight:600;color:#2d4bc4}
+.iapp-run.off{color:transparent}
+.abtn.danger{border-color:#f0c8c6;color:#c0392b;font-size:14px;padding:8px 14px}
+.abtn.danger:hover{border-color:#d4443f;color:#b03028;background:#fff6f5}
+.qbtn.danger{background:#c0392b;border-color:#c0392b;color:#fff}
+.qbtn.danger:hover{background:#a93226;border-color:#a93226;color:#fff}
+#cfMsg{white-space:pre-wrap;word-break:break-word;text-align:left;max-height:52vh;overflow:auto;
+ font-size:13.5px;line-height:1.7}
+
+/* ---------- 0.9.37 两栏 + 面板内独立滚动 ---------- */
+/* 只留一个滚动条：软件监控页整体滚动，页面本身不滚 */
+body.noscroll{overflow:hidden}
+#tabResident{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px}
+#tabResident::-webkit-scrollbar{width:8px}
+#tabResident::-webkit-scrollbar-thumb{background:#d8dfec;border-radius:4px}
+#tabResident::-webkit-scrollbar-thumb:hover{background:#c3cce0}
+#tabResident::-webkit-scrollbar-track{background:transparent}
+#tabResident>.rtoolbar{position:sticky;top:0;z-index:4;background:var(--bg);padding:6px 0}
+.sc .head{position:sticky;top:52px;z-index:3;background:var(--card);
+ padding-bottom:8px;margin-top:-2px}
+.selsort{display:flex;gap:6px;align-items:center}
+.selsort button{border:1px solid var(--line);background:var(--card);color:var(--muted);
+ font-size:12.5px;border-radius:8px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+.selsort button.on{border-color:var(--blue);color:var(--blue);background:#f2f5ff;font-weight:600}
+/* 软件监控页：区块标题跟着列表一起放大，别让大字标列表配小标题 */
+#tabResident .panel{padding:24px 26px}
+#tabResident .panel h2{font-size:18.5px}
+#tabResident .panel .desc{font-size:14px;color:#5c6880}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <div class="logo">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+          <path d="M3 17.5L8.5 12L12.5 15.5L18 8L23 12.5" stroke="#fff" stroke-width="2.2"
+                stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="8.5" cy="12" r="2" fill="#fff"/><circle cx="18" cy="8" r="2" fill="#fff"/>
+        </svg>
+      </div>
+      <div>
+        <h1>流光拾账</h1>
+        <p>总共用了多少 · 分别是谁用的</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <span class="live"><i></i> 正在记录</span>
+      <span class="stamp" id="stamp"></span>
+    </div>
+  </header>
+
+  <div id="notice"></div>
+
+  <div class="tabbar">
+    <div class="tabs">
+      <button class="tab on" data-tab="traffic">看板</button>
+      <button class="tab" data-tab="resident">软件监控</button>
+      <button class="tab" data-tab="files">文件互传</button>
+      <button class="tab" data-tab="process">设置</button>
+    </div>
+  </div>
+
+  <div id="tabTraffic">
+    <div class="toolbar">
+      <div class="seg" id="seg">
+        <button data-r="7" style="display:none">近 7 天</button>
+        <button data-r="14" style="display:none">近 14 天</button>
+        <button data-r="30" style="display:none">近 30 天</button>
+        <button data-r="0" class="on">全部</button>
+      </div>
+      <div class="daypick">
+        <label>查看日期</label>
+        <select id="daySel"></select>
+      </div>
+      <button class="ghost" id="exportBtn">导出 CSV 明细</button>
+    </div>
+    <div class="scope-hint" id="scopeHint" style="display:none"></div>
+
+    <section class="cards">
+      <div class="card">
+        <div class="stat-label" id="labTotal">当天总流量</div>
+        <div class="stat-value num" id="vTotal">—</div>
+        <div class="stat-sub" id="vDownUp">—</div>
+        <div class="mini"><span class="d" id="miniD"></span><span class="u" id="miniU"></span></div>
+      </div>
+      <div class="card">
+        <div class="stat-label">这天最费流量的</div>
+        <div class="stat-value app" id="vTopApp">—</div>
+        <div class="stat-sub" id="vTopSub">—</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">这天识别到的</div>
+        <div class="stat-value num" id="vAppCount">—</div>
+        <div class="stat-sub" id="vAppSum" title="软件逐项是实测值；总量来自物理网卡。「未归因」拆成「未采到（看板没运行）」和「系统与链路开销（不属于任何软件）」两笔，三笔相加等于总量">—</div>
+      </div>
+    </section>
+
+    <div class="rangesum" id="rangeSum"></div>
+
+    <div class="grid2">
+      <section class="panel">
+        <div class="head"><div>
+          <h2>对外流量 · 按应用</h2>
+          <div class="desc" title="只算对外网卡收发；没拆到应用的历史流量如实留在「未识别」">实测 · 从大到小</div>
+        </div></div>
+        <div class="rankgrid" id="bRank"></div>
+        <div class="bmore-note" id="bMoreNote"></div>
+      </section>
+      <section class="panel">
+        <h2>这天各时段</h2>
+        <div class="desc" id="hourDesc">点应用只看它 · 点柱子换一天</div>
+        <div class="hour-chart" id="hourChart"></div>
+        <div class="hour-axis"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div>
+        <div class="hour-note" id="hourNote"></div>
+        <div class="gapbox" id="gapBox" style="display:none">
+          <div class="gap-title">合盖 / 未采样时段</div>
+          <div class="gap-sub" id="gapSub"></div>
+          <div id="gapList"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="head"><div>
+        <h2>每天用了多少</h2>
+        <div class="desc">点柱子切到那天</div>
+      </div></div>
+      <div class="chart-wrap">
+        <div class="axis" id="axis"></div>
+        <div class="chart" id="dayChart"></div>
+        <div id="dayLabs" style="display:flex;gap:6px"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>安装与运行状态</h2>
+      <div class="status-grid" id="statusGrid"></div>
+    </section>
+  </div>
+
+  <div id="tabResident" style="display:none">
+    <div class="rsumline" id="rSum"></div>
+    <div class="rtoolbar">
+      <input id="rSearch" type="search" placeholder="找软件、自启项或已安装的应用…" autocomplete="off">
+      <button class="qbtn" id="btnOff" title="临时收起，打开软件会自动放回">一键收起</button>
+      <button class="qbtn" id="btnRestore" title="把收起的服务全部放回">全部放回</button>
+    </div>
+    <div class="pstatus" id="pStatus">每 8 秒自动刷新。</div>
+
+<section class="panel sc" id="residualBox">
+      <div class="head">
+        <div>
+          <h2>已退出，后台还在跑 <small id="resSum"></small></h2>
+          <div class="desc" title="停止 = 先卸自启项再结束进程，打开软件自动放回">主界面关了、进程还在 → 可停</div>
+        </div>
+        <button class="ghost" id="pRefresh" title="立即重新读一次进程">刷新</button>
+      </div>
+      <div id="resList"></div>
+    </section>
+
+    <section class="panel sc">
+      <div class="head"><div>
+        <h2>正在运行 <small id="runSum"></small></h2>
+      </div></div>
+      <div id="runList"></div>
+    </section>
+
+<section class="panel sc">
+      <div class="head">
+        <div>
+          <h2>开机自启动 <small id="autoSum"></small></h2>
+          <div class="desc" title="关掉后开机不再自动起；手动打开软件照常能用">登录时自己起来的</div>
+        </div>
+        <button class="ghost" id="autoReset" title="把我在这里关过的自启项一次开回来">恢复我关过的</button>
+      </div>
+      <div id="autoList"></div>
+      <div class="autofoot" id="autoSysNote"></div>
+    </section>
+
+
+    <section class="panel sc">
+      <div class="head">
+        <div>
+          <h2>本机安装的应用 <small id="appsSum"></small></h2>
+          <div class="desc" title="点「卸载」会先列出要删的每一条路径，确认后才动手；系统自带的应用不在此列">系统自带的不列</div>
+        </div>
+        <div class="selsort">
+          <button class="ghost" id="appsRefresh" title="重新扫一遍 /Applications">重新扫描</button>
+        </div>
+      </div>
+      <div id="appsList"><div class="empty">切换到这一页会自动扫描。</div></div>
+    </section>
+<div class="alwaysfold">
+      <button class="morebtn" id="alwaysBtn">没有主界面 / 系统级常驻 <b id="pAlways">—</b> 个 · 看板不代管 ▾</button>
+      <div id="alwaysBox" style="display:none"></div>
+    </div>
+  </div>
+
+  <div id="tabProcess" style="display:none">
+    <!-- 0.9.63：菜单栏下拉菜单里的内容搬到这里；点图标直接开面板，不再先弹菜单 -->
+    <section class="panel" style="padding:16px 20px">
+      <div class="head"><div>
+        <h2 style="font-size:16px;margin-bottom:10px">本机</h2>
+      </div></div>
+      <div class="quick">
+        <span class="badge" id="appState">运行中 · 每 20 秒记录</span>
+        <span class="ssum" id="appVer">v—</span>
+      </div>
+      <div class="quick" style="margin-top:10px">
+        <button class="sbtn" id="btnRefreshNow">立即刷新</button>
+        <button class="sbtn" id="btnOpenData">打开数据文件夹</button>
+      </div>
+      <div class="quick" style="margin-top:10px">
+        <button class="sbtn" id="btnToggleShare">文件互传：读取中</button>
+        <button class="sbtn" id="btnToggleAuto">开机自启：读取中</button>
+        <button class="sbtn quit" id="btnQuit">退出流光拾账（停止记录）</button>
+      </div>
+    </section>
+
+    <section class="panel" style="padding:16px 20px">
+      <div class="head"><div>
+        <h2 style="font-size:16px;margin-bottom:10px">关于</h2>
+        <div class="desc">流光拾账 · 剑青藤出品</div>
+      </div></div>
+      <div class="quick">
+        <span class="badge">版本：<b id="aboutVersion">—</b></span>
+        <button class="sbtn" id="btnCheckUpdate">检查更新</button><button class="sbtn" id="btnOfficialSite">青藤坊官网</button>
+      </div>
+    </section>
+
+    <section class="panel" style="padding:16px 20px">
+      <div class="head"><div>
+        <h2 style="font-size:16px;margin-bottom:10px">省电与合盖</h2>
+      </div></div>
+      <div class="quick">
+        <span class="badge" id="pwBadge">电源：<b>—</b></span>
+        <select class="qsel" id="powerSel" title="温和关后台同步；标准再关合盖长连接；彻底再加低电量模式，可随时恢复">
+          <option value="">省电档位：未设置</option>
+          <option value="gentle">省电档位：温和</option>
+          <option value="standard">省电档位：标准</option>
+          <option value="full">省电档位：彻底</option>
+          <option value="restore">恢复改动前设置</option>
+        </select>
+      </div>
+    </section>
+  </div>
+
+  <div id="tabFiles" style="display:none">
+    <section class="panel">
+      <div class="head"><div>
+        <h2>文件互传</h2>
+        <div class="desc" title="连不上先查是否同一 WiFi；移除只改列表，原文件不动">同一 WiFi，手机扫码直接传</div>
+      </div></div>
+
+      <div class="swarn" id="shareWarn" style="display:none"></div>
+
+      <div class="share-hero">
+        <div class="qrbox">
+          <img id="shareQR" alt="互传二维码" style="display:none">
+          <div class="qrph" id="shareQRPh">未开启</div>
+        </div>
+        <div class="share-info">
+          <div class="sstate" id="shareState">未开启</div>
+          <div class="surl" id="shareURL">开启后显示地址和二维码</div>
+          <div class="stoken" id="shareToken"></div>
+          <div class="sacts">
+            <button class="sbtn primary" id="btnShareToggle">开启文件互传</button>
+            <button class="sbtn" id="btnShareCopy" style="display:none">复制地址</button>
+            <button class="sbtn" id="btnShareRestart" style="display:none">重新开启（换 WiFi 后点）</button>
+            <button class="sbtn" id="btnShareOpen">在访达中打开共享文件夹</button>
+          </div>
+          <div class="ssteps">1 点开启　2 手机扫码　3 互传文件　· 不想要的条目可「移除」　· 用完点「关闭」</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="head"><div>
+        <h2>共享文件夹里的文件</h2>
+      </div>
+      <div class="head-acts">
+        <span class="ssum" id="shareSummary"></span>
+        <button class="ghost" id="btnShareAdd" title="把文件放进共享文件夹，手机就能下载">添加要发送的文件</button>
+        <button class="ghost danger" id="btnShareClear" title="只从列表移除，文件原样留在共享文件夹">清空</button>
+        <button class="hidmore" id="btnShareRestore" style="display:none"></button>
+      </div></div>
+      <div id="shareList" class="sfilelist"><div class="empty">还没有文件 · 点「添加要发送的文件」，或用手机扫码上传</div></div>
+      <div class="hidpanel" id="shareHidden" style="display:none">
+        <div class="hidtop"><span>这些文件仍在共享文件夹，只是没在列表里显示</span>
+          <button class="hidbtn" id="btnShareRestoreAll">全部恢复</button>
+        </div>
+        <div class="hidlist" id="shareHiddenList"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="modal" id="confirmBox" style="display:none">
+    <div class="modal-card">
+      <h3 id="cfTitle">请确认</h3>
+      <p id="cfMsg"></p>
+      <div class="modal-btns">
+        <button class="qbtn" id="cfNo">取消</button>
+        <button class="qbtn primary" id="cfYes">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    流光拾账 · 数据只保存在这台电脑，不联网、不上报、不记录访问内容；进程数据只在本机读取，关窗后不保留<br>
+    要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」<br>
+    测试版 · 数据只保存在这台电脑
+  </footer>
+</div>
+
+<script>
+const DATA = __DATA_JSON__;
+const $ = s => document.querySelector(s);
+let range = 0;   // 0 = 全部；7/14/30 = 趋势图显示最近 N 天
+let selected = DATA.today;
+// 0.9.9：选中某个应用后，右侧时段图单独看它的分时；再点一次或点「看全天」取消。
+// 没选中时就是当天全部（网卡口径），两种口径在描述里分开写清。
+let selApp = null;
+
+// 0.9.64：DATA.today 只是「生成这份页面那一刻的今天」，页面放一夜它就过期了。
+// 页面自己算出真实的今天，别再拿昨天的数标成「今天」。
+function tbToday(){
+  const d = new Date(), p = n => (n < 10 ? "0" + n : "" + n);
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+const REAL_TODAY = tbToday();
+const DATA_STALE = DATA.today !== REAL_TODAY;
+
+// 范围决定「可选日期集合」，日期决定「下方详情」，两者永远一致
+function visibleDays(){ return range > 0 ? DATA.days.slice(-range) : DATA.days.slice(); }
+function rangeLabel(){ return range > 0 ? ("最近 " + range + " 天") : ("全部 " + DATA.days.length + " 天"); }
+
+function fmt(n){
+  n = Number(n) || 0;
+  const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while(n >= 1024 && i < 4){ n /= 1024; i++; }
+  if(i === 0) return Math.round(n) + " B";
+  return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + " " + u[i];
+}
+function D(d){ return DATA.days.find(x => x.date === d) || null; }
+function shortDate(d){ const p = d.split("-"); return p[1] + "/" + p[2]; }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function renderNotice(){
+  const box = $("#notice");
+  const sum = DATA.days.reduce((s,d) => s + d.total, 0);
+  const n = DATA.days.filter(d => d.total > 0).length;
+  if(sum < 1024 * 1024){
+    box.innerHTML = '<div class="notice"><b>刚开始记录。</b> 数据从 ' +
+      esc(DATA.generated) + ' 开始采集，用一会儿（开网页、传文件）再回来看，' +
+      '柱图和应用排行就会慢慢填满；明天起就能做每天对比了。</div>';
+  } else if(n <= 1){
+    box.innerHTML = '<div class="notice">目前只有 1 天记录，明天打开就能看到每天对比了。</div>';
+  } else box.innerHTML = "";
+}
+
+function renderSelect(){
+  const sel = $("#daySel");
+  const days = visibleDays().slice().reverse();
+  sel.innerHTML = days.map(d => '<option value="' + d.date + '">' +
+    (d.date === REAL_TODAY ? "今天 · " : "") + d.date + "</option>").join("");
+  // 选中日若被新范围裁掉，自动落回范围内最新的一天
+  if(!days.some(d => d.date === selected)) selected = days.length ? days[0].date : DATA.today;
+  sel.value = selected;
+}
+
+function renderScope(){
+  const n = DATA.days.length;
+  $("#seg").querySelectorAll("button").forEach(b => {
+    const r = Number(b.dataset.r);
+    // 记录还没超过这个范围时，按钮点了也看不出差别 —— 干脆不摆出来
+    b.style.display = (r > 0 && n <= r) ? "none" : "";
+    b.classList.toggle("on", r === range);
+  });
+  let hint = "共 <b>" + n + " 天</b>记录 · 上面的合计与趋势图按<b>" + rangeLabel() + "</b>算；" +
+    "卡片、软件排行、时段图看的是<b>" +
+    (selected === REAL_TODAY ? "今天" : selected) + "这一天的单日数据</b>。" +
+    "点柱子或换日期即可切换。";
+  if(n <= 7) hint += "<br>记录满 8 天后，左边会自动出现范围按钮。";
+  $("#scopeHint").innerHTML = hint;
+}
+
+function renderQuality(){ /* 0.9.1：质量条 / 覆盖率已停用 */ }
+function renderCards(){ /* 0.9.2：总量已在看板顶部，不再单独渲染卡片 */ }
+
+// 0.9.8：所选时间段的总流量合计。范围按钮（近 7 / 14 / 30 天 / 全部）控制它，
+// 与「查看日期」解耦：日期只决定下方单日明细，这条只回答「这段时间一共用了多少」。
+function renderRangeSum(){
+  const all = visibleDays();
+  const box = $("#rangeSum");
+  if(!all.length){ box.innerHTML = ""; return; }
+  const total = all.reduce((s,d) => s + d.total, 0);
+  const avg = total / all.length;
+  const peak = all.reduce((a,b) => (b.total > a.total ? b : a), all[0]);
+  const span = shortDate(all[0].date) +
+    (all.length > 1 ? " – " + shortDate(all[all.length - 1].date) : "");
+  let h = '<b>' + rangeLabel() + '</b><span class="rsep">·</span>' + span +
+    '<span class="rsep">·</span>合计 <b>' + fmt(total) + '</b>' +
+    '<span class="rsep">·</span>日均 <b>' + fmt(avg) + '</b>';
+  if(peak && peak.total > 0 && all.length > 1){
+    h += '<span class="rsep">·</span>最多 <span class="rpick" data-day="' + peak.date +
+      '" title="切到这一天">' + shortDate(peak.date) + '</span> 的 <b>' + fmt(peak.total) + '</b>';
+  }
+  box.innerHTML = h;
+}
+
+function renderDays(){
+  const all = visibleDays();
+  const max = Math.max(1, ...all.map(d => d.total));
+  $("#axis").innerHTML = [1,.75,.5,.25].map(f =>
+    '<span style="top:' + ((1-f)*100) + '%"><i>' + fmt(max*f) + '</i></span>').join("");
+  const chart = $("#dayChart"), labs = $("#dayLabs");
+  chart.innerHTML = ""; labs.innerHTML = "";
+  all.forEach(d => {
+    const h = Math.max(2, d.total / max * 100);
+    const col = document.createElement("div");
+    col.className = "col" + (d.date === selected ? " on" : "");
+    col.innerHTML = '<div class="tip">' + d.date + ' · 共 ' + fmt(d.total) + '</div>' +
+        '<div class="bar" style="height:' + h + '%"></div>';
+    col.onclick = () => { selected = d.date; $("#daySel").value = d.date;
+                          renderScope(); renderAll(); };
+    chart.appendChild(col);
+    const lab = document.createElement("div");
+    lab.className = "xlab" + (d.date === selected ? " on" : "");
+    lab.style.cssText = "flex:1;min-width:0;text-align:center";
+    lab.textContent = shortDate(d.date);
+    labs.appendChild(lab);
+  });
+}
+
+function dotColor(name){
+  const palette = ["#4f6ef7","#36b9e6","#f0a028","#8b5cf6","#ef6b8c","#26b8a8","#5b8def"];
+  let s = 0; for(let i=0;i<name.length;i++) s += name.charCodeAt(i);
+  return palette[s % palette.length];
+}
+
+
+// 当前选中的应用对象（该日该名）。取不到就当没选中，避免跨日残留出假图。
+function selAppData(){
+  if(!selApp) return null;
+  const pool = (DATA.userApps[selected] || []).concat(DATA.system[selected] || []);
+  return pool.find(x => x.name === selApp) || null;
+}
+
+function renderHourHead(){
+  const app = selAppData();
+  const desc = $("#hourDesc");
+  if(app){
+    desc.innerHTML = '只看 <b>' + esc(app.name) + '</b> · 这天 ' + fmt(app.total) +
+      ' <span class="hourclear" id="hourClear">看全天</span>';
+  } else {
+    desc.textContent = "点应用只看它 · 点柱子换一天";
+  }
+}
+
+function renderHours(){
+  const app = selAppData();
+  if(app){
+    // 应用视角：只画这个应用每小时的上传+下载，没有合盖斜纹（合盖只记在网卡账上）
+    const hb = app.hourBytes || {};
+    const vals = [];
+    for(let h=0;h<24;h++) vals.push(Number(hb[h]) || 0);
+    const amax = Math.max(1, ...vals);
+    let ahtml = "";
+    for(let h=0;h<24;h++){
+      const v = vals[h];
+      const pct = v ? Math.max(3, v / amax * 100) : 1;
+      const raw = app.total ? v / app.total * 100 : 0;
+      const share = raw > 0 && raw < 1 ? "<1" : Math.round(raw);
+      const atip = '<b>' + h + ' 点</b> · ' + fmt(v) +
+        (v ? " <span class='tsub'>占它全天 " + share + '%</span>' : '');
+      ahtml += '<div class="hour-col" data-tip="' + atip + '"><div class="hour-bar" style="height:' + pct +
+        '%">' +
+        '<div class="hour-seg normal" style="height:' + (v ? 100 : 0) + '%"></div>' +
+        '</div>' + (h % 6 === 0 ? '<div class="hour-lab">' + h + '</div>' : '') + '</div>';
+    }
+    $("#hourChart").innerHTML = ahtml;
+    return;
+  }
+  const rows = DATA.hours[selected] || [];
+  const map = {};
+  rows.forEach(r => map[r.h] = {v:r.down + r.up, gap:(r.gapDown||0) + (r.gapUp||0)});
+  const max = Math.max(1, ...Object.values(map).map(x => x.v));
+  let html = "";
+  for(let h=0;h<24;h++){
+    const x = map[h] || {v:0,gap:0};
+    const v = x.v, gap = Math.min(x.gap, v);
+    const normal = Math.max(0, v - gap);
+    const pct = v ? Math.max(3, v/max*100) : 1;
+    const normalPct = v ? normal/v*100 : 100;
+    const tip = '<b>' + h + ' 点</b> · ' + fmt(v) +
+      (gap > 0 ? " <span class='tsub'>含合盖 / 后台累计 " + fmt(gap) + '</span>' : '');
+    html += '<div class="hour-col" data-tip="' + tip + '"><div class="hour-bar" style="height:' + pct + '%">' +
+      '<div class="hour-seg normal" style="height:' + normalPct + '%"></div>' +
+      (gap > 0 ? '<div class="hour-seg bg" style="height:' + (100-normalPct) + '%"></div>' : '') +
+      '</div>' + (h % 6 === 0 ? '<div class="hour-lab">' + h + '</div>' : '') + '</div>';
+  }
+  $("#hourChart").innerHTML = html;
+}
+
+function renderHourNote(){
+  const app = selAppData();
+  if(app){
+    $("#hourNote").innerHTML = "「" + esc(app.name) + "」全天 " + fmt(app.total) +
+      " · 再点一次这行，或点上方「看全天」";
+    $("#hourNote").title = "24 根柱子相加 = 这个软件这天的实测用量";
+    return;
+  }
+  const gaps = DATA.gaps[selected] || [];
+  const estimated = !!(DATA.hourEstimated && DATA.hourEstimated[selected]);
+  const rows = DATA.hours[selected] || [];
+  const gapBytes = rows.reduce((s,r) => s + (r.gapDown||0) + (r.gapUp||0), 0);
+  let txt = "";
+  if(estimated) txt = "时段分布为<b>估算</b> · 日总量仍精确";
+  if(gaps.length){
+    const hours = gaps.reduce((s,g) => s + g.seconds, 0) / 3600;
+    txt += (txt ? "<br>" : "") + "<b>" + gaps.length + " 段</b>未采样 · 约 " +
+      hours.toFixed(1) + " 小时（浅色斜纹）";
+  }
+  if(!txt){
+    txt = gapBytes > 0
+      ? "约 " + fmt(gapBytes) + " 没能精确分时 · 日总量不受影响"
+      : "全天连续采样 · 可直接按小时看";
+  }
+  $("#hourNote").innerHTML = txt;
+}
+
+function renderGapProcs(){
+  // 看单个应用时，右侧是进程口径的分时，不再混入网卡口径的合盖清单
+  if(selAppData()){
+    $("#gapBox").style.display = "none";
+    $("#gapList").innerHTML = ""; $("#gapSub").innerHTML = "";
+    return;
+  }
+  const gaps = DATA.gaps[selected] || [];
+  const box = $("#gapBox");
+  if(!gaps.length){
+    box.style.display = "none";
+    $("#gapList").innerHTML = "";
+    $("#gapSub").innerHTML = "";
+    return;
+  }
+  box.style.display = "block";
+  $("#gapList").innerHTML = "";
+  const gapTotal = gaps.reduce((s,g) => s + g.total, 0);
+  $("#gapSub").innerHTML = "共 <b>" + fmt(gapTotal) + "</b> 没采到进程 · 算在总量里，" +
+    "按应用拆不出 → 未识别";
+  $("#gapSub").title = "这 " + gaps.length + " 段合盖 / 未采样时段的量计入总流量，" +
+    "但无法按应用拆分，如实留在「未识别」";
+}
+
+function renderStatus(){
+  const r = DATA.runtime || {};
+  const items = [
+    {ok:!!r.appInstalled, t:"客户端已安装", d:r.appInstalled ? "已安装 · 菜单栏常驻运行" : "未安装 · 请拖入应用程序文件夹"},
+    {ok:!!r.daemon, t:"记录状态", d:r.daemon ? "客户端运行中 · 每 20 秒采集一次" : "未运行 · 打开流光拾账即开始"},
+    {ok:!!r.launchd, t:"开机自启", d:r.launchd ? "已注册 · 登录自动运行" : (r.plistExists ? "配置已写好 · 下次登录生效" : "双击 App 自动配置")},
+    {ok:true, t:"版本与数据", d:"v" + (r.version || "1.0") + " · 已记录 " + DATA.days.filter(x => x.total > 0).length + " 天"},
+  ];
+  $("#statusGrid").innerHTML = items.map(x =>
+    '<div class="st-item"><div class="st-ico ' + (x.ok ? "ok" : "no") + '">' +
+    (x.ok ? "✓" : "–") + '</div><div class="st-txt"><b>' + esc(x.t) +
+    '</b><span data-tip="' + esc(x.d) + '">' + esc(x.d) + '</span></div></div>').join("");
+}
+
+function renderAll(){
+  renderMain(); renderScope(); renderRangeSum(); renderDays();
+  renderHours(); renderHourHead(); renderHourNote(); renderGapProcs(); renderStatus(); renderResidents();
+}
+
+function appRow(a, used){
+  const cls = a.state === "在用" ? "using" : a.state === "已退出还在跑" ? "residual" : "";
+  return '<div class="app-row"><div class="app-ico">' +
+    esc((a.name || "?")[0].toUpperCase()) + '</div>' +
+    '<div class="app-n" title="' + esc(a.name) + '">' + esc(a.name) + '</div>' +
+    '<span class="app-s ' + cls + '">' + esc(a.state || "没在用") + '</span>' +
+    '<div class="app-v num">' + (used ? fmt(a.total) : "—") + '</div></div>';
+}
+
+let rQuery = "";
+
+let bExpanded = false;
+
+function renderMain(){
+  renderCards();
+  renderRank();
+}
+
+function renderCards(){
+  const d = D(selected);
+  const down = d ? d.down : 0, up = d ? d.up : 0, total = d ? d.total : 0;
+  $("#labTotal").textContent = (selected === REAL_TODAY ? "今天" : "当天") + "总流量";
+  $("#vTotal").textContent = fmt(total);
+  $("#vDownUp").innerHTML = "下载 <b>" + fmt(down) + "</b>　上传 <b>" + fmt(up) + "</b>";
+  const p = total > 0 ? down / total * 100 : 50;
+  $("#miniD").style.width = p + "%"; $("#miniU").style.width = (100 - p) + "%";
+
+  const ua = DATA.userApps[selected] || [], sy = DATA.system[selected] || [];
+  // 一律按流量大小排。「未识别」有多大就该排多靠前，藏到后面等于假装问题不存在。
+  const all = ua.map(a => ({name:a.name, total:a.total}))
+    .concat(sy.map(a => ({name:a.name, total:a.total})))
+    .sort((x, y) => y.total - x.total);
+  $("#vTopApp").textContent = all.length ? all[0].name : "—";
+  const appSum = ua.reduce((t, a) => t + a.total, 0);
+  const gapSum = sy.reduce((t, a) => t + a.total, 0);
+  const pct = total > 0 && all.length ? Math.round(all[0].total / total * 100) : 0;
+  $("#vTopSub").textContent = all.length ? fmt(all[0].total) + " · 占总量 " + pct + "%" : "这天没有记录";
+  $("#vAppCount").textContent = ua.length + " 项";
+  // 三笔账写成一条看得见的等式：软件合计 + 差额 = 网卡总量，一字节都不漏。
+  $("#vAppSum").textContent = all.length
+    ? "软件 " + fmt(appSum) + " ＋ 未归因 " + fmt(gapSum) + " ＝ " + fmt(total) : "";
+}
+
+function renderRank(){
+  const ua = DATA.userApps[selected] || [], sy = DATA.system[selected] || [];
+  // 全部（含未识别）按用量统一排序，不把任何一项藏到后面
+  const all = ua.map(a => ({name:a.name, total:a.total, procs:null}))
+    .concat(sy.map(a => ({name:a.name, total:a.total, procs:a.procs || null,
+                          hourBytes:a.hourBytes || null})))
+    .sort((x, y) => y.total - x.total);
+  const max = Math.max(1, ...all.map(x => x.total));
+  const resByName = {};
+  (DATA.residents || []).forEach(x => { resByName[x.name] = x; });
+  // 0.9.64：上限从 40 提到 200。昨天一天就认出了 50 多个应用，40 会把后面的
+  // 折成「其余 N 项」——这正是用户不要的「藏起来」。只有异常多时才收口。
+  const LIMIT = 200;
+  const shown = all.length <= LIMIT ? all : all.slice(0, LIMIT - 1);
+  const restN = all.length - shown.length;
+  const restTotal = restN ? all.slice(LIMIT - 1).reduce((t, a) => t + a.total, 0) : 0;
+  const rowHtml = x => {
+    const r = resByName[x.name];
+    const st = r ? (r.state === "在用" ? "在用" : r.state === "后台" ? "后台" : "") : "";
+    let tip = "";
+    if(x.procs && x.procs.length){
+      tip = '<b>' + esc(x.name) + '</b> · 构成明细<br>';
+      x.procs.slice(0, 6).forEach(p => { tip += esc(p.name) + ' ' + fmt(p.total) + '<br>'; });
+      tip = ' data-tip="' + tip + '"';
+    } else if(x.name.indexOf('未识别') >= 0){
+      tip = '<b>' + esc(x.name) + '</b> · 走了代理、但没归到具体应用的流量<br>' +
+        "<span class='tsub'>连接在两次采样之间就断开、或发起进程已退出，查不到是谁；" +
+        '这部分不按占比摊给任何软件，如实单列</span>';
+      tip = ' data-tip="' + tip + '"';
+    } else if(x.name.indexOf('未采到') >= 0 || x.name.indexOf('开销') >= 0){
+      // 差额拆成两笔：一笔是看板没运行期间的，一笔是 socket 层看不见的。
+      const isMiss = x.name.indexOf('未采到') >= 0;
+      tip = '<b>' + esc(x.name) + '</b> · 网卡总账减去逐项实测后的差<br>' +
+        "<span class='tsub'>" + (isMiss
+          ? '看板退出、电脑睡眠的那段时间网卡照样在收发，这段谁也没采集，按实测缺口补在账上'
+          : '链路层帧头、TCP 重传、组播广播、TLS 加密这些字节，内核的 socket 计数里没有对应进程，不属于任何软件') +
+        '</span>';
+      tip = ' data-tip="' + tip + '"';
+    }
+    return '<div class="brow' + (selApp === x.name ? " sel" : "") + '" data-app="' + esc(x.name) +
+      '" data-total="' + x.total + '"' + tip + '><div class="bname">' + esc(x.name) + '</div>' +
+      '<div class="bbar"><i style="width:' + Math.max(2, x.total / max * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="bmb">' + fmt(x.total) + '</div>' +
+      '<div class="bst ' + (st === "在用" ? "on" : "") + '">' + st + '</div></div>';
+  };
+  let html = shown.map(rowHtml).join("");
+  if(restN){
+    html += '<div class="brow rest" data-total="' + restTotal + '"><div class="bname">其余 ' + restN +
+      ' 项 合计</div><div class="bbar"><i style="width:' +
+      Math.max(2, restTotal / max * 100).toFixed(1) + '%"></i></div><div class="bmb">' +
+      fmt(restTotal) + '</div><div class="bst"></div></div>';
+  }
+  $("#bRank").innerHTML = html;
+  $("#bMoreNote").textContent = "";
+}
+
+// 排行行：点一次选中 → 右侧时段图切到这个应用；再点一次取消 → 回到当天全部
+$("#bRank").onclick = e => {
+  const row = e.target.closest("[data-app]"); if(!row) return;
+  const n = row.dataset.app;
+  selApp = (selApp === n) ? null : n;
+  renderAll();
+};
+$("#hourDesc").onclick = e => {
+  if(e.target && e.target.id === "hourClear"){ selApp = null; renderAll(); }
+};
+
+
+let pSum = null;      // getProcesses 的汇总（在跑 / 残留 / 不代管）
+let autoData = null;  // getAutostart 的结果（自启项按软件分组）
+let svcState = null;  // getStatus 的服务状态（临时收起几项）
+
+// 0.9.12：这一页只回答四件事——谁在跑、谁退了还在跑、哪些开机自启、哪些不归我管。
+function rSumHtml(){
+  let h = '正在运行 <b>' + ((pSum && pSum.running) || 0) + '</b> 个 · 已退出但后台还在跑 <b>' +
+    ((pSum && pSum.residual) || 0) + '</b> 个';
+  if(autoData){
+    h += ' · 开机自启 <b>' + autoData.userTotal + '</b> 项（开着 <b>' +
+      autoData.userEnabled + '</b> 项）';
+    if(autoData.mineCount) h += ' · 我关过 <b>' + autoData.mineCount + '</b> 项';
+  }
+  const m = (svcState && typeof svcState.managed === "number") ? svcState.managed : 0;
+  if(m) h += ' · 临时收起 <b>' + m + '</b> 项';
+  return h;
+}
+
+function renderResidents(){ $("#rSum").innerHTML = rSumHtml(); }
+
+function exportCsv(){
+  let s = "日期,时段,名称,类别,进程名,下载字节,上传字节,合计字节\n";
+  const q = v => '"' + String(v == null ? "" : v).replace(/"/g,"'") + '"';
+  DATA.days.forEach(d => {
+    (DATA.userApps[d.date] || []).forEach(a => {
+      s += d.date + ',,' + q(a.name) + ',我装的应用,,' + a.down + ',' + a.up + ',' + a.total + "\n";
+    });
+    (DATA.system[d.date] || []).forEach(a => {
+      s += d.date + ',,' + q(a.name) + ',macOS 系统后台,,' + a.down + ',' + a.up + ',' + a.total + "\n";
+    });
+  });
+  const blob = new Blob(["\ufeff" + s], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "流量明细_" + DATA.today + ".csv";
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+// 0.9.64：页面放旧了就别再写「最后更新」装最新。把停住的时间摆出来，
+// 同时让原生立刻补一次采样，而不是等下一次整点重载。
+if(DATA_STALE){
+  $("#stamp").textContent = "数据停在 " + DATA.generated + " · 正在更新…";
+  $("#stamp").classList.add("warn");
+}else{
+  $("#stamp").textContent = "测试版 " + ((DATA.runtime && DATA.runtime.version) || "0.9") +
+    " · 最后更新 " + DATA.generated;
+}
+$("#seg").onclick = e => {
+  const b = e.target.closest("button"); if(!b) return;
+  range = Number(b.dataset.r);
+  renderSelect();   // 先同步可选日期，必要时把选中日拉回范围内
+  renderScope();    // 再用最终 selected 写说明，保证说明与详情一致
+  renderAll();      // 卡片 / 柱状图 / 排行 / 时段全部一起刷新
+};
+$("#daySel").onchange = e => { selected = e.target.value; renderScope(); renderAll(); };
+$("#rangeSum").onclick = e => {
+  const p = e.target.closest(".rpick"); if(!p) return;
+  selected = p.dataset.day;
+  renderSelect(); renderScope(); renderAll();
+};
+$("#exportBtn").onclick = exportCsv;
+/* 0.9.2：系统进程明细已并入「今天谁在动」，不再单独展开 */
+
+renderNotice(); renderSelect(); renderScope(); renderAll();
+
+// 0.9.64：不是今天的页面，自己喊一声补数据；跨过零点也用这条兜住。
+if(DATA_STALE){
+  setTimeout(function(){ try{ tbCall("refreshNow", {}); }catch(e){} }, 60);
+}
+setInterval(function(){
+  if(tbToday() !== REAL_TODAY){ try{ tbCall("refreshNow", {}); }catch(e){} }
+}, 60000);
+
+/* ─────────── v2.5 双 Tab / 进程监控 / tbBridge ─────────── */
+const HAS_BRIDGE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tbBridge);
+let tbSeq = 0;
+const tbPending = {};
+window.__tbCallback = function(id, ok, b64){
+  const p = tbPending[id];
+  if(!p) return;
+  delete tbPending[id];
+  let data = {};
+  try{
+    const bin = atob(b64 || "");
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  }catch(e){ data = {ok:false, msg:"返回数据解析失败"}; }
+  (ok ? p.resolve : p.reject)(data);
+};
+function tbCall(action, params){
+  return new Promise((resolve, reject) => {
+    if(HAS_BRIDGE){
+      const id = ++tbSeq;
+      tbPending[id] = {resolve, reject};
+      window.webkit.messageHandlers.tbBridge.postMessage(
+        Object.assign({id:id, action:action}, params || {}));
+      return;
+    }
+    if(window.__TB_TEST_DATA__){
+      const d = window.__TB_TEST_DATA__;
+      setTimeout(() => resolve(action === "getApps"
+        ? {ok:true, apps:d.apps || []}
+        : action === "getProcesses"
+        ? {ok:true, processes:d}
+        : action === "getAutostart" ? {ok:true, autostart:d.autostart || {groups:[],systemCount:0,userTotal:0,userEnabled:0,mineCount:0}}
+        : {ok:true, power:d.power, services:d.services, msg:"预览模式，未改动系统设置"}), 60);
+      return;
+    }
+    reject({ok:false, msg:"进程数据需要在「流光拾账」客户端里查看（当前是浏览器预览）"});
+  });
+}
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+/* 0.9.10：即时悬浮提示（替代系统原生 title，原生约 1 秒延迟） */
+const tipBox = document.createElement("div");
+tipBox.id = "tipBox";
+document.body.appendChild(tipBox);
+let tipEl = null;
+function placeTip(x, y){
+  const w = tipBox.offsetWidth || 200, h = tipBox.offsetHeight || 28;
+  let left = x + 18, top = y + 20;
+  if(left + w > window.innerWidth - 12) left = Math.max(12, x - w - 18);
+  if(top + h > window.innerHeight - 12) top = Math.max(12, y - h - 14);
+  tipBox.style.left = left + "px";
+  tipBox.style.top = top + "px";
+}
+document.addEventListener("pointerover", e => {
+  const el = e.target.closest && e.target.closest("[data-tip]");
+  if(!el || el === tipEl) return;
+  tipEl = el;
+  tipBox.innerHTML = el.dataset.tip;
+  tipBox.classList.add("on");
+  placeTip(e.clientX, e.clientY);
+});
+document.addEventListener("pointermove", e => {
+  if(tipEl) placeTip(e.clientX, e.clientY);
+});
+document.addEventListener("pointerout", e => {
+  if(!tipEl) return;
+  const from = e.target.closest && e.target.closest("[data-tip]");
+  if(from === tipEl){ tipEl = null; tipBox.classList.remove("on"); }
+});
+function hideTip(){ tipEl = null; tipBox.classList.remove("on"); }
+window.addEventListener("scroll", hideTip, true);
+// 切换页面/点按钮时把气泡收掉，避免它粘在已经换掉的内容上
+document.addEventListener("click", hideTip, true);
+let toastTimer = null;
+function toast(msg, bad){
+  const el = $("#toast");
+  el.textContent = msg || "";
+  el.className = "toast show" + (bad ? " bad" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 3800);
+}
+let cfResolve = null;
+function askConfirm(msg, opts){
+  opts = opts || {};
+  return new Promise(resolve => {
+    cfResolve = resolve;
+    $("#cfMsg").textContent = msg;
+    $("#cfTitle").textContent = opts.title || "请确认";
+    const yes = $("#cfYes");
+    yes.textContent = opts.okText || "确定";
+    yes.className = "qbtn " + (opts.danger ? "danger" : "primary");
+    $("#confirmBox").style.display = "flex";
+  });
+}
+$("#cfYes").onclick = () => { $("#confirmBox").style.display="none"; const r=cfResolve; cfResolve=null; if(r) r(true); };
+$("#cfNo").onclick  = () => { $("#confirmBox").style.display="none"; const r=cfResolve; cfResolve=null; if(r) r(false); };
+
+let pData = null, pBusy = false, hidOpen = false;
+/* 应用字标：取名字里第一个汉字 / 字母 / 数字，纯展示，不参与任何判断 */
+function pInitial(name){
+  const m = String(name || "").match(/[A-Za-z0-9\u4e00-\u9fff]/);
+  return m ? m[0].toUpperCase() : "?";
+}
+/* 三组清单共用同一套表头，列顺序与 .prow 完全一致 */
+function phead(){
+  return '<div class="phead"><span class="pdot"></span>' +
+    '<span>软件名称</span>' +
+    '<span>后台进程 / 自启服务</span>' +
+    '<span class="ptraffic" title="今日累计上传 + 下载">今日流量</span>' +
+    '<span>状态</span><span>操作</span></div>';
+}
+function prow(x, kind){
+  const tag = kind === "residual" ? "软件已关"
+    : (kind === "always" ? (x.orphan ? "残留待清理" : "常驻服务") : "软件在跑");
+  const cls = kind === "residual" ? "res" : (kind === "always" ? "always" : "");
+  let meta = "后台进程 " + x.procCount + " 个";
+  if(x.services && x.services.length){
+    meta += " · 自启服务 " + x.services.length + " 项" +
+      (x.enabledServices ? "（" + x.enabledServices + " 项仍启用）" : "（已全部停用）");
+  }
+  const btn = (kind === "residual" && !x.protected)
+    ? '<button class="pstop" data-stop="' + esc(x.name) + '">停止</button>'
+    : '<span class="pnoact" title="这一组不提供停止操作">—</span>';
+  const note = x.note
+    ? '<span class="pnote' + (x.orphan ? ' orphan' : '') + '">' + esc(x.note) + '</span>'
+    : '';
+  return '<div class="prow"><span class="pdot ' + cls + '">' + esc(pInitial(x.name)) + '</span>' +
+    '<span class="pname"><span class="pn">' + esc(x.name) + '</span>' + note + '</span>' +
+    '<span class="pmeta">' + esc(meta) + '</span>' +
+    '<span class="ptraffic">' + esc(x.trafficText) + '</span>' +
+    '<span class="ptag ' + cls + '">' + tag + '</span>' + btn + '</div>';
+}
+function renderProcesses(d){
+  pData = d; pSum = d.summary;
+  $("#rSum").innerHTML = rSumHtml();
+  $("#pAlways").textContent = d.summary.always;
+  $("#runSum").textContent = d.running.length ? (d.running.length + " 个") : "";
+  $("#runList").innerHTML = d.running.length
+    ? phead() + d.running.map(x => prow(x, "running")).join("")
+    : '<div class="empty">当前没有识别到正在运行的第三方软件。</div>';
+  // 常显：0 条也要写明白，别让用户以为这段监控被删了（刷新按钮也在这一块里）
+  $("#residualBox").style.display = "";
+  $("#resSum").textContent = d.residual.length ? (d.residual.length + " 个") : "0 个";
+  if(d.residual.length){
+    $("#resList").innerHTML = phead() + d.residual.map(x => prow(x, "residual")).join("");
+  } else {
+    const na = (d.always || []).length;
+    $("#resList").innerHTML =
+      '<div class="empty">当前没有已退出但后台还在跑的软件。' +
+      '<span style="display:block;margin-top:4px;font-size:13px;color:var(--muted)">' +
+      '关掉软件后如果还有进程没退，会自动列在这里并给「停止」按钮。' +
+      (na ? '另有 ' + na + ' 项常驻后台服务（输入法 / 驱动）在下方，看板不代管。' : '') +
+      '</span></div>';
+  }
+  $("#alwaysBox").innerHTML = d.always.length
+    ? phead() + d.always.map(x => prow(x, "always")).join("")
+    : '<div class="empty">没有需要单独说明的常驻服务。</div>';
+  $("#pStatus").textContent = "更新于 " + d.generated + " · 每 8 秒自动刷新";
+  renderBadges(d.power, d.services);
+}
+
+function renderAutostart(a){
+  autoData = a;
+  const q = (rQuery || "").trim().toLowerCase();
+  const rows = (a.groups || []).filter(g => !q || g.name.toLowerCase().includes(q) ||
+    g.items.some(i => i.label.toLowerCase().includes(q)));
+  $("#autoSum").textContent = a.userTotal
+    ? ("共 " + a.userTotal + " 项 · 开着 " + a.userEnabled + " 项") : "没有";
+  $("#autoList").innerHTML = rows.length ? rows.map(g => {
+    const allOn = g.enabled === g.total;
+    const mineN = g.items.filter(i => i.byMe).length;
+    const meta = allOn ? ("全部开着 · " + g.total + " 项")
+      : g.enabled ? (g.enabled + " / " + g.total + " 项开着")
+      : ("已全部关闭 · " + g.total + " 项");
+    let h = '<div class="arow" data-g="' + esc(g.name) + '" title="点开看具体是哪几项">' +
+      '<div class="aname"><span class="adot' + (g.enabled ? " on" : "") + '"></span>' +
+      esc(g.name) + '</div>' +
+      '<div class="ameta">' + meta + (mineN ? " · 我关的 " + mineN + " 项" : "") + '</div>' +
+      '<div><button class="abtn' + (allOn ? " on" : "") + '" data-auto="' + (allOn ? "off" : "on") +
+      '" data-g="' + esc(g.name) + '">' + (allOn ? "关闭自启" : "开启自启") + '</button></div></div>';
+    if(g.__open){
+      h += '<div class="aitems">' + g.items.map(i =>
+        '<div class="airow"><code>' + esc(i.label) + '</code><span class="' +
+        (i.enabled ? "" : "aioff") + '">' + (i.enabled ? "开着" : "已关闭") +
+        (i.byMe ? " · 我关的" : "") + '</span></div>').join("") + '</div>';
+    }
+    return h;
+  }).join("") : '<div class="empty">没有符合条件的自启项。</div>';
+  $("#autoSysNote").innerHTML = a.systemCount
+    ? ("另有 <b>" + a.systemCount + "</b> 项系统级（root）守护，需要管理员密码，看板不代管。")
+    : "";
+  renderResidents();
+}
+
+function loadAutostart(){
+  tbCall("getAutostart", {}).then(r => {
+    if(r && r.ok && r.autostart) renderAutostart(r.autostart);
+  }, () => {});
+}
+
+// 自启清单：按钮切换开关，点行展开看具体是哪几项
+$("#autoList").onclick = e => {
+  const btn = e.target.closest("[data-auto]");
+  if(btn){
+    const g = (autoData && autoData.groups || []).find(x => x.name === btn.dataset.g);
+    if(!g) return;
+    btn.disabled = true; btn.textContent = "处理中…";
+    tbCall("setAutostart", {labels: g.items.map(i => i.label), mode: btn.dataset.auto})
+      .then(r => { toast((r && r.msg) || "已处理", !(r && r.ok)); loadAutostart(); },
+            err => { toast((err && err.msg) || "操作失败", true); loadAutostart(); });
+    return;
+  }
+  const row = e.target.closest(".arow");
+  if(row && autoData){
+    const g = (autoData.groups || []).find(x => x.name === row.dataset.g);
+    if(g){ g.__open = !g.__open; renderAutostart(autoData); }
+  }
+};
+$("#autoReset").onclick = () => {
+  tbCall("resetAutostart", {}).then(r => {
+    toast((r && r.msg) || "已处理", !(r && r.ok));
+    loadAutostart();
+  }, err => toast((err && err.msg) || "操作失败", true));
+};
+function renderBadges(power, services){
+  if(power){
+    $("#pwBadge").innerHTML = "电源：<b>" + esc(power.mode) + "</b>";
+    $("#powerSel").value = {"温和":"gentle","标准":"standard","彻底":"full"}[power.mode] || "";
+  }
+  if(services){
+    // 0.9.12：服务徽标让给「自启统计」，临时收起数并进顶部汇总行
+    svcState = services;
+    renderResidents();
+  }
+}
+function loadProcesses(){
+  if(pBusy) return;
+  pBusy = true;
+  $("#pStatus").textContent = "正在读取进程…";
+  tbCall("getProcesses", {}).then(r => {
+    pBusy = false;
+    if(r && r.ok && r.processes) renderProcesses(r.processes);
+    else toast((r && r.msg) || "读取进程失败", true);
+  }, e => {
+    pBusy = false;
+    $("#pStatus").textContent = "进程数据不可用";
+  });
+}
+function fitResident(){
+  const t = $("#tabResident"); if(!t || t.style.display === "none") return;
+  t.style.maxHeight = "";
+  const top = t.getBoundingClientRect().top;
+  t.style.maxHeight = Math.max(360, window.innerHeight - top - 14) + "px";
+}
+window.addEventListener("resize", () => setTimeout(fitResident, 30));
+/* 0.9.60：软件监控页独立滚动，整页重载会把它拽回顶部。
+   停留期间原生已不重载；这里再兜一层，手动刷新 / 重开窗口后也回到原来看到的位置。
+   用户主动点标签仍然回到顶部，原行为不变。 */
+/* 浏览器自己也会在 reload 后恢复内部滚动容器，时机比启动脚本晚，会把
+   我们恢复的位置覆盖掉；交给一套逻辑管，别两边抢。 */
+try{ if("scrollRestoration" in history) history.scrollRestoration = "manual"; }catch(e){}
+const RES_SCROLL_KEY = "tbResidentScroll";
+let resRestorePending = false;
+function saveResScroll(){
+  const t = $("#tabResident");
+  if(!t || t.style.display === "none" || resRestorePending) return;
+  try{ localStorage.setItem(RES_SCROLL_KEY, String(Math.round(t.scrollTop))); }catch(e){}
+}
+function restoreResScroll(done){
+  if(!resRestorePending) return;
+  const t = $("#tabResident");
+  if(!t || t.style.display === "none") return;
+  let want = 0;
+  try{ want = Number(localStorage.getItem(RES_SCROLL_KEY)) || 0; }catch(e){}
+  if(want <= 0){ resRestorePending = false; return; }
+  t.scrollTop = want;
+  // 浏览器自己的滚动恢复、异步长高的列表都可能在这之后把位置改掉，
+  // 整段窗口内持续校正，由最后一次调度收手，别提前宣布成功。
+  if(done) resRestorePending = false;
+}
+$("#tabResident").addEventListener("scroll", saveResScroll, {passive:true});
+["wheel", "touchstart", "keydown"].forEach(ev =>
+  $("#tabResident").addEventListener(ev, () => { resRestorePending = false; }, {passive:true}));
+function setTab(which){
+  if(["traffic","resident","process","files"].indexOf(which) < 0) which = "traffic";
+  $("#tabTraffic").style.display  = which === "traffic"  ? "" : "none";
+  $("#tabResident").style.display = which === "resident" ? "" : "none";
+  $("#tabProcess").style.display  = which === "process"  ? "" : "none";
+  $("#tabFiles").style.display    = which === "files"    ? "" : "none";
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === which));
+  document.body.classList.toggle("noscroll", which === "resident");
+  try{ localStorage.setItem("tbTab", which); }catch(e){}
+  // 通知原生记住当前页：自动重载时靠这个把标签带回来（停在软件监控页不重载）
+  try{ tbCall("setCurrentTab", {tab:which}).catch(() => {}); }catch(e){}
+  if(which === "resident"){ loadProcesses(); loadAutostart(); if(!appsLoaded) loadApps(); setTimeout(fitResident, 30); }
+  if(which === "process"){ loadProcesses(); loadAppSettings(); }
+  if(which === "files") loadShare();
+  try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){}
+}
+document.querySelectorAll(".tab").forEach(b => {
+  b.onclick = () => { resRestorePending = false; setTab(b.dataset.tab); };
+});
+$("#pRefresh").onclick = loadProcesses;
+$("#alwaysBtn").onclick = () => {
+  const box = $("#alwaysBox"), on = box.style.display === "none";
+  box.style.display = on ? "" : "none";
+  const n = (pSum && pSum.always) || 0;
+  $("#alwaysBtn").innerHTML = "系统级 / 无主界面服务 <b>" + n + "</b> 个 · 看板不代管 " + (on ? "▴" : "▾");
+};
+
+$("#tabResident").onclick = e => {
+  const b = e.target.closest("[data-stop]");
+  if(!b) return;
+  const name = b.dataset.stop;
+  askConfirm("要临时收起「" + name + "」的后台残留吗？\n\n只卸载本次会话的自启项并结束仍在运行的后台进程；你之后打开这个软件时会自动放回，不用手动恢复、不用输密码。软件本身不会被卸载。")
+    .then(yes => {
+      if(!yes) return null;
+      b.disabled = true; b.textContent = "处理中…";
+      return tbCall("stopResidual", {name:name});
+    })
+    .then(r => {
+      if(!r) return;
+      toast(r.msg || "已处理", !r.ok);
+      if(r.ok && r.processes) renderProcesses(r.processes);
+      else loadProcesses();
+    })
+    .catch(err => { toast((err && err.msg) || "操作失败", true); loadProcesses(); });
+};
+$("#btnOff").onclick = () => {
+  askConfirm("「收工」会临时收起第三方后台登录项（只动用户级，不碰系统级服务）。\n\n你之后打开任何软件，它的后台服务都会自动放回，不用手动恢复、不用输密码。确定继续吗？")
+    .then(yes => { if(!yes) return null; return tbCall("serviceSwitch", {mode:"off"}); })
+    .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
+    .catch(e => toast((e && e.msg) || "操作失败", true));
+};
+$("#btnRestore").onclick = () => {
+  askConfirm("把「收工」临时收起的后台服务全部放回，确定继续吗？\n\n不需要管理员密码，也不需要重启。")
+    .then(yes => { if(!yes) return null; return tbCall("serviceSwitch", {mode:"restore"}); })
+    .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
+    .catch(e => toast((e && e.msg) || "操作失败", true));
+};
+$("#powerSel").onchange = e => {
+  const m = e.target.value;
+  if(!m) return;
+  const label = m === "restore" ? "恢复改动前的电源设置"
+    : "把省电档位设为「" + e.target.options[e.target.selectedIndex].text.replace("省电档位：", "") + "」";
+  askConfirm(label + "，需要输入一次管理员密码。\n\n关掉合盖长连接后，合盖期间收不到推送，开盖后会补上。确定继续吗？")
+    .then(yes => { if(!yes){ e.target.value = ""; return null; } return tbCall("powerMode", {mode:m}); })
+    .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
+    .catch(err => toast((err && err.msg) || "操作失败", true));
+};
+
+tbCall("getStatus", {}).then(r => { if(r && r.ok) renderBadges(r.power, r.services); }, () => {});
+setInterval(() => {
+  if(document.hidden) return;
+  if($("#tabResident").style.display !== "none") loadProcesses();
+  if($("#tabFiles").style.display !== "none") loadShare();
+}, 10000);
+// 每次重载都从 URL fragment 恢复上次所在标签；浏览器预览再退回 localStorage。
+setTimeout(() => {
+  const valid = ["traffic","resident","process","files"];
+  let last = "";
+  try{ last = (location.hash || "").replace(/^#/, ""); }catch(e){}
+  if(valid.indexOf(last) < 0){
+    last = "";
+    try{ last = localStorage.getItem("tbTab") || ""; }catch(e){}
+  }
+  const bootTab = valid.indexOf(last) >= 0 ? last : "traffic";
+  try{ setTab(bootTab); }catch(e){}
+  // 只有自动重载后的恢复才带回滚动位置；用户主动点标签上面已取消，仍回顶部。
+  if(bootTab === "resident"){
+    resRestorePending = true;
+    const steps = [0, 40, 120, 300, 700, 1400];
+    steps.forEach((ms, i) =>
+      setTimeout(() => restoreResScroll(i === steps.length - 1), ms));
+  }
+}, 0);
+/* ---------- v2.6 文件互传 ---------- */
+var shareBusy = false, shareRunning = false;
+function fmtSize(n){
+  if(n < 1024) return n + " B";
+  if(n < 1048576) return (n/1024).toFixed(1) + " KB";
+  if(n < 1073741824) return (n/1048576).toFixed(1) + " MB";
+  return (n/1073741824).toFixed(2) + " GB";
+}
+// 0.9.62：图片显示缩略图，其它类型显示扩展名；图片加载失败自动退回扩展名
+function thumbBox(f){
+  const ext = ((f.name || "").split(".").pop() || "文件").toUpperCase().slice(0, 4);
+  return '<span class="sthumb">' + esc(ext) +
+    (f.thumb ? '<img src="' + esc(f.thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+    '</span>';
+}
+function renderShare(r){
+  shareRunning = !!r.running;
+  const st = $("#shareState");
+  st.textContent = r.running ? "已开启 · 手机可以连了" : "未开启";
+  st.className = "sstate" + (r.running ? " on" : "");
+  const qr = $("#shareQR"), ph = $("#shareQRPh");
+  if(r.running && r.qr){
+    if(qr.getAttribute("src") !== "data:image/png;base64," + r.qr)
+      qr.src = "data:image/png;base64," + r.qr;
+    qr.style.display = ""; ph.style.display = "none";
+  } else {
+    qr.removeAttribute("src"); qr.style.display = "none"; ph.style.display = "";
+    ph.textContent = r.running ? "二维码生成中…" : "未开启";
+  }
+  $("#shareURL").textContent = r.running ? r.url : "开启后显示地址和二维码";
+  $("#shareToken").textContent = r.running
+    ? "口令已包含在二维码里 · 端口 " + (r.port || "—") + " · 共享目录：下载 / 流光拾账-互传"
+    : "默认不开启，不会占用端口，也不会留后台进程";
+  const t = $("#btnShareToggle");
+  t.textContent = r.running ? "关闭文件互传" : "开启文件互传";
+  t.className = "sbtn primary" + (r.running ? " stop" : "");
+  $("#btnShareCopy").style.display = r.running ? "" : "none";
+  const w = $("#shareWarn");
+  if(r.warning){ w.textContent = r.warning; w.style.display = ""; }
+  else w.style.display = "none";
+  const files = r.files || [];
+  $("#shareSummary").textContent = files.length
+    ? "共 " + files.length + " 个 · 合计 " + fmtSize(r.total || 0)
+    : "暂无文件";
+  $("#btnShareClear").disabled = !files.length;
+  const rb = $("#btnShareRestart");
+  rb.style.display = r.running ? "" : "none";
+  rb.className = "sbtn" + (r.stale ? " warn" : "");
+  $("#shareList").innerHTML = files.length
+    ? files.map(f => '<div class="srow">' + thumbBox(f) + '<span class="sname" title="' + esc(f.name) + '">' +
+        esc(f.name) + '</span><span class="ssize num">' + fmtSize(f.size) + '</span>' +
+        '<span class="stime">' + esc(f.mtime || "") + '</span>' +
+        '<button class="slink" data-reveal="' + esc(f.name) + '">在访达中显示</button>' +
+        '<button class="slink rm" data-remove="' + esc(f.name) + '">移除</button></div>').join("")
+    : '<div class="empty">共享列表里暂无文件：点「添加要发送的文件」，或用手机扫码上传</div>';
+  const hid = r.hidden || [];
+  if(!hid.length) hidOpen = false;
+  const more = $("#btnShareRestore");
+  more.style.display = hid.length ? "" : "none";
+  more.textContent = hidOpen ? "收起" : "已移除 " + hid.length + " 个 · 恢复";
+  $("#shareHidden").style.display = (hid.length && hidOpen) ? "" : "none";
+  $("#shareHiddenList").innerHTML = hid.map(f =>
+    '<div class="hidrow"><span class="hidname" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+    '<span class="ssize num">' + fmtSize(f.size || 0) + '</span>' +
+    '<button class="hidbtn" data-restore="' + esc(f.name) + '">恢复</button></div>').join("");
+}
+// 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
+let appAutoOn = false, appShareOn = false;
+function appAutoText(on){ return "开机自启：" + (on ? "开（点击关闭）" : "关（点击开启）"); }
+function appShareText(on){ return "文件互传：" + (on ? "开（点击关闭）" : "关（点击开启）"); }
+function renderAppSettings(r, s){
+  r = r || {}; s = s || {};
+  if($("#appVer")) $("#appVer").textContent = "v" + (r.version || "—");
+  appAutoOn = !!(r.launchd || r.plistExists);
+  $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
+  $("#btnToggleShare").textContent = typeof s.running === "boolean"
+    ? appShareText(s.running) : "文件互传：—";
+  if(typeof s.running === "boolean") appShareOn = s.running;
+}
+function loadAppSettings(){
+  Promise.all([
+    tbCall("getStatus", {}).catch(() => ({})),
+    tbCall("fileShareStatus", {}).catch(() => ({}))
+  ]).then(a => renderAppSettings(a[0], a[1])).catch(() => {});
+}
+$("#btnCheckUpdate").onclick = () => {
+  tbCall("openUpdateSite", {}).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnOfficialSite").onclick = () => {
+  tbCall("openOfficialSite", {}).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnRefreshNow").onclick = () => {
+  tbCall("refreshNow", {}).then(r => toast(r && r.ok ? "已刷新" : "刷新失败", !(r && r.ok)))
+    .catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnOpenData").onclick = () => {
+  tbCall("openDataFolder", {}).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnToggleAuto").onclick = () => {
+  tbCall("appAutostartToggle", {}).then(r => {
+    if(!r || !r.ok){ toast("切换失败", true); return; }
+    appAutoOn = !!r.on;
+    $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
+    toast(appAutoOn ? "开机自启已开启" : "开机自启已关闭");
+  }).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnToggleShare").onclick = () => {
+  tbCall(appShareOn ? "fileShareStop" : "fileShareStart", {}).then(r => {
+    if(!r || !r.ok){ toast((r && r.msg) || "切换失败", true); return; }
+    appShareOn = !appShareOn;
+    $("#btnToggleShare").textContent = appShareText(appShareOn);
+    toast(appShareOn ? "文件互传已开启" : "文件互传已关闭");
+    loadShare();
+  }).catch(() => toast("需要在客户端里使用", true));
+};
+$("#btnQuit").onclick = () => {
+  askConfirm("退出流光拾账会停止记录。关掉窗口不算退出，只有这里才真正退出。")
+    .then(yes => { if(!yes) return null; return tbCall("quitAppAction", {}); })
+    .catch(() => {});
+};
+function loadShare(){
+  if(shareBusy) return;
+  shareBusy = true;
+  tbCall("fileShareStatus", {}).then(r => {
+    shareBusy = false;
+    if(r && r.ok) renderShare(r);
+    else $("#shareState").textContent = "状态读取失败";
+  }).catch(() => {
+    shareBusy = false;
+    $("#shareState").textContent = "需要在客户端里使用";
+    $("#shareURL").textContent = "当前是浏览器预览，文件互传只在原生客户端里可用";
+  });
+}
+$("#btnShareToggle").onclick = () => {
+  const b = $("#btnShareToggle");
+  b.disabled = true;
+  const act = shareRunning ? "fileShareStop" : "fileShareStart";
+  tbCall(act, {}).then(r => {
+    b.disabled = false;
+    if(r && !r.ok){ toast(r.msg || "操作失败", true); return; }
+    toast(act === "fileShareStart" ? "已开启，扫下面的码" : "已关闭文件互传");
+    loadShare();
+  }).catch(e => { b.disabled = false; toast((e && e.msg) || "操作失败", true); });
+};
+$("#btnShareCopy").onclick = () => {
+  const u = $("#shareURL").textContent;
+  try{
+    const ta = document.createElement("textarea");
+    ta.value = u; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+    toast("地址已复制");
+  }catch(e){ toast("复制失败，请手动选中地址", true); }
+};
+$("#btnShareOpen").onclick = () => tbCall("fileShareReveal", {}).catch(() => {});
+$("#btnShareRestart").onclick = () => {
+  const b = $("#btnShareRestart");
+  b.disabled = true;
+  tbCall("fileShareRestart", {}).then(r => {
+    b.disabled = false;
+    if(r && !r.ok){ toast(r.msg || "重新开启失败", true); return; }
+    toast("地址已刷新，请让手机重新扫码");
+    loadShare();
+  }).catch(e => { b.disabled = false; toast((e && e.msg) || "操作失败", true); });
+};
+$("#btnShareClear").onclick = () => {
+  const n = $("#shareList").querySelectorAll(".srow").length;
+  if(!n){ toast("共享列表已经是空的"); return; }
+  askConfirm("把列表里的 " + n + " 个文件从共享列表移除？\n\n文件会原样留在「下载 / 流光拾账-互传」，不会删除、不会移动；随时可在标题旁的小链接里恢复。")
+    .then(yes => { if(!yes) return null; return tbCall("fileShareClear", {}); })
+    .then(r => { if(!r) return; toast(r.msg || "已清空", !r.ok); loadShare(); })
+    .catch(e => toast((e && e.msg) || "操作失败", true));
+};
+$("#btnShareAdd").onclick = () => {
+  tbCall("fileShareAdd", {}).then(r => {
+    if(r && !r.cancelled) toast(r.msg || "已添加");
+    loadShare();
+  }).catch(e => toast((e && e.msg) || "操作失败", true));
+};
+$("#shareList").onclick = e => {
+  const rm = e.target.closest("[data-remove]");
+  if(rm){
+    const name = rm.dataset.remove;
+    askConfirm("把「" + name + "」从共享列表移除？\n\n文件原样留在共享文件夹，不会删除、不会移动；可在标题旁的小链接里恢复。")
+      .then(yes => { if(!yes) return null; return tbCall("fileShareRemove", {name:name}); })
+      .then(r => { if(!r) return; toast(r.msg || "已移除", !r.ok); loadShare(); })
+      .catch(err => toast((err && err.msg) || "操作失败", true));
+    return;
+  }
+  const b = e.target.closest("[data-reveal]");
+  if(b) tbCall("fileShareReveal", {name:b.dataset.reveal}).catch(() => {});
+};
+function doRestore(payload){
+  tbCall("fileShareRestore", payload).then(r => {
+    if(r && !r.ok){ toast(r.msg || "恢复失败", true); return; }
+    toast(r.msg || "已恢复显示"); loadShare();
+  }).catch(e => toast((e && e.msg) || "恢复失败", true));
+}
+$("#btnShareRestore").onclick = () => {
+  hidOpen = !hidOpen;
+  const n = $("#shareHiddenList").querySelectorAll(".hidrow").length;
+  $("#btnShareRestore").textContent = hidOpen ? "收起" : "已移除 " + n + " 个 · 恢复";
+  $("#shareHidden").style.display = hidOpen ? "" : "none";
+};
+$("#btnShareRestoreAll").onclick = () => doRestore({all:true});
+$("#shareHiddenList").onclick = e => {
+  const b = e.target.closest("[data-restore]");
+  if(b) doRestore({name:b.dataset.restore});
+};
+
+/* 0.9.34：本机安装的应用 + 彻底卸载 */
+let appsData = null, appsLoaded = false, appsBusy = false;
+function shortPath(p){
+  const h = "/Users/";
+  if(p.indexOf(h) === 0){
+    const i = p.indexOf("/", h.length);
+    if(i > 0) return "~" + p.slice(i);
+  }
+  return p;
+}
+function fmtB(n){
+  n = Number(n) || 0;
+  if(n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if(n >= 1048576) return (n / 1048576).toFixed(0) + " MB";
+  if(n >= 1024) return (n / 1024).toFixed(0) + " KB";
+  return n + " B";
+}
+async function loadApps(){
+  if(appsBusy) return;
+  appsBusy = true;
+  $("#appsList").innerHTML = '<div class="empty">正在扫描 /Applications…</div>';
+  try{
+    const r = await tbCall("getApps", {});
+    appsData = (r && r.apps) || [];
+    appsLoaded = true;
+    renderApps();
+  }catch(e){
+    $("#appsList").innerHTML = '<div class="empty">' + esc((e && e.msg) || "扫描失败") + '</div>';
+  }
+  appsBusy = false;
+}
+function fmtDay(ts){
+  if(!ts) return "—";
+  const d = new Date(ts * 1000);
+  if(isNaN(d.getTime())) return "—";
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+let appsSort = "name", appsDir = 1;
+let appsPage = 1;
+function sortApps(list){
+  const d = appsDir;
+  if(appsSort === "used") list.sort((x, y) => ((x.lastUsed || 0) - (y.lastUsed || 0)) * d);
+  else if(appsSort === "size") list.sort((x, y) => ((x.size || 0) - (y.size || 0)) * d);
+  else if(appsSort === "installed") list.sort((x, y) => ((x.installedAt || 0) - (y.installedAt || 0)) * d);
+  else list.sort((x, y) => String(x.name).localeCompare(String(y.name), "zh") * d);
+}
+function renderApps(){
+  const all = appsData || [];
+  const q = (rQuery || "").trim().toLowerCase();
+  let list = q ? all.filter(a => (a.name + " " + a.bundle).toLowerCase().indexOf(q) >= 0) : all.slice();
+  sortApps(list);
+  $("#appsSum").textContent = "（" + all.length + " 个）";
+  if(!list.length){
+    $("#appsList").innerHTML = '<div class="empty">' + (q ? "没有匹配的应用" : "没扫到第三方应用") + '</div>';
+    return;
+  }
+  const per = 12, pages = Math.max(1, Math.ceil(list.length / per));
+  appsPage = Math.min(Math.max(1, appsPage), pages);
+  const view = list.slice((appsPage - 1) * per, appsPage * per);
+  const ar = k => appsSort === k ? '<i class="ar">' + (appsDir > 0 ? "▲" : "▼") + '</i>' : '<i class="ar dim">↕</i>';
+  const head = '<div class="iapp-h">' +
+    '<div></div>' +
+    '<div class="th" data-sort="name" title="点一下按名称排，再点一下反向">应用' + ar("name") + '</div>' +
+    '<div class="th" data-sort="installed">装于' + ar("installed") + '</div>' +
+    '<div class="th" data-sort="used">上次使用' + ar("used") + '</div>' +
+    '<div class="th r" data-sort="size">占用' + ar("size") + '</div>' +
+    '<div>状态</div><div></div></div>';
+  $("#appsList").innerHTML = head + view.map(a => {
+    const i = all.indexOf(a);
+    const tip = (a.desc ? a.desc + "\n\n" : "") + (a.bundle || "无 bundle id") + "\n" + a.path;
+    return '<div class="iapp">' +
+      '<div class="iapp-ico">' + esc(pInitial(a.name)) + '</div>' +
+      '<div class="iapp-wrap"><div class="iapp-n">' + esc(a.name) +
+        (a.ver ? '<span class="iapp-v">' + esc(a.ver) + '</span>' : '') +
+        (a.cat ? '<span class="iapp-cat">' + esc(a.cat) + '</span>' : '') + '</div>' +
+        '<div class="iapp-b" data-tip="' + esc(tip) + '">' + esc(a.desc || a.bundle || "") + '</div></div>' +
+      '<div class="iapp-d">' + fmtDay(a.installedAt) + '</div>' +
+      '<div class="iapp-d' + (a.lastUsed ? "" : " dim") + '">' + (a.lastUsed ? fmtDay(a.lastUsed) : "没用过") + '</div>' +
+      '<div class="iapp-meta r">' + fmtB(a.size) + '</div>' +
+      '<div class="iapp-run' + (a.running ? "" : " off") + '">' + (a.running ? "运行中" : "") + '</div>' +
+      '<button class="abtn danger" data-un="' + i + '">卸载</button>' +
+      '</div>';
+  }).join("") +
+  (pages > 1 ? '<div class="pager">' +
+    '<button class="pbtn" data-pg="-1"' + (appsPage <= 1 ? " disabled" : "") + '>‹ 上一页</button>' +
+    '<span>第 ' + appsPage + ' / ' + pages + ' 页 · 共 ' + list.length + ' 个</span>' +
+    '<button class="pbtn" data-pg="1"' + (appsPage >= pages ? " disabled" : "") + '>下一页 ›</button>' +
+    '</div>' : "");
+  const headEl = $("#appsList").closest("section").querySelector(".head");
+  const hEl = document.querySelector(".iapp-h");
+  if(headEl && hEl) hEl.style.top = Math.round(52 + headEl.getBoundingClientRect().height) + "px";
+}
+
+async function uninstallApp(a){
+  let pv;
+  try{ pv = await tbCall("uninstallApp", {bundle:a.bundle, path:a.path, dryRun:true}); }
+  catch(e){ toast((e && e.msg) || "读取卸载清单失败", true); return; }
+  if(!pv || !pv.ok){ toast((pv && pv.msg) || "这个应用不能在这里卸载", true); return; }
+  const lines = (pv.items || []).map(it => "· " + it.kind + "　" + fmtB(it.bytes) + "\n　 " + shortPath(it.path));
+  let msg = "卸载「" + pv.name + "」\n\n下面这些会一起删掉，共 " + fmtB(pv.total) + "：\n\n" + lines.join("\n");
+  if(pv.running) msg += "\n\n它现在正在运行，会先让它正常退出（退不掉就强制结束）。";
+  if(pv.needRoot && pv.needRoot.length){
+    msg += "\n\n系统目录里还有 " + pv.needRoot.length + " 项要管理员权限，这次不动，卸完会告诉你是哪些。";
+  }
+  msg += "\n\n这是直接删盘、不进废纸篓，删掉就找不回来了。确定卸载吗？";
+  const yes = await askConfirm(msg, {title: "卸载 " + pv.name, okText: "确认卸载", danger: true});
+  if(!yes) return;
+  const btn = $("#appsList").querySelector('[data-un="' + (appsData || []).indexOf(a) + '"]');
+  if(btn){ btn.disabled = true; btn.textContent = "卸载中…"; }
+  try{
+    const r = await tbCall("uninstallApp", {bundle:a.bundle, path:a.path});
+    toast(r.msg || (r.ok ? "已卸载" : "卸载失败"), !r.ok);
+    if(r.ok) loadApps();
+  }catch(e){
+    toast((e && e.msg) || "卸载失败", true);
+    if(btn){ btn.disabled = false; btn.textContent = "卸载"; }
+  }
+}
+$("#appsRefresh").onclick = () => { appsLoaded = false; loadApps(); };
+$("#appsList").addEventListener("click", e => {
+  const th = e.target.closest(".iapp-h .th");
+  if(!th) return;
+  const k = th.dataset.sort;
+  if(k === appsSort) appsDir = -appsDir;
+  else { appsSort = k; appsDir = (k === "name") ? 1 : -1; }
+  appsPage = 1;
+  renderApps();
+});
+$("#tabResident").addEventListener("click", e => {
+  const pg = e.target.closest("[data-pg]");
+  if(pg){ appsPage += Number(pg.dataset.pg); renderApps();
+    const sec = $("#appsList").closest("section"), box = $("#tabResident");
+    if(sec && box) box.scrollTop += Math.round(sec.getBoundingClientRect().top - box.getBoundingClientRect().top);
+    return; }
+  const b = e.target.closest("[data-un]");
+  if(!b) return;
+  const a = (appsData || [])[Number(b.dataset.un)];
+  if(a) uninstallApp(a);
+});
+/* 0.9.4 看板交互 */
+$("#rSearch").oninput = e => {
+  rQuery = e.target.value; appsPage = 1;
+  if(autoData) renderAutostart(autoData); else renderResidents();
+  if(appsLoaded) renderApps();
+};</script>
+</body>
+</html>
