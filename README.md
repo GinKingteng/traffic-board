@@ -3,7 +3,7 @@
   <h1>流光拾账</h1>
   <p>菜单栏里的流量、软件、文件，一处管完</p>
   <p>
-    <a href="https://www.jianqingteng.com/qingtengfang/app/liuguang?ch=github"><b>官网下载（最新版）</b></a>
+    <a href="https://www.jianqingteng.com/qingtengfang/app/liuguang?c=gh"><b>官网下载（最新版）</b></a>
     ·
     <a href="https://github.com/GinKingteng/traffic-board/releases">历史版本</a>
     ·
@@ -31,7 +31,7 @@
 
 ## 下载与系统要求
 
-- 最新版本：官网下载 → https://www.jianqingteng.com/qingtengfang/app/liuguang?ch=github
+- 最新版本：官网下载 → https://www.jianqingteng.com/qingtengfang/app/liuguang?c=gh
 - 历史版本 / 备用下载：GitHub Releases → https://github.com/GinKingteng/traffic-board/releases
 - 系统要求：macOS 12.0 及以上，Apple Silicon（M 系列）；仓库内提供 Intel 编译脚本。
 
