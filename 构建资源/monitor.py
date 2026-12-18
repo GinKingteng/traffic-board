@@ -50,7 +50,7 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "0.9.66"
+VERSION = "0.9.67"
 
 NETTOP = "/usr/bin/nettop"
 NETSTAT = "/usr/sbin/netstat"
@@ -4251,4 +4251,11 @@ def main():
 
 
 if __name__ == "__main__":
+    # 0.9.67：由原生 App 拉起时自成一个进程组，超时时 App 可以把 nettop 等
+    # 子进程一起收掉，不留孤儿进程继续占资源。
+    if os.environ.get("TRAFFICBOARD_NATIVE") == "1":
+        try:
+            os.setpgid(0, 0)
+        except Exception:
+            pass
     main()

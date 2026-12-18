@@ -2,8 +2,11 @@
 # -*- coding: utf-8 -*-
 """流光拾账 · 从源码重建 App 与可携带 DMG。
 
-源码放在本仓库的「构建资源/」目录；运行本脚本即可在 macOS 上构建。
-签名凭据不随仓库分发：如需固定签名，通过环境变量提供，否则使用临时签名。
+源码放在本仓库的「构建资源/」目录；本地环境是
+~/Library/Application Support/流量看板/构建资源/，不再放在 /tmp
+—— macOS 会隔夜清理 /tmp，构建脚本和源码缓存曾经一起消失。
+签名凭据不随仓库分发：通过环境变量 TRAFFICBOARD_SIGN_PASS 或
+.secrets/sign_pass 提供，材料不全时退回临时签名。
 
 版本只有一个来源：构建资源/VERSION。升版本只改那一个文件，
 本脚本会自动把版本号同步到 monitor.py / main.swift / Info.plist / 安装说明.txt。
@@ -21,8 +24,8 @@ import time
 from pathlib import Path
 
 HOME = str(Path.home())
+SUPPORT = os.path.join(HOME, "Library", "Application Support", "流量看板")
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "构建资源")
-SUPPORT = os.path.join(HOME, "Library", "Application Support", "流光拾账-构建")
 APP = "/Applications/流光拾账.app"
 CONTENTS = os.path.join(APP, "Contents")
 RES = os.path.join(CONTENTS, "Resources")
@@ -41,9 +44,23 @@ NEED = ("monitor.py", "template.html", "main.swift", "app.icns",
 SIGN_DIR = os.path.join(BASE, "签名")
 SIGN_P12 = os.path.join(SIGN_DIR, "signing.p12")
 SIGN_KC = os.path.join(SIGN_DIR, "临时.keychain-db")
-SIGN_PASS = os.environ.get("TRAFFICBOARD_SIGN_PASS", "")
 SIGN_NAME = "TrafficBoard Local Signing"
 SIGN_ID = "com.trafficboard.app"
+
+
+def load_sign_pass():
+    """签名密码只从环境变量或 .secrets/ 读取，不写进仓库。"""
+    v = os.environ.get("TRAFFICBOARD_SIGN_PASS", "").strip()
+    if v:
+        return v
+    for p in (os.path.join(SUPPORT, ".secrets", "sign_pass"),
+              os.path.join(os.path.dirname(BASE), ".secrets", "sign_pass")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return ""
 
 
 def sign_bundle():
@@ -53,25 +70,30 @@ def sign_bundle():
     固定证书后身份长期不变，文件夹 / 网络授权一次即可，升级也不掉。
     证书与临时钥匙串都在持久目录，换电脑随构建资源一起走。
     """
-    if not SIGN_PASS or not all(os.path.isfile(p) for p in (
-            SIGN_P12, os.path.join(SIGN_DIR, "signing.crt"),
-            os.path.join(SIGN_DIR, "signing.key"))):
+    materials = (SIGN_P12, os.path.join(SIGN_DIR, "signing.crt"),
+                 os.path.join(SIGN_DIR, "signing.key"))
+    if not all(os.path.isfile(p) for p in materials):
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", APP])
         if not r or r.returncode != 0:
             raise SystemExit("临时签名失败：" + ((r.stderr or "")[:240] if r else "无输出"))
         print("     未提供固定签名材料，已使用临时签名")
         return
+    sign_pass = load_sign_pass()
+    if not sign_pass:
+        raise SystemExit(
+            "缺少签名密码：请设置环境变量 TRAFFICBOARD_SIGN_PASS，"
+            "或写入 " + os.path.join(SUPPORT, ".secrets", "sign_pass"))
     # 钥匙串用完即删，避免长期留一把带私钥的钥匙在磁盘上
     if os.path.exists(SIGN_KC):
         os.remove(SIGN_KC)
-    if not run(["/usr/bin/security", "create-keychain", "-p", SIGN_PASS, SIGN_KC]):
+    if not run(["/usr/bin/security", "create-keychain", "-p", sign_pass, SIGN_KC]):
         raise SystemExit("创建临时钥匙串失败")
     try:
         for c in (
             ["/usr/bin/security", "import", SIGN_P12, "-k", SIGN_KC,
-             "-P", SIGN_PASS, "-A"],
+             "-P", sign_pass, "-A"],
             ["/usr/bin/security", "set-key-partition-list", "-S",
-             "apple-tool:,apple:,codesign:", "-s", "-k", SIGN_PASS, SIGN_KC],
+             "apple-tool:,apple:,codesign:", "-s", "-k", sign_pass, SIGN_KC],
         ):
             r = run(c)
             if not r or r.returncode != 0:

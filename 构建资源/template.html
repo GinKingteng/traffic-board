@@ -973,7 +973,7 @@ function renderSelect(){
   const sel = $("#daySel");
   const days = visibleDays().slice().reverse();
   sel.innerHTML = days.map(d => '<option value="' + d.date + '">' +
-    (d.date === REAL_TODAY ? "今天 · " : "") + d.date + "</option>").join("");
+    (d.date === tbToday() ? "今天 · " : "") + d.date + "</option>").join("");
   // 选中日若被新范围裁掉，自动落回范围内最新的一天
   if(!days.some(d => d.date === selected)) selected = days.length ? days[0].date : DATA.today;
   sel.value = selected;
@@ -989,7 +989,7 @@ function renderScope(){
   });
   let hint = "共 <b>" + n + " 天</b>记录 · 上面的合计与趋势图按<b>" + rangeLabel() + "</b>算；" +
     "卡片、软件排行、时段图看的是<b>" +
-    (selected === REAL_TODAY ? "今天" : selected) + "这一天的单日数据</b>。" +
+    (selected === tbToday() ? "今天" : selected) + "这一天的单日数据</b>。" +
     "点柱子或换日期即可切换。";
   if(n <= 7) hint += "<br>记录满 8 天后，左边会自动出现范围按钮。";
   $("#scopeHint").innerHTML = hint;
@@ -1204,7 +1204,7 @@ function renderMain(){
 function renderCards(){
   const d = D(selected);
   const down = d ? d.down : 0, up = d ? d.up : 0, total = d ? d.total : 0;
-  $("#labTotal").textContent = (selected === REAL_TODAY ? "今天" : "当天") + "总流量";
+  $("#labTotal").textContent = (selected === tbToday() ? "今天" : "当天") + "总流量";
   $("#vTotal").textContent = fmt(total);
   $("#vDownUp").innerHTML = "下载 <b>" + fmt(down) + "</b>　上传 <b>" + fmt(up) + "</b>";
   const p = total > 0 ? down / total * 100 : 50;
@@ -1367,13 +1367,27 @@ $("#exportBtn").onclick = exportCsv;
 
 renderNotice(); renderSelect(); renderScope(); renderAll();
 
-// 0.9.64：不是今天的页面，自己喊一声补数据；跨过零点也用这条兜住。
+// 0.9.67：不是今天的页面、跨过零点、从后台回到前台，都主动补一次数据。
+// 60 秒节流，避免后台恢复前重复发消息；真正的兜底是原生 App 每 20 秒的采样与重载。
+let lastRefreshAsk = 0;
+function askRefresh(){
+  const now = Date.now();
+  if(now - lastRefreshAsk < 60000) return;
+  lastRefreshAsk = now;
+  try{ tbCall("refreshNow", {}); }catch(e){}
+}
 if(DATA_STALE){
-  setTimeout(function(){ try{ tbCall("refreshNow", {}); }catch(e){} }, 60);
+  setTimeout(askRefresh, 60);
 }
 setInterval(function(){
-  if(tbToday() !== REAL_TODAY){ try{ tbCall("refreshNow", {}); }catch(e){} }
-}, 60000);
+  if(tbToday() !== REAL_TODAY) askRefresh();
+}, 10000);
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState === "visible" && (tbToday() !== REAL_TODAY || DATA_STALE)) askRefresh();
+});
+window.addEventListener("focus", function(){
+  if(tbToday() !== REAL_TODAY || DATA_STALE) askRefresh();
+});
 
 /* ─────────── v2.5 双 Tab / 进程监控 / tbBridge ─────────── */
 const HAS_BRIDGE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tbBridge);

@@ -5,7 +5,7 @@ import CoreImage
 import ImageIO
 import CoreGraphics
 
-let kVersion = "0.9.66"
+let kVersion = "0.9.67"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 let kSupport = kHome + "/Library/Application Support/流量看板"
@@ -154,7 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var shareURL = ""
     var shareToken = ""
     var sharePort = 0
-    let worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
+    // 0.9.67：可重建。采样队列若真的卡住，看门狗换一条新队列继续跑，不再依赖重启。
+    var worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
+    var workerGeneration = 0
     // 动作单独一条队列：系统授权窗口可能要等用户输密码，不能挡住 20 秒采样
     let actionQueue = DispatchQueue(label: "com.liuliangkanban.actions", qos: .userInitiated)
     // 自动放行单独一条队列：绝不能被「等用户输入管理员密码」的电源操作挡住
@@ -162,9 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var launchObserver: NSObjectProtocol?
     var appWatcher: Timer?
     var lastAppSet: Set<String> = []
-    // 0.9.65：防并发采样。一次 refresh 最长 = 3 次 runOnce（每次有硬超时），
-    // 超过这个阈值才视为卡死放行，避免两个 sample 进程同时写库。
-    let refreshStaleLimit: TimeInterval = 150
+    // 0.9.67：防并发采样。一次 refresh 最长 = 3 次 runOnce（20 + 75 + 20 秒，各带硬超时），
+    // 留足余量；超过这个阈值视为卡死，重建 worker，避免两个 sample 进程同时写库。
+    let refreshStaleLimit: TimeInterval = 200
 
     var res: String { Bundle.main.resourcePath ?? "" }
     var script: String { res + "/monitor.py" }
@@ -399,6 +401,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // MARK: - 采集：由 App 自己的定时器驱动，退出即停止，没有隐藏守护进程
     @objc func tick() {
+        // 0.9.67：看门狗。runOnce 已经保证有界，但万一采样队列仍然卡住（或旧版留下的
+        // 卡死任务），超时后重建队列重新开始，数据不会无限期停在昨天。
+        if isRefreshing && Date().timeIntervalSince(refreshStartedAt) > refreshStaleLimit {
+            nativeLog("采样卡住超过 \(Int(refreshStaleLimit))s，重建采样队列")
+            workerGeneration += 1
+            isRefreshing = false
+            worker = DispatchQueue(label: "com.liuliangkanban.worker.\(workerGeneration)",
+                                   qos: .background)
+        }
         refresh()
         // ③ 最后一层兜底：任何漏掉的信号，20 秒内一定补上
         if hasManagedItems() { releaseNow(payload: [:]) }
@@ -465,14 +476,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func refresh(force: Bool = false) {
         // 上一次采样还没回来就别叠。0.9.65：阈值放到 150 秒（runOnce 自身已有
         // 硬超时），避免「放行」时两个 sample 进程并发写库。
-        if isRefreshing && Date().timeIntervalSince(refreshStartedAt) < refreshStaleLimit {
-            // 被挡掉的这次如果是「现在就要」，记一笔，等这次采完补重载
-            if force { pendingReload = true }
-            return
+        if isRefreshing {
+            if Date().timeIntervalSince(refreshStartedAt) < refreshStaleLimit {
+                // 被挡掉的这次如果是「现在就要」，记一笔，等这次采完补重载
+                if force { pendingReload = true }
+                return
+            }
+            nativeLog("采样卡住超过 \(Int(refreshStaleLimit))s，重建采样队列")
+            workerGeneration += 1
+            worker = DispatchQueue(label: "com.liuliangkanban.worker.\(workerGeneration)",
+                                   qos: .background)
         }
         isRefreshing = true
         refreshStartedAt = Date()
         let ctx = appContextSnapshot()
+        // 0.9.67：这次 refresh 所属的队列代号；看门狗重建队列后，旧任务回来不能
+        // 清掉新任务的「正在采样」标记。
+        let gen = workerGeneration
         warmShareThumbs()   // 0.9.62：缩略图在后台备好，网页只读缓存
         worker.async {
             self.writeAppContext(ctx)
@@ -480,11 +500,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             // 也不会把菜单栏数字卡在几小时前的旧值上。
             let early = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async { self.applyBrief(early) }
-            _ = self.runOnce("sample", timeout: 60)
+            _ = self.runOnce("sample", timeout: 75)
             // sample 重写看板 HTML 的同时写下同一份概览；标题和窗口在这里一起更新，
             // 两个显示拿到的是同一批数据。
             let brief = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async {
+                guard gen == self.workerGeneration else { return }
                 self.isRefreshing = false
                 self.tickCount += 1
                 // 0.9.60：软件监控页是独立滚动容器，整页重载会把它拽回顶部、
@@ -521,59 +542,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = [script, cmd]
         p.environment = env
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        p.standardOutput = outPipe
-        p.standardError = errPipe
+        // 0.9.67：改掉 0.9.65/0.9.66 的 Pipe + 后台 reader + waitUntilExit 线程实现。
+        // 旧实现每次超时都会漏掉一个卡死在 waitUntilExit 的线程和两个管道 fd；累计到
+        // 全局队列线程池上限（几十个）后，连毫秒级的 brief 也会“超时”，采样串行队列
+        // 永久卡在 readers.wait()，后台从此不再采样、页面停在昨天（只能重启恢复）。
+        // 现在用临时文件承接输出 + terminationHandler 信号量等待：不占线程、不漏 fd，
+        // 任何超时路径都能干净收尾。
+        let base = NSTemporaryDirectory() + "liuguang-" + cmd + "-" + UUID().uuidString
+        let outPath = base + ".out"
+        let errPath = base + ".err"
+        FileManager.default.createFile(atPath: outPath, contents: nil)
+        FileManager.default.createFile(atPath: errPath, contents: nil)
+        defer {
+            try? FileManager.default.removeItem(atPath: outPath)
+            try? FileManager.default.removeItem(atPath: errPath)
+        }
+        guard let outHandle = FileHandle(forWritingAtPath: outPath),
+              let errHandle = FileHandle(forWritingAtPath: errPath) else {
+            nativeLog("runOnce \(cmd) 临时输出文件创建失败")
+            return ""
+        }
+        p.standardOutput = outHandle
+        p.standardError = errHandle
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
         let started = Date()
         do {
             try p.run()
         } catch {
+            try? outHandle.close()
+            try? errHandle.close()
             nativeLog("runOnce \(cmd) 启动失败: \(error.localizedDescription)")
             return ""
         }
-        // 0.9.65：输出必须后台读。管道缓冲区写满时子进程会阻塞在 write 上，
-        // 再同步 waitUntilExit 就成了死锁；stderr 也一起收下来记日志。
-        let outBox = Box(Data())
-        let errBox = Box(Data())
-        let readers = DispatchGroup()
-        readers.enter()
-        DispatchQueue.global(qos: .utility).async {
-            outBox.v = outPipe.fileHandleForReading.readDataToEndOfFile()
-            readers.leave()
-        }
-        readers.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errBox.v = errPipe.fileHandleForReading.readDataToEndOfFile()
-            readers.leave()
-        }
-        // 硬超时：waitUntilExit 不能无限等，否则 sample 挂住后 20 秒采集整体停摆。
-        let exited = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            p.waitUntilExit()
-            exited.signal()
-        }
         var timedOut = false
-        if exited.wait(timeout: .now() + timeout) == .timedOut {
+        if done.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true
+            // monitor.py 在 TRAFFICBOARD_NATIVE 下自成一个进程组，连它拉起的 nettop
+            // 等子进程一起收掉；再退回到按 pid 杀。
+            kill(-p.processIdentifier, SIGTERM)
             p.terminate()
-            if exited.wait(timeout: .now() + 3) == .timedOut {
+            if done.wait(timeout: .now() + 3) == .timedOut {
+                kill(-p.processIdentifier, SIGKILL)
                 kill(p.processIdentifier, SIGKILL)
-                _ = exited.wait(timeout: .now() + 2)
+                _ = done.wait(timeout: .now() + 2)
             }
         }
-        readers.wait()
         let elapsed = Date().timeIntervalSince(started)
+        try? outHandle.close()
+        try? errHandle.close()
         let status = timedOut ? -1 : p.terminationStatus
-        let errText = (String(data: errBox.v, encoding: .utf8) ?? "")
+        let outText = (try? String(contentsOfFile: outPath, encoding: .utf8)) ?? ""
+        let errText = ((try? String(contentsOfFile: errPath, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if timedOut || status != 0 {
             nativeLog(String(format: "runOnce %@ 失败 status=%d timeout=%d 耗时=%.1fs stderr=%@",
                              cmd, status, timedOut ? 1 : 0, elapsed,
                              String(errText.prefix(400))))
         }
-        return (String(data: outBox.v, encoding: .utf8) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return outText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - v2.5 消息桥：网页按钮 → 本机白名单动作
