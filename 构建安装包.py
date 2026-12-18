@@ -42,9 +42,21 @@ NEED = ("monitor.py", "template.html", "main.swift", "app.icns",
 SIGN_DIR = os.path.join(BASE, "签名")
 SIGN_P12 = os.path.join(SIGN_DIR, "signing.p12")
 SIGN_KC = os.path.join(SIGN_DIR, "临时.keychain-db")
-SIGN_PASS = "trafficboard-local"
 SIGN_NAME = "TrafficBoard Local Signing"
 SIGN_ID = "com.trafficboard.app"
+
+
+def load_sign_pass():
+    """签名密码只从环境变量或 .secrets/ 读取，不写进仓库。"""
+    v = os.environ.get("TRAFFICBOARD_SIGN_PASS", "").strip()
+    if v:
+        return v
+    p = os.path.join(SUPPORT, ".secrets", "sign_pass")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def sign_bundle():
@@ -58,17 +70,22 @@ def sign_bundle():
               os.path.join(SIGN_DIR, "signing.key")):
         if not os.path.isfile(p):
             raise SystemExit("缺少签名材料：" + p)
+    sign_pass = load_sign_pass()
+    if not sign_pass:
+        raise SystemExit(
+            "缺少签名密码：请设置环境变量 TRAFFICBOARD_SIGN_PASS，"
+            "或写入 " + os.path.join(SUPPORT, ".secrets", "sign_pass"))
     # 钥匙串用完即删，避免长期留一把带私钥的钥匙在磁盘上
     if os.path.exists(SIGN_KC):
         os.remove(SIGN_KC)
-    if not run(["/usr/bin/security", "create-keychain", "-p", SIGN_PASS, SIGN_KC]):
+    if not run(["/usr/bin/security", "create-keychain", "-p", sign_pass, SIGN_KC]):
         raise SystemExit("创建临时钥匙串失败")
     try:
         for c in (
             ["/usr/bin/security", "import", SIGN_P12, "-k", SIGN_KC,
-             "-P", SIGN_PASS, "-A"],
+             "-P", sign_pass, "-A"],
             ["/usr/bin/security", "set-key-partition-list", "-S",
-             "apple-tool:,apple:,codesign:", "-s", "-k", SIGN_PASS, SIGN_KC],
+             "apple-tool:,apple:,codesign:", "-s", "-k", sign_pass, SIGN_KC],
         ):
             r = run(c)
             if not r or r.returncode != 0:

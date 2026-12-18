@@ -4,6 +4,8 @@
 
 # 签名证书（私钥，绝不入库）
 构建资源/签名/
+构建资源/签名/.secrets/
+.secrets/
 *.p12
 *.key
 *.crt
@@ -22,8 +24,12 @@ __pycache__/
 文件缩略图/
 
 # 本机运行时数据（用户数据，不应入库）
+看板.html
 流量记录.db
 流量记录.db-journal
+流量记录.db-wal
+流量记录.db-shm
+原生日志.log
 流量明细.csv
 应用上下文.json
 今日概览.json

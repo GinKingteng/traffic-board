@@ -5,14 +5,25 @@ import CoreImage
 import ImageIO
 import CoreGraphics
 
-let kVersion = "0.9.64"
+let kVersion = "0.9.67"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 let kSupport = kHome + "/Library/Application Support/流量看板"
 let kDB = kSupport + "/流量记录.db"
 let kHTML = kSupport + "/看板.html"
+let kCSV = kSupport + "/流量明细.csv"
+let kNativeLog = kSupport + "/原生日志.log"
 let kPlist = kHome + "/Library/LaunchAgents/" + kLabel + ".plist"
 let kOffFlag = kSupport + "/autostart-off"
+// 0.9.65：渠道标识统一一处；官网已支持 https
+let kChannel = "liuguang"
+let kSite = "https://www.jianqingteng.com/qingtengfang"
+// 检查更新：接口与下载页集中在这一处，站点契约变化时只改这里
+let kUpdateAPI = kSite + "/api/apps?platform=macos&slug=" + kChannel
+let kDownloadPage = kSite + "/app/" + kChannel + "?c=" + kChannel
+let kOfficialSite = kSite + "/?c=" + kChannel
+// 联网检查更新开关（默认开：只在用户点「检查更新」时联网，不自动检查、不上报）
+let kUpdatePrefKey = "liuguang.updateCheckEnabled"
 // v2.6 文件互传：共享目录放在「下载」里，访达一眼能看到；状态文件供 App 与服务端同步
 let kShareDir = kHome + "/Downloads/流光拾账-互传"
 let kShareState = kSupport + "/文件互传状态.json"
@@ -92,6 +103,37 @@ final class BoardWebView: WKWebView {
     @objc func boardReload() { reload() }
 }
 
+// 跨线程传值小容器（管道读取线程写、调用线程读，由 DispatchGroup 保证先后）
+private final class Box<T> {
+    var v: T
+    init(_ v: T) { self.v = v }
+}
+
+private let nativeLogLock = NSLock()
+
+/// 原生侧日志：只记采集子进程的退出码 / 超时 / 耗时 / stderr（不含用户数据），
+/// 写进 App 数据目录的「原生日志.log」，方便排查采样停摆。
+private func nativeLog(_ msg: String) {
+    let fm = FileManager.default
+    try? fm.createDirectory(atPath: kSupport, withIntermediateDirectories: true)
+    if let a = try? fm.attributesOfItem(atPath: kNativeLog),
+       let sz = (a[.size] as? NSNumber)?.intValue, sz > 1_000_000 {
+        try? fm.removeItem(atPath: kNativeLog)   // 超过 1MB 清掉重记，避免无限增长
+    }
+    let df = DateFormatter()
+    df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let line = df.string(from: Date()) + " " + msg + "\n"
+    nativeLogLock.lock()
+    defer { nativeLogLock.unlock() }
+    if let h = FileHandle(forWritingAtPath: kNativeLog) {
+        h.seekToEndOfFile()
+        h.write(Data(line.utf8))
+        h.closeFile()
+    } else {
+        try? line.write(toFile: kNativeLog, atomically: true, encoding: .utf8)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     var statusItem: NSStatusItem!
     var window: NSWindow!
@@ -112,7 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var shareURL = ""
     var shareToken = ""
     var sharePort = 0
-    let worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
+    // 0.9.67：可重建。采样队列若真的卡住，看门狗换一条新队列继续跑，不再依赖重启。
+    var worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
+    var workerGeneration = 0
     // 动作单独一条队列：系统授权窗口可能要等用户输密码，不能挡住 20 秒采样
     let actionQueue = DispatchQueue(label: "com.liuliangkanban.actions", qos: .userInitiated)
     // 自动放行单独一条队列：绝不能被「等用户输入管理员密码」的电源操作挡住
@@ -120,6 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var launchObserver: NSObjectProtocol?
     var appWatcher: Timer?
     var lastAppSet: Set<String> = []
+    // 0.9.67：防并发采样。一次 refresh 最长 = 3 次 runOnce（20 + 75 + 20 秒，各带硬超时），
+    // 留足余量；超过这个阈值视为卡死，重建 worker，避免两个 sample 进程同时写库。
+    let refreshStaleLimit: TimeInterval = 200
 
     var res: String { Bundle.main.resourcePath ?? "" }
     var script: String { res + "/monitor.py" }
@@ -140,16 +187,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         NotificationCenter.default.addObserver(
             self, selector: #selector(boardBecameActive),
             name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        writeAutostartPlist()
+        // 0.9.65：启动时不再自动写登录项 plist。用户可能已在「系统设置 → 登录项」
+        // 里关掉了自启，这里再写回等于把系统设置覆盖掉。只在用户主动点击开启时才写。
         reapOrphanShare()   // 上次强退可能留下占端口的互传子进程
         // 上次若是强退 / 崩溃，可能留下「服务被收起、看板却不在了」的半残状态。
         // 启动先把上次代管的全部放回；正常退出时清单本就是空的，这里是空操作。
         releaseQueue.async { _ = self.runAction("restoreManaged", payload: [:]) }
         setupReleaseWatchers()
         refresh()
-        timer = Timer.scheduledTimer(timeInterval: 20, target: self,
-                                     selector: #selector(tick),
-                                     userInfo: nil, repeats: true)
+        // 0.9.65：采样定时器加进 .common 模式。默认模式在 NSSavePanel / 菜单等
+        // 模态循环里不触发，会导致 20 秒采样被暂停。.common 在模态期间也照常跑。
+        let sampleTimer = Timer(timeInterval: 20, target: self,
+                                selector: #selector(tick),
+                                userInfo: nil, repeats: true)
+        RunLoop.main.add(sampleTimer, forMode: .common)
+        timer = sampleTimer
         // 启动只驻留菜单栏，不自动弹窗口；点菜单栏图标才打开
     }
 
@@ -185,8 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // ② 命令行启动 / 通知漏掉的兜底：4 秒比对一次运行中的 App 集合，
         //    只有集合变化且确实有代管服务时才起一次 Python，平时零开销。
         lastAppSet = currentAppSet()
-        appWatcher = Timer.scheduledTimer(withTimeInterval: 4,
-                                          repeats: true) { [weak self] _ in
+        let watcher = Timer(timeInterval: 4, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             let now = self.currentAppSet()
             if now != self.lastAppSet {
@@ -194,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if self.hasManagedItems() { self.releaseNow(payload: [:]) }
             }
         }
+        RunLoop.main.add(watcher, forMode: .common)
+        appWatcher = watcher
     }
 
     // 关掉窗口不退出：菜单栏图标继续在，采集继续跑
@@ -309,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // 正常软件的入口：界面不显示裸路径，想找数据由菜单在访达里定位
     @objc func openOfficialSite() {
-        if let url = URL(string: "http://www.jianqingteng.com/qingtengfang/?ch=liuguang") {
+        if let url = URL(string: kOfficialSite) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -348,6 +401,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // MARK: - 采集：由 App 自己的定时器驱动，退出即停止，没有隐藏守护进程
     @objc func tick() {
+        // 0.9.67：看门狗。runOnce 已经保证有界，但万一采样队列仍然卡住（或旧版留下的
+        // 卡死任务），超时后重建队列重新开始，数据不会无限期停在昨天。
+        if isRefreshing && Date().timeIntervalSince(refreshStartedAt) > refreshStaleLimit {
+            nativeLog("采样卡住超过 \(Int(refreshStaleLimit))s，重建采样队列")
+            workerGeneration += 1
+            isRefreshing = false
+            worker = DispatchQueue(label: "com.liuliangkanban.worker.\(workerGeneration)",
+                                   qos: .background)
+        }
         refresh()
         // ③ 最后一层兜底：任何漏掉的信号，20 秒内一定补上
         if hasManagedItems() { releaseNow(payload: [:]) }
@@ -412,27 +474,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func refresh(force: Bool = false) {
-        // 上一次采样还没回来就别叠（超过 30 秒视为卡住，放行一次重试）
-        if isRefreshing && Date().timeIntervalSince(refreshStartedAt) < 30 {
-            // 被挡掉的这次如果是「现在就要」，记一笔，等这次采完补重载
-            if force { pendingReload = true }
-            return
+        // 上一次采样还没回来就别叠。0.9.65：阈值放到 150 秒（runOnce 自身已有
+        // 硬超时），避免「放行」时两个 sample 进程并发写库。
+        if isRefreshing {
+            if Date().timeIntervalSince(refreshStartedAt) < refreshStaleLimit {
+                // 被挡掉的这次如果是「现在就要」，记一笔，等这次采完补重载
+                if force { pendingReload = true }
+                return
+            }
+            nativeLog("采样卡住超过 \(Int(refreshStaleLimit))s，重建采样队列")
+            workerGeneration += 1
+            worker = DispatchQueue(label: "com.liuliangkanban.worker.\(workerGeneration)",
+                                   qos: .background)
         }
         isRefreshing = true
         refreshStartedAt = Date()
         let ctx = appContextSnapshot()
+        // 0.9.67：这次 refresh 所属的队列代号；看门狗重建队列后，旧任务回来不能
+        // 清掉新任务的「正在采样」标记。
+        let gen = workerGeneration
         warmShareThumbs()   // 0.9.62：缩略图在后台备好，网页只读缓存
         worker.async {
             self.writeAppContext(ctx)
             // 0.9.61：brief 现在只读一份概览文件，毫秒级。先刷一次标题，采样再慢
             // 也不会把菜单栏数字卡在几小时前的旧值上。
-            let early = self.runOnce("brief")
+            let early = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async { self.applyBrief(early) }
-            _ = self.runOnce("sample")
+            _ = self.runOnce("sample", timeout: 75)
             // sample 重写看板 HTML 的同时写下同一份概览；标题和窗口在这里一起更新，
             // 两个显示拿到的是同一批数据。
-            let brief = self.runOnce("brief")
+            let brief = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async {
+                guard gen == self.workerGeneration else { return }
                 self.isRefreshing = false
                 self.tickCount += 1
                 // 0.9.60：软件监控页是独立滚动容器，整页重载会把它拽回顶部、
@@ -460,7 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    func runOnce(_ cmd: String) -> String {
+    func runOnce(_ cmd: String, timeout: TimeInterval = 30) -> String {
         var env = ProcessInfo.processInfo.environment
         env["TRAFFICBOARD_RES"] = res
         env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
@@ -469,18 +542,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = [script, cmd]
         p.environment = env
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = Pipe()
+        // 0.9.67：改掉 0.9.65/0.9.66 的 Pipe + 后台 reader + waitUntilExit 线程实现。
+        // 旧实现每次超时都会漏掉一个卡死在 waitUntilExit 的线程和两个管道 fd；累计到
+        // 全局队列线程池上限（几十个）后，连毫秒级的 brief 也会“超时”，采样串行队列
+        // 永久卡在 readers.wait()，后台从此不再采样、页面停在昨天（只能重启恢复）。
+        // 现在用临时文件承接输出 + terminationHandler 信号量等待：不占线程、不漏 fd，
+        // 任何超时路径都能干净收尾。
+        let base = NSTemporaryDirectory() + "liuguang-" + cmd + "-" + UUID().uuidString
+        let outPath = base + ".out"
+        let errPath = base + ".err"
+        FileManager.default.createFile(atPath: outPath, contents: nil)
+        FileManager.default.createFile(atPath: errPath, contents: nil)
+        defer {
+            try? FileManager.default.removeItem(atPath: outPath)
+            try? FileManager.default.removeItem(atPath: errPath)
+        }
+        guard let outHandle = FileHandle(forWritingAtPath: outPath),
+              let errHandle = FileHandle(forWritingAtPath: errPath) else {
+            nativeLog("runOnce \(cmd) 临时输出文件创建失败")
+            return ""
+        }
+        p.standardOutput = outHandle
+        p.standardError = errHandle
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        let started = Date()
         do {
             try p.run()
         } catch {
+            try? outHandle.close()
+            try? errHandle.close()
+            nativeLog("runOnce \(cmd) 启动失败: \(error.localizedDescription)")
             return ""
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return (String(data: data, encoding: .utf8) ?? "")
+        var timedOut = false
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            timedOut = true
+            // monitor.py 在 TRAFFICBOARD_NATIVE 下自成一个进程组，连它拉起的 nettop
+            // 等子进程一起收掉；再退回到按 pid 杀。
+            kill(-p.processIdentifier, SIGTERM)
+            p.terminate()
+            if done.wait(timeout: .now() + 3) == .timedOut {
+                kill(-p.processIdentifier, SIGKILL)
+                kill(p.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + 2)
+            }
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        try? outHandle.close()
+        try? errHandle.close()
+        let status = timedOut ? -1 : p.terminationStatus
+        let outText = (try? String(contentsOfFile: outPath, encoding: .utf8)) ?? ""
+        let errText = ((try? String(contentsOfFile: errPath, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        if timedOut || status != 0 {
+            nativeLog(String(format: "runOnce %@ 失败 status=%d timeout=%d 耗时=%.1fs stderr=%@",
+                             cmd, status, timedOut ? 1 : 0, elapsed,
+                             String(errText.prefix(400))))
+        }
+        return outText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - v2.5 消息桥：网页按钮 → 本机白名单动作
@@ -495,14 +615,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "setCurrentTab",
         // 0.9.63：设置页里的本机操作，只放行预定义动作，绝不执行网页传来的字符串
         "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle",
-        "openOfficialSite", "openUpdateSite"
+        "openOfficialSite", "openUpdateSite",
+        // 0.9.65：原生导出、手动检查更新与开机自启真实状态
+        "exportCsv", "checkUpdate", "getAppAutostart",
+        "getUpdatePref", "setUpdatePref"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
         "fileShareStart", "fileShareStop", "fileShareStatus", "fileShareAdd", "fileShareReveal",
         "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore",
         "setCurrentTab",
-        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle"
+        "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle",
+        // 0.9.65：官网/更新按钮改由原生处理（之前漏进 nativeActions，被转发给
+        // Python 后不在其白名单里，返回 ok:false，前端只挂 catch 就静默无反应）
+        "openOfficialSite", "openUpdateSite", "exportCsv",
+        "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate"
     ]
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -524,6 +651,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             payload[k] = v
         }
         if nativeActions.contains(action) {
+            // checkUpdate 要走网络，不能阻塞主线程：异步取数完再回包。
+            if action == "checkUpdate" {
+                DispatchQueue.main.async {
+                    self.checkUpdateAsync(id: id)
+                }
+                return
+            }
+            // 0.9.65：导出要先弹 NSSavePanel 再由后台生成/复制，避免卡住 20 秒采样。
+            if action == "exportCsv" {
+                DispatchQueue.main.async {
+                    self.exportCsvAsync(id: id)
+                }
+                return
+            }
             DispatchQueue.main.async {
                 let text = self.runNativeAction(action, payload: payload)
                 self.reply(id: id, ok: true, text: text)
@@ -656,6 +797,181 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return removed
     }
 
+    // MARK: - 0.9.65：官网入口、原生导出、手动检查更新
+    private func openSite(_ urlString: String) -> String {
+        guard let url = URL(string: urlString) else {
+            return jsonReply(["ok": false, "msg": "链接无效"])
+        }
+        if NSWorkspace.shared.open(url) {
+            return jsonReply(["ok": true, "url": urlString])
+        }
+        return jsonReply(["ok": false, "msg": "无法打开浏览器，请手动访问 " + urlString])
+    }
+
+    /// 导出走 NSSavePanel 让用户选位置：后台先让 Python 生成明细再复制到目标路径。
+    private func exportCsvAsync(id: Int) {
+        let panel = NSSavePanel()
+        panel.title = "导出流量明细"
+        panel.message = "选择 CSV 保存位置"
+        let df = DateFormatter()
+        df.dateFormat = "yyyyMMdd-HHmm"
+        panel.nameFieldStringValue = "流光拾账-流量明细-\(df.string(from: Date())).csv"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        if panel.runModal() != .OK {
+            reply(id: id, ok: true, text: jsonReply(["ok": true, "canceled": true]))
+            return
+        }
+        guard let dest = panel.url else {
+            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": "没有选择保存位置"]))
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            _ = self.runOnce("export", timeout: 60)
+            let fm = FileManager.default
+            var out: [String: Any]
+            if fm.fileExists(atPath: kCSV) {
+                do {
+                    if fm.fileExists(atPath: dest.path) { try fm.removeItem(atPath: dest.path) }
+                    try fm.copyItem(atPath: kCSV, toPath: dest.path)
+                    let sz = ((try? fm.attributesOfItem(atPath: dest.path)[.size]) as? NSNumber)?.intValue ?? 0
+                    out = ["ok": true, "msg": "已导出 CSV 明细", "path": dest.path, "size": sz]
+                } catch {
+                    out = ["ok": false, "msg": "写入失败：" + error.localizedDescription]
+                }
+            } else {
+                out = ["ok": false, "msg": "生成明细失败，请稍后再试"]
+            }
+            DispatchQueue.main.async {
+                self.reply(id: id, ok: true, text: self.jsonReply(out))
+            }
+        }
+    }
+
+    private func updatePrefEnabled() -> Bool {
+        if UserDefaults.standard.object(forKey: kUpdatePrefKey) == nil { return true }
+        return UserDefaults.standard.bool(forKey: kUpdatePrefKey)
+    }
+
+    private func setUpdatePref(_ payload: [String: Any]) -> String {
+        let enabled: Bool
+        if let b = payload["enabled"] as? Bool { enabled = b }
+        else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
+        else { enabled = false }
+        UserDefaults.standard.set(enabled, forKey: kUpdatePrefKey)
+        return jsonReply(["ok": true, "enabled": enabled])
+    }
+
+    /// 手动检查更新：走官网统一发布清单接口（apps.php?platform=macos&slug=liuguang）。
+    /// URL 与字段解析都收在这里，契约变化时只改这一处。
+    private func checkUpdateAsync(id: Int) {
+        guard updatePrefEnabled() else {
+            reply(id: id, ok: true, text: jsonReply([
+                "ok": false, "needEnable": true,
+                "msg": "联网检查更新已关闭，请先在「关于」里打开开关"]))
+            return
+        }
+        guard let url = URL(string: kUpdateAPI) else {
+            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": "更新地址无效"]))
+            return
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("liuguang/\(kVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            let out = AppDelegate.parseUpdate(data: data, response: resp, error: err)
+            DispatchQueue.main.async {
+                self?.reply(id: id, ok: true, text: self?.jsonReply(out) ?? "{\"ok\":false}")
+            }
+        }.resume()
+    }
+
+    private static func parseUpdate(data: Data?, response: URLResponse?, error: Error?) -> [String: Any] {
+        if let error = error {
+            return ["ok": false, "msg": "联网检查失败：" + error.localizedDescription]
+        }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return ["ok": false, "msg": "官网返回异常，请稍后再试"]
+        }
+        guard let data = data,
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return ["ok": false, "msg": "官网返回的数据无法解析"]
+        }
+        var appObj: [String: Any]?
+        if let arr = root["apps"] as? [[String: Any]] {
+            appObj = arr.first { ($0["slug"] as? String) == kChannel }
+        } else if let dict = root["apps"] as? [String: Any] {
+            appObj = dict[kChannel] as? [String: Any]
+        } else if root["slug"] as? String == kChannel {
+            appObj = root
+        }
+        guard let app = appObj else {
+            return ["ok": false, "msg": "官网清单里没有流光拾账的发布信息"]
+        }
+        // 兼容 versions.macos / versions 数组 / 平铺字段三种形态
+        var ver: [String: Any] = app
+        if let dict = app["versions"] as? [String: Any] {
+            if let mac = dict["macos"] as? [String: Any] { ver = mac }
+            else if let first = dict.values.first as? [String: Any] { ver = first }
+        } else if let arr = app["versions"] as? [[String: Any]] {
+            let macs = arr.filter { (($0["platform"] as? String) ?? "macos") == "macos" }
+            if let pick = macs.max(by: { compareVersions(($0["version"] as? String) ?? "", ($1["version"] as? String) ?? "") < 0 }) {
+                ver = pick
+            } else if let pick = arr.first {
+                ver = pick
+            }
+        }
+        let latest = (ver["version"] as? String) ?? (app["version"] as? String) ?? ""
+        guard !latest.isEmpty else {
+            return ["ok": false, "msg": "官网清单缺少版本号"]
+        }
+        let notes = (ver["notes"] as? String) ?? (app["notes"] as? String) ?? ""
+        var url = (ver["url"] as? String) ?? (ver["download"] as? String) ?? (ver["file"] as? String) ?? ""
+        if url.isEmpty { url = kDownloadPage }
+        // 契约：url 已是绝对 URL，直接用不重复拼 host；旧版相对路径兜底补域名。
+        if url.hasPrefix("/") {
+            url = "https://www.jianqingteng.com" + url
+        } else if !url.hasPrefix("http://") && !url.hasPrefix("https://") {
+            url = kSite + "/" + url
+        }
+        let hasUpdate = compareVersions(latest, kVersion) > 0
+        var out: [String: Any] = [
+            "ok": true,
+            "hasUpdate": hasUpdate,
+            "current": kVersion,
+            "latest": latest,
+            "notes": notes,
+            "date": (ver["date"] as? String) ?? "",
+            "minSystem": (ver["minSystem"] as? String) ?? "",
+            "sha256": (ver["sha256"] as? String) ?? "",
+            "url": url,
+            "downloadPage": kDownloadPage,
+            "msg": hasUpdate ? "发现新版本 " + latest : "已是最新版本 " + kVersion
+        ]
+        if let sz = ver["size"] as? NSNumber { out["size"] = sz.intValue }
+        return out
+    }
+
+    private static func compareVersions(_ a: String, _ b: String) -> Int {
+        func core(_ s: String) -> [Int] {
+            let head = s.split(separator: "-").first.map(String.init) ?? s
+            return head.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let pa = core(a), pb = core(b)
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            let x = i < pa.count ? pa[i] : 0
+            let y = i < pb.count ? pb[i] : 0
+            if x != y { return x > y ? 1 : -1 }
+        }
+        let aPre = a.contains("-"), bPre = b.contains("-")
+        if aPre != bPre { return aPre ? -1 : 1 }   // 同号：正式版 > 预发布
+        if a == b { return 0 }
+        return a < b ? -1 : 1
+    }
+
     private func runNativeAction(_ name: String, payload: [String: Any]) -> String {
         switch name {
         case "fileShareStart":   return startShare()
@@ -673,12 +989,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "openDataFolder":   openDataFolder();  return jsonReply(["ok": true])
         case "quitAppAction":    quitApp();         return jsonReply(["ok": true])
         case "appAutostartToggle": return appAutostartSwitch()
-        case "openUpdateSite":
-            NSWorkspace.shared.open(URL(string: "http://www.jianqingteng.com/qingtengfang/app/liuguang?ch=liuguang")!)
-            return jsonReply(["ok": true])
-        case "openOfficialSite":
-            NSWorkspace.shared.open(URL(string: "http://www.jianqingteng.com/qingtengfang/?ch=liuguang")!)
-            return jsonReply(["ok": true])
+        case "openUpdateSite":  return openSite(kDownloadPage)
+        case "openOfficialSite": return openSite(kOfficialSite)
+        case "getAppAutostart": return jsonReply([
+            "ok": true,
+            "on": autostartEnabled(),
+            "plistExists": FileManager.default.fileExists(atPath: kPlist),
+            "msg": autostartEnabled() ? "开机自启已开启，下次登录生效" : "开机自启未开启"])
+        case "getUpdatePref":   return jsonReply(["ok": true, "enabled": updatePrefEnabled()])
+        case "setUpdatePref":   return setUpdatePref(payload)
         default:                 return jsonReply(["ok": false, "msg": "未知动作"])
         }
     }
@@ -1035,50 +1354,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             ? "{\"ok\":false,\"msg\":\"采集器没有返回数据\"}" : out
     }
 
-    // MARK: - 开机自启（只写 plist，不立即 bootstrap，避免启动第二个实例）
-    func writeAutostartPlist() {
+    // MARK: - 开机自启（0.9.65：写 plist 只发生在用户主动开启时；状态读真实值）
+    private func escapeXML(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+         .replacingOccurrences(of: "<", with: "&lt;")
+         .replacingOccurrences(of: ">", with: "&gt;")
+         .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// 查 launchctl 的 disabled overrides 里本 App 的覆盖状态；nil 表示没有/查不到。
+    private func launchdDisabledOverride() -> Bool? {
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        t.arguments = ["print-disabled", "gui/\(getuid())"]
+        let pipe = Pipe()
+        t.standardOutput = pipe
+        t.standardError = Pipe()
+        do { try t.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        t.waitUntilExit()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        for line in text.split(separator: "\n") {
+            let s = line.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("\"\(kLabel)\"") {
+                if s.contains("=> true") { return true }
+                if s.contains("=> false") { return false }
+            }
+        }
+        return nil
+    }
+
+    /// 真实状态：plist 存在且未被 launchctl disable 覆盖，才算开启。
+    private func autostartEnabled() -> Bool {
+        guard FileManager.default.fileExists(atPath: kPlist) else { return false }
+        return launchdDisabledOverride() != true
+    }
+
+    @discardableResult
+    private func runLaunchctl(_ args: [String]) -> Bool {
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        t.arguments = args
+        t.standardOutput = Pipe()
+        t.standardError = Pipe()
+        do { try t.run() } catch { return false }
+        t.waitUntilExit()
+        return t.terminationStatus == 0
+    }
+
+    /// 仅用户主动开启时调用：XML 转义、ProcessType Background、不 bootstrap
+    /// （避免当场起第二个实例；下次登录由 launchd 加载生效）。
+    private func writeAutostartPlist() -> Bool {
         let fm = FileManager.default
         try? fm.createDirectory(atPath: kSupport, withIntermediateDirectories: true)
         try? fm.createDirectory(atPath: (kPlist as NSString).deletingLastPathComponent,
                                 withIntermediateDirectories: true)
-        if fm.fileExists(atPath: kOffFlag) { return }
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0"><dict>
-        <key>Label</key><string>\(kLabel)</string>
-        <key>ProgramArguments</key><array><string>\(exePath)</string></array>
+        <key>Label</key><string>\(escapeXML(kLabel))</string>
+        <key>ProgramArguments</key><array><string>\(escapeXML(exePath))</string></array>
         <key>RunAtLoad</key><true/>
         <key>KeepAlive</key><false/>
-        <key>ProcessType</key><string>Interactive</string>
+        <key>ProcessType</key><string>Background</string>
+        <key>LimitLoadToSessionType</key><string>Aqua</string>
         </dict></plist>
         """
-        try? xml.write(toFile: kPlist, atomically: true, encoding: .utf8)
+        do {
+            try xml.write(toFile: kPlist, atomically: true, encoding: .utf8)
+            return true
+        } catch { return false }
     }
 
-    @objc func toggleAutostart() {
+    /// 开启/关闭开机自启并返回操作是否成功。
+    private func setAutostart(_ on: Bool) -> Bool {
         let fm = FileManager.default
-        if fm.fileExists(atPath: kPlist) {
-            let t = Process()
-            t.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            t.arguments = ["bootout", "gui/\(getuid())/\(kLabel)"]
-            t.standardOutput = Pipe()
-            t.standardError = Pipe()
-            try? t.run()
-            t.waitUntilExit()
+        let uid = getuid()
+        if on {
+            _ = runLaunchctl(["enable", "gui/\(uid)/\(kLabel)"])
+            let wrote = writeAutostartPlist()
+            if wrote { try? fm.removeItem(atPath: kOffFlag) }
+            return wrote
+        } else {
+            _ = runLaunchctl(["bootout", "gui/\(uid)/\(kLabel)"])
+            _ = runLaunchctl(["disable", "gui/\(uid)/\(kLabel)"])
             try? fm.removeItem(atPath: kPlist)
             try? "off".write(toFile: kOffFlag, atomically: true, encoding: .utf8)
-        } else {
-            try? fm.removeItem(atPath: kOffFlag)
-            writeAutostartPlist()
+            return !fm.fileExists(atPath: kPlist)
         }
     }
 
-    /// 0.9.63：设置页的开机自启开关走这里；返回切换后的真实状态，不靠前端猜。
+    @objc func toggleAutostart() {
+        _ = setAutostart(!autostartEnabled())
+    }
+
+    /// 设置页的开机自启开关走这里；返回切换后的真实状态，不靠前端猜。
     private func appAutostartSwitch() -> String {
-        toggleAutostart()
-        return jsonReply(["ok": true,
-                          "on": FileManager.default.fileExists(atPath: kPlist)])
+        let target = !autostartEnabled()
+        let ok = setAutostart(target)
+        let nowOn = autostartEnabled()
+        let applied = ok && nowOn == target
+        return jsonReply([
+            "ok": applied,
+            "on": nowOn,
+            "plistExists": FileManager.default.fileExists(atPath: kPlist),
+            "msg": applied
+                ? (nowOn ? "开机自启已开启，下次登录生效" : "开机自启已关闭")
+                : "开机自启设置未生效，请检查系统登录项权限"])
     }
 
     @objc func quitApp() {

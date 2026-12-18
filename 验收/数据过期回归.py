@@ -52,19 +52,20 @@ setTimeout(function(){
   var e=document.createElement('div'); e.id='PROBE';
   e.setAttribute('data-j', btoa(unescape(encodeURIComponent(JSON.stringify(out)))));
   document.body.appendChild(e);
-}, 900);
+}, __PROBE_MS__);
 </script>"""
 
 
-def run_case(label, payload):
+def run_case(label, payload, budget=2600, probe_ms=900, tpl_text=None):
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    page = tpl.replace("__DATA_JSON__", raw)
+    page = (tpl_text or tpl).replace("__DATA_JSON__", raw)
     page = page.replace("<body>", "<body>" + STUB, 1)
-    page = page.replace("</body>", PROBE + "</body>")
+    page = page.replace("</body>",
+                        PROBE.replace("__PROBE_MS__", str(probe_ms)) + "</body>")
     p = "/tmp/tb_stale_%s.html" % label
     open(p, "w", encoding="utf-8").write(page)
     r = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox",
-                        "--hide-scrollbars", "--virtual-time-budget=2600",
+                        "--hide-scrollbars", "--virtual-time-budget=%d" % budget,
                         "--window-size=1280,900", "--dump-dom", "file://" + p],
                        capture_output=True, text=True, timeout=180)
     mt = re.search(r'<div id="PROBE" data-j="([^"]+)"', r.stdout)
@@ -85,18 +86,34 @@ old["today"] = prev
 old["generated"] = prev + " 17:49:40"
 stale_case = run_case("stale", old)
 
+# 跨天：页面本身还是「今天」的样子，但页面时间已跨过零点（真实今天 ≠ REAL_TODAY），
+# 等 10 秒定时器自己喊 refreshNow，不依赖重启或重新打开窗口。
+cross_tpl = tpl.replace("const REAL_TODAY = tbToday();",
+                        'const REAL_TODAY = "%s";' % prev, 1)
+cross = json.loads(json.dumps(data))
+cross["today"] = prev
+cross["generated"] = prev + " 17:49:40"
+cross_case = run_case("crossday", cross, budget=13000, probe_ms=11500, tpl_text=cross_tpl)
+
 print("=== 今天的数据 ===")
 for k in ("lab", "totalText", "stamp", "stale", "realToday", "selText", "todayMarkers", "calls", "err"):
     print("  %-12s %s" % (k, json.dumps(today_case.get(k), ensure_ascii=False)[:120]))
+print("=== 跨天的页面（真实今天 != REAL_TODAY）===")
+for k in ("calls", "err"):
+    print("  %-12s %s" % (k, json.dumps(cross_case.get(k), ensure_ascii=False)[:160]))
 print("=== 放旧的数据 ===")
 for k in ("lab", "totalText", "stamp", "stale", "realToday", "selText", "todayMarkers", "calls", "err"):
     print("  %-12s %s" % (k, json.dumps(stale_case.get(k), ensure_ascii=False)[:120]))
+
+_ri = sw.index("func runOnce(")
+_ro = sw[_ri:sw.index("// MARK:", _ri)]
+_ro = "\n".join(l for l in _ro.splitlines() if not l.strip().startswith("//"))
 
 checks = {
     "前端用真实今天判断，不拿 DATA.today 冒充":
         "const REAL_TODAY = tbToday();" in tpl and "const DATA_STALE = DATA.today !== REAL_TODAY;" in tpl,
     "「今天」标签跟真实日期走（下拉 / 说明 / 卡片）":
-        tpl.count("REAL_TODAY ?") >= 3 and "selected === DATA.today ? \"今天\"" not in tpl,
+        tpl.count("tbToday() ?") >= 3 and "selected === DATA.today ? \"今天\"" not in tpl,
     "旧页面顶部明说数据停在哪":
         "数据停在 " in tpl and "正在更新" in tpl and 'classList.add("warn")' in tpl,
     "旧页面自己喊一次补数据":
@@ -107,8 +124,19 @@ checks = {
         "func htmlAge()" in sw and "htmlAge() > 90" in sw,
     "窗口重新可见会触发检查":
         "didChangeOcclusionStateNotification" in sw and "didBecomeKeyNotification" in sw,
-    "采样不叠加（30 秒放行一次重试）":
-        "isRefreshing && Date().timeIntervalSince(refreshStartedAt) < 30" in sw,
+    "采样不叠加（有硬超时阈值放行重试）":
+        "refreshStaleLimit" in sw and "isRefreshing" in sw,
+    "跨天定时器自动请求刷新（不重启）":
+        "refreshNow" in (cross_case.get("calls") or []),
+    "runOnce 超时不再依赖 waitUntilExit/全局队列":
+        "p.waitUntilExit()" not in _ro and "readers.wait()" not in _ro
+        and "DispatchGroup()" not in _ro and "p.terminationHandler" in _ro,
+    "runOnce 输出走临时文件并清理":
+        "NSTemporaryDirectory()" in sw and "removeItem(atPath: outPath)" in sw,
+    "采样看门狗可重建队列":
+        "workerGeneration" in sw and "重建采样队列" in sw,
+    "monitor 子进程自成进程组（超时可整组收尾）":
+        "os.setpgid(0, 0)" in open(os.path.join(B, "monitor.py"), encoding="utf-8").read(),
     "今天的数据不误报过期":
         today_case.get("stale") is False and "最后更新" in (today_case.get("stamp") or "")
         and today_case.get("lab") == "今天总流量",
