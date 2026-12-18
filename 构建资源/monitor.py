@@ -6,7 +6,7 @@
 只用系统自带的 /usr/bin/python3 + nettop + netstat，零第三方依赖。
 数据统一放在 ~/Library/Application Support/流量看板/（本 App 专属目录），
 日志按 macOS 规范放 ~/Library/Logs/流量看板.log，由原生菜单栏客户端驱动。
-默认不联网、不上报；仅手动检查更新时访问官网版本清单；不写死用户名，换电脑可直接用。
+流量与使用明细只存本机；检查更新仅在手动点击时访问官网版本清单；匿名使用统计默认开启（仅启动/退出各一条事件，可在设置关闭）；不写死用户名，换电脑可直接用。
 
 命令（均由菜单栏客户端调用，无隐藏后台进程）：
     python3 monitor.py sample    采集一次（计算增量并入库）
@@ -38,7 +38,7 @@ RES = os.environ.get("TRAFFICBOARD_RES") or os.path.dirname(os.path.abspath(__fi
 TEMPLATE = os.path.join(RES, "template.html")
 
 # App 专属数据目录：用中文 App 名，独立、不与其他软件混淆，不往家目录里丢东西
-APP_SUPPORT = os.path.join(HOME, "Library", "Application Support", "流量看板")
+APP_SUPPORT = os.environ.get("TRAFFICBOARD_DATA_DIR") or os.path.join(HOME, "Library", "Application Support", "流量看板")
 DATA_DIR = APP_SUPPORT
 DB = os.path.join(APP_SUPPORT, "流量记录.db")
 HTML_OUT = os.path.join(APP_SUPPORT, "看板.html")
@@ -50,7 +50,101 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "0.9.67"
+VERSION = "0.9.68"
+
+# ---------- 界面语言与词典 ----------
+# 与 Swift (menu/alert) 和 template.html 共用 构建资源/i18n/*.json。
+# 优先级：环境变量 LIUGUANG_LANG > 用户偏好 liuguang.language（UserDefaults，bundle com.trafficboard.app）> 系统语言。
+UI_LANG_ENV = "LIUGUANG_LANG"
+PREF_DOMAIN = os.environ.get("LIUGUANG_PREF_DOMAIN") or "com.trafficboard.app"
+PREF_LANG_KEY = "liuguang.language"
+_LANG_CACHE = {"lang": None, "dict": {}, "fallback": {}}
+
+
+def _norm_lang(raw):
+    raw = (raw or "").strip().strip('"').lower()
+    if raw.startswith("zh"):
+        return "zh-CN"
+    if raw.startswith("en"):
+        return "en-US"
+    return ""
+
+
+def ui_lang():
+    """当前界面语言：zh-CN / en-US（system 或未设置时跟随系统）。"""
+    env = _norm_lang(os.environ.get(UI_LANG_ENV, ""))
+    if env:
+        return env
+    try:
+        r = subprocess.run(["/usr/bin/defaults", "read", PREF_DOMAIN, PREF_LANG_KEY],
+                           capture_output=True, text=True, timeout=3)
+        pref = r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        pref = ""
+    if pref and pref != "system":
+        n = _norm_lang(pref)
+        if n:
+            return n
+    try:
+        r = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
+                           capture_output=True, text=True, timeout=3)
+        m = re.search(r'"([^"]+)"', r.stdout or "")
+        if m:
+            n = _norm_lang(m.group(1))
+            if n:
+                return n
+    except Exception:
+        pass
+    return "zh-CN"
+
+
+def _py_dict(lang):
+    try:
+        with open(os.path.join(RES, "i18n", lang + ".json"), encoding="utf-8") as f:
+            return json.load(f).get("python") or {}
+    except Exception:
+        return {}
+
+
+def py_t(key, *args):
+    """界面消息（非日志）走词典；缺词条回退中文，再回退 key 本身。"""
+    # 常驻的互传服务进程里，用户切换语言后 2 秒内跟上；短命进程等于只查一次。
+    if _LANG_CACHE["lang"] is None or time.time() - _LANG_CACHE.get("ts", 0) > 2:
+        lang = ui_lang()
+        _LANG_CACHE["lang"] = lang
+        _LANG_CACHE["dict"] = _py_dict(lang)
+        _LANG_CACHE["fallback"] = _py_dict("zh-CN")
+        _LANG_CACHE["ts"] = time.time()
+    text = _LANG_CACHE["dict"].get(key)
+    if text is None:
+        text = _LANG_CACHE["fallback"].get(key, key)
+    if args:
+        try:
+            return str(text).format(*args)
+        except Exception:
+            return str(text)
+    return str(text)
+
+
+def _i18n_bundle():
+    """给 template.html 注入的前端词典：{lang: strings} + {lang: names}。"""
+    strings, names = {}, {}
+    for lang in ("zh-CN", "en-US"):
+        try:
+            with open(os.path.join(RES, "i18n", lang + ".json"), encoding="utf-8") as f:
+                d = json.load(f)
+            strings[lang] = d.get("strings") or {}
+            if d.get("names"):
+                names[lang] = d["names"]
+        except Exception:
+            strings[lang] = {}
+    return strings, names
+
+
+def _js_safe_json(obj):
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    raw = raw.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return raw
 
 NETTOP = "/usr/bin/nettop"
 NETSTAT = "/usr/sbin/netstat"
@@ -1598,9 +1692,9 @@ def set_autostart(labels, mode):
     """持久关闭 / 开启指定自启项。只动当前用户（gui）域，系统域一律拒绝。"""
     labels = [str(x) for x in (labels or [])][:40]
     if not labels:
-        return {"ok": False, "msg": "没有指定要改的自启项"}
+        return {"ok": False, "msg": py_t("py.autostart.noLabels")}
     if mode not in ("off", "on"):
-        return {"ok": False, "msg": "未知的操作"}
+        return {"ok": False, "msg": py_t("py.autostart.unknownOp")}
     cat = {x["label"]: x for x in _service_catalog()}
     memo = _autostart_memo()
     mine = set(memo.get("byMe", []))
@@ -1632,22 +1726,23 @@ def set_autostart(labels, mode):
     memo["byMe"] = sorted(mine)
     memo["at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     _autostart_save(memo)
-    verb = "关闭" if mode == "off" else "开启"
+    verb = py_t("py.autostart.verb.off") if mode == "off" else py_t("py.autostart.verb.on")
     skipped = skipped_sys + skipped_missing
     if not done and skipped_missing and not failed:
         return {"ok": False, "done": [], "failed": [], "skipped": skipped,
                 "skippedSys": skipped_sys, "skippedMissing": skipped_missing,
-                "msg": "找不到该项，可能已经随软件卸载了"}
+                "msg": py_t("py.autostart.itemGone")}
     if not done and failed:
         return {"ok": False, "done": [], "failed": failed, "skipped": skipped,
                 "skippedSys": skipped_sys, "skippedMissing": skipped_missing,
-                "msg": "没能%s（系统不允许，需要管理员权限）" % verb}
-    tail = ("，另有 %d 项系统级不代管" % len(skipped_sys)) if skipped_sys else ""
+                "msg": py_t("py.autostart.denied", verb)}
+    tail = py_t("py.autostart.tail.sys", len(skipped_sys)) if skipped_sys else ""
     if skipped_missing:
-        tail += "，%d 项已不存在" % len(skipped_missing)
+        tail += py_t("py.autostart.tail.missing", len(skipped_missing))
+    okkey = "py.autostart.ok.off" if mode == "off" else "py.autostart.ok.on"
     return {"ok": True, "done": done, "failed": failed, "skipped": skipped,
             "skippedSys": skipped_sys, "skippedMissing": skipped_missing,
-            "msg": "已%s %d 项开机自启%s" % (verb, len(done), tail)}
+            "msg": py_t(okkey, len(done), tail)}
 
 
 def _label_disabled(label):
@@ -1660,13 +1755,13 @@ def reset_autostart():
     memo = _autostart_memo()
     mine = list(memo.get("byMe", []))
     if not mine:
-        return {"ok": True, "msg": "没有需要恢复的自启项", "done": []}
+        return {"ok": True, "msg": py_t("py.autostart.resetNone"), "done": []}
     r = set_autostart(mine, "on")
     if r.get("ok"):
         memo = _autostart_memo()
         memo["byMe"] = []
         _autostart_save(memo)
-        r["msg"] = "已把 %d 项开机自启恢复成默认" % len(r.get("done", []))
+        r["msg"] = py_t("py.autostart.restored", len(r.get("done", [])))
     return r
 
 
@@ -1685,23 +1780,22 @@ def resident_switch(owner, mode):
         left = [x for x in st.get("items", []) if x not in todo]
         _managed_save(left)
         return {"ok": True, "count": len(todo), "managed": len(left),
-                "msg": "已放回「%s」的 %d 个后台服务" % (owner, len(todo))}
+                "msg": py_t("py.resident.on", owner, len(todo))}
     svcs = [x for x in _service_catalog()
             if service_owner(x["label"], x["name"]) == owner
             and not x["protected"] and x["domain"] != "system"]
     if not svcs:
-        return {"ok": False, "msg": "「%s」没有可由本工具临时收起的用户级自启服务" % owner}
+        return {"ok": False, "msg": py_t("py.resident.none", owner)}
     busy = {x["label"] for x in _in_use_services(svcs)}
     todo = [x for x in svcs if x["label"] not in busy]
     if not todo:
-        return {"ok": False, "msg": "「%s」现在正在用，不打断它" % owner}
+        return {"ok": False, "msg": py_t("py.resident.busy", owner)}
     for x in todo:
         _sh(["/bin/launchctl", "bootout", x["domain"] + "/" + x["label"]], 10)
     _managed_add(todo)
     return {"ok": True, "count": len(todo), "skipped": len(busy),
             "managed": len(_managed_load().get("items", [])),
-            "msg": "已临时收起「%s」的 %d 个后台服务；你自己打开它时会自动放回"
-                   % (owner, len(todo))}
+            "msg": py_t("py.resident.off", owner, len(todo))}
 
 
 def _apportion(total, weights):
@@ -2093,6 +2187,12 @@ def write_report():
         return False
     os.makedirs(APP_SUPPORT, exist_ok=True)
     out = tpl.replace("__DATA_JSON__", raw)
+    strings, names = _i18n_bundle()
+    out = out.replace("__I18N_JSON__", _js_safe_json(strings))
+    out = out.replace("__NAME_MAP__", _js_safe_json(names))
+    lang = ui_lang()
+    out = out.replace("__BOOT_LANG__", lang)
+    out = out.replace('<html lang="zh-CN">', '<html lang="%s">' % lang)
     tmp = HTML_OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(out)
@@ -2119,11 +2219,11 @@ def export_csv():
     init_db()
     d = assemble()
     with open(CSV_OUT, "w", encoding="utf-8-sig", newline="") as f:
-        f.write("日期,时段,名称,类别,进程名,下载字节,上传字节,合计字节\n")
+        f.write(py_t("py.csv.header") + "\n")
         for row in d["days"]:
             day = row["date"]
-            for scope, items in (("我装的应用", d["userApps"].get(day, [])),
-                                ("macOS 系统后台", d["system"].get(day, []))):
+            for scope, items in ((py_t("py.csv.scope.mine"), d["userApps"].get(day, [])),
+                                (py_t("py.csv.scope.system"), d["system"].get(day, []))):
                 for a in items:
                     for h in sorted(set(list((a.get("hourDown") or {}).keys()) +
                                        list((a.get("hourUp") or {}).keys())),
@@ -2132,9 +2232,9 @@ def export_csv():
                         uu = (a.get("hourUp") or {}).get(h, 0)
                         if dd + uu <= 0:
                             continue
-                        f.write("%s,%02d:00,\"%s\",%s,\"按网卡总量分摊\",%d,%d,%d\n" %
+                        f.write("%s,%02d:00,\"%s\",%s,\"%s\",%d,%d,%d\n" %
                                 (day, int(h), a["name"].replace('"', "'"), scope,
-                                 dd, uu, dd + uu))
+                                 py_t("py.csv.share"), dd, uu, dd + uu))
     return CSV_OUT
 
 
@@ -2728,7 +2828,7 @@ def release_services(payload):
     items = st.get("items", [])
     if not items:
         return {"ok": True, "released": [], "managed": 0,
-                "msg": "没有需要放行的服务"}
+                "msg": py_t("py.services.noneRelease")}
     bundles, procs = _running_signals()
     lb = str(payload.get("bundleId", "") or "")
     la = str(payload.get("appPath", "") or "")
@@ -2747,9 +2847,8 @@ def release_services(payload):
     _managed_save(left, last)
     return {"ok": True, "released": sorted(names), "count": len(todo),
             "managed": len(left), "lastRelease": last,
-            "msg": ("已自动放行「%s」的 %d 个后台服务"
-                    % ("、".join(sorted(names)), len(todo)))
-                   if todo else "没有需要放行的服务"}
+            "msg": py_t("py.services.autoReleased", "、".join(sorted(names)), len(todo))
+                   if todo else py_t("py.services.noneRelease")}
 
 
 def restore_managed():
@@ -2764,7 +2863,7 @@ def restore_managed():
         _bootstrap(x["label"], x.get("plist", ""))
     _managed_save([])
     return {"ok": True, "restored": len(items), "managed": 0,
-            "msg": "已把看板临时收起的 %d 个后台服务全部放回" % len(items)}
+            "msg": py_t("py.services.releasedAll", len(items))}
 
 def _service_switch(mode, dry=False):
     # 系统级服务整类不碰：它的 enable 必须 root，做不到用户打开软件时无感恢复
@@ -2782,19 +2881,17 @@ def _service_switch(mode, dry=False):
             skipped = [x for x in svcs if x["name"] in hit_names]
         skip_labels = {x["label"] for x in skipped}
         svcs = [x for x in svcs if x["label"] not in skip_labels]
-        note = ("，已跳过 %d 个正在使用的软件" % len(skipped)) if skipped else ""
+        note = py_t("py.services.skipNote", len(skipped)) if skipped else ""
         if dry:
             return {"ok": True, "dryRun": True,
-                    "msg": "将临时收起 %d 个第三方后台服务%s（打开软件自动放回）"
-                           % (len(svcs), note),
+                    "msg": py_t("py.services.willStop", len(svcs), note),
                     "skipped": [x["label"] for x in skipped]}
         _save_service_snapshot()
         for x in svcs:
             _sh(["/bin/launchctl", "bootout", x["domain"] + "/" + x["label"]], 10)
         _managed_add(svcs)
         return {"ok": True,
-                "msg": "已临时收起 %d 个第三方后台服务%s；打开对应软件会自动放回"
-                       % (len(svcs), note),
+                "msg": py_t("py.services.stopped", len(svcs), note),
                 "skipped": [x["label"] for x in skipped],
                 "services": service_state()}
     if mode == "restore":
@@ -2818,25 +2915,22 @@ def _service_switch(mode, dry=False):
         if sysc:
             _admin("; ".join(sysc) + "; true")
         return {"ok": True, "msg": r["msg"], "services": service_state()}
-    return {"ok": False, "msg": "未知的服务开关操作"}
+    return {"ok": False, "msg": py_t("py.services.unknown")}
 
 
 def _stop_residual(name, dry=False):
     if name in PROTECT_NAME:
-        return {"ok": False, "msg": "这个软件在保护名单里，不能在看板里停止"}
+        return {"ok": False, "msg": py_t("py.stop.protected")}
     data = cmd_processes()
     target = next((x for x in data["residual"] if x["name"] == name), None)
     if not target:
-        return {"ok": False,
-                "msg": "没有找到这个「软件已关」的残留项，或它已经不在运行"}
+        return {"ok": False, "msg": py_t("py.stop.notFound")}
     if target["protected"]:
-        return {"ok": False, "msg": "这个软件在保护名单里，不能在看板里停止"}
+        return {"ok": False, "msg": py_t("py.stop.protected")}
     # v2.6.6 兜底：万一又有一组只有系统级守护的东西混进「软件已关」，
     # 明确拒绝，而不是去 kill 一个 root 进程（没权限，launchd 还会拉起）。
     if target.get("noUserService"):
-        return {"ok": False,
-                "msg": "这一组只有系统级守护，没有可代管的用户级服务，看板不停止它；"
-                       "若主程序已卸载，需要管理员权限才能清理"}
+        return {"ok": False, "msg": py_t("py.stop.systemOnly")}
     cat = {x["label"]: x for x in _service_catalog()
            if not x["protected"] and x["domain"] != "system"}
     g, _ = _disabled_maps()
@@ -2844,8 +2938,7 @@ def _stop_residual(name, dry=False):
             and g.get(l, "enabled") == "enabled"]
     if dry:
         return {"ok": True, "dryRun": True,
-                "msg": "将临时收起 %d 个自启服务并结束 %d 个残留进程（打开软件自动放回）"
-                       % (len(todo), len(target["pids"])),
+                "msg": py_t("py.stop.confirm", len(todo), len(target["pids"])),
                 "labels": [x["label"] for x in todo], "pids": target["pids"]}
     _save_service_snapshot()
     for x in todo:
@@ -2854,8 +2947,7 @@ def _stop_residual(name, dry=False):
     for pid in target["pids"]:
         _sh(["/bin/kill", "-TERM", str(pid)], 8)
     return {"ok": True,
-            "msg": "已临时收起 %d 个自启服务并结束 %d 个残留进程；打开软件会自动放回"
-                   % (len(todo), len(target["pids"])),
+            "msg": py_t("py.stop.done", len(todo), len(target["pids"])),
             "processes": cmd_processes()}
 
 
@@ -2892,18 +2984,17 @@ def _power_mode(mode):
             cmds.append("/usr/bin/pmset -a tcpkeepalive 0")
         if mode == "full":
             cmds.append("/usr/bin/pmset -a lowpowermode 1")
-        label = {"gentle": "温和", "standard": "标准", "full": "彻底"}[mode]
+        label = py_t("py.powerLabel." + mode)
         baseline = _save_power_baseline()
         ok, err = _admin("; ".join(cmds) + "; true")
-        msg = ("已设置为「%s」" % label) if ok else err
+        msg = py_t("py.power.set", label) if ok else err
         if ok and not baseline:
-            msg += "（未能留底原始设置，「恢复改动前设置」可能不可用）"
+            msg += py_t("py.power.setNoBaseline")
         return {"ok": ok, "msg": msg, "power": power_state()}
     if mode == "restore":
         files = sorted(glob.glob(os.path.join(DATA_DIR, "电源设置-改动前-*.txt")))
         if not files:
-            return {"ok": False,
-                    "msg": "本机还没有调整过省电档位，没有需要恢复的设置"}
+            return {"ok": False, "msg": py_t("py.power.noneRestore")}
         # 取最早那份：它才是这台电脑的原始值，之后切档不会再写新备份
         txt = open(files[0], encoding="utf-8").read()
         sec, d = None, {}
@@ -2923,11 +3014,11 @@ def _power_mode(mode):
                 if k in d.get(s, {}):
                     cmds.append("/usr/bin/pmset %s %s %s" % (flag, k, d[s][k]))
         if not cmds:
-            return {"ok": False, "msg": "备份里的电源参数无法解析"}
+            return {"ok": False, "msg": py_t("py.power.badBackup")}
         ok, err = _admin("; ".join(cmds) + "; true")
-        return {"ok": ok, "msg": "已恢复改动前的电源设置" if ok else err,
+        return {"ok": ok, "msg": py_t("py.power.restored") if ok else err,
                 "power": power_state()}
-    return {"ok": False, "msg": "未知的电源档位"}
+    return {"ok": False, "msg": py_t("py.power.unknown")}
 
 
 
@@ -3316,16 +3407,16 @@ def _safe_target(p):
 def uninstall_preview(bundle, path):
     """列出这次会被删掉的全部东西，供二次确认用；这一步不删任何文件。"""
     if not path or not os.path.isdir(path) or not path.endswith(".app"):
-        return {"ok": False, "msg": "找不到这个应用，可能已经被删掉了"}
+        return {"ok": False, "msg": py_t("py.uninstall.notFound")}
     real = os.path.realpath(path)
     if not any(real.startswith(os.path.realpath(r) + os.sep) for r in APP_ROOTS):
-        return {"ok": False, "msg": "这个应用不在可卸载的位置"}
+        return {"ok": False, "msg": py_t("py.uninstall.notRemovable")}
     meta = _app_meta(real)
     bid = bundle or meta["bundle"]
     if _is_system_app(real, bid):
-        return {"ok": False, "msg": "这是 macOS 自带的应用，看板不接管"}
+        return {"ok": False, "msg": py_t("py.uninstall.system")}
     name = meta["name"]
-    items = [{"path": real, "kind": "应用本体", "bytes": _dir_sizes([real]).get(real, 0)}]
+    items = [{"path": real, "kind": py_t("py.kind.app"), "bytes": _dir_sizes([real]).get(real, 0)}]
     for p, kind in _residue_list(real, bid, name):
         if not os.path.exists(p):
             continue
@@ -3384,9 +3475,9 @@ def uninstall_run(bundle, path):
     real = os.path.realpath(path)
     bad = [i["path"] for i in pv["items"] if not _safe_target(i["path"])]
     if bad:
-        return {"ok": False, "msg": "以下路径不在可删范围内，已整批取消：\n" + "\n".join(bad[:5])}
+        return {"ok": False, "msg": py_t("py.uninstall.outside") + "\n".join(bad[:5])}
     if not _quit_app(real, pv["bundle"]):
-        return {"ok": False, "msg": "%s 还在运行，没能退出，先手动关掉再卸" % pv["name"]}
+        return {"ok": False, "msg": py_t("py.uninstall.running", pv["name"])}
     removed, failed, freed = [], [], 0
     for item in pv["items"]:
         p = item["path"]
@@ -3400,11 +3491,11 @@ def uninstall_run(bundle, path):
         except Exception as e:
             failed.append("%s（%s）" % (p, e))
     left = [i["path"] for i in pv["items"] if os.path.exists(i["path"])]
-    msg = "已卸载 %s，清掉 %d 项、%s" % (pv["name"], len(removed), _size_cn(freed))
+    msg = py_t("py.uninstall.done", pv["name"], len(removed), _size_cn(freed))
     if failed or left:
-        msg += "；%d 项没删掉" % len(failed or left)
+        msg += py_t("py.uninstall.failed", len(failed or left))
     if pv["needRoot"]:
-        msg += "；%d 项在系统目录，需要管理员权限" % len(pv["needRoot"])
+        msg += py_t("py.uninstall.needRoot", len(pv["needRoot"]))
     return {"ok": True, "msg": msg, "removed": removed, "failed": failed,
             "needRoot": pv["needRoot"], "freed": freed}
 
@@ -3426,7 +3517,7 @@ ACTION_WHITELIST = {"getProcesses", "stopResidual", "serviceSwitch",
 def cmd_action(name, payload):
     """原生客户端唯一入口：动作白名单，绝不执行任意命令字符串。"""
     if name not in ACTION_WHITELIST:
-        return {"ok": False, "msg": "动作不在白名单内"}
+        return {"ok": False, "msg": py_t("py.action.notAllowed")}
     dry = bool(payload.get("dryRun"))
     try:
         if name == "getProcesses":
@@ -3436,13 +3527,14 @@ def cmd_action(name, payload):
         if name == "setAutostart":
             if dry:
                 return {"ok": True, "dryRun": True,
-                        "msg": "将%s %d 项开机自启"
-                               % ("关闭" if payload.get("mode") == "off" else "开启",
-                                  len(payload.get("labels") or []))}
+                        "msg": py_t("py.action.willSetAuto",
+                                    py_t("py.autostart.verb.off") if payload.get("mode") == "off"
+                                    else py_t("py.autostart.verb.on"),
+                                    len(payload.get("labels") or []))}
             return set_autostart(payload.get("labels") or [], str(payload.get("mode", "")))
         if name == "resetAutostart":
             if dry:
-                return {"ok": True, "dryRun": True, "msg": "将恢复看板里关过的开机自启"}
+                return {"ok": True, "dryRun": True, "msg": py_t("py.action.willRestoreAuto")}
             return reset_autostart()
         if name == "getApps":
             return {"ok": True, "apps": installed_apps_full()}
@@ -3468,18 +3560,18 @@ def cmd_action(name, payload):
         if name == "residentSwitch":
             if dry:
                 return {"ok": True, "dryRun": True,
-                        "msg": "将把「%s」的后台服务%s（打开软件自动放回）"
-                               % (payload.get("name", ""),
-                                  "临时收起" if payload.get("mode") != "on" else "放回")}
+                        "msg": py_t("py.action.willResident", payload.get("name", ""),
+                                    py_t("py.action.resident.stop") if payload.get("mode") != "on"
+                                    else py_t("py.action.resident.on"))}
             return resident_switch(str(payload.get("name", "")),
                                    str(payload.get("mode", "off")))
         if name == "powerMode":
             if dry:
-                return {"ok": True, "dryRun": True, "msg": "将设置电源档位：" + str(payload.get("mode"))}
+                return {"ok": True, "dryRun": True, "msg": py_t("py.action.willPower", str(payload.get("mode")))}
             return _power_mode(str(payload.get("mode", "")))
     except Exception as e:
-        return {"ok": False, "msg": "执行失败：" + str(e)[:200]}
-    return {"ok": False, "msg": "动作未实现"}
+        return {"ok": False, "msg": py_t("py.action.failed", str(e)[:200])}
+    return {"ok": False, "msg": py_t("py.action.notImplemented")}
 
 
 
@@ -3769,6 +3861,52 @@ refresh();
 setInterval(function(){ if(!document.hidden && !uploading) refresh(); }, 20000);
 </script></body></html>"""
 
+# 手机互传页随界面语言切换。键是原文里精确出现的片段；先替长串，再替短词。
+PHONE_I18N_EN = {
+    '<html lang="zh-CN">': '<html lang="en-US">',
+    '<title>文件互传 · 流光拾账</title>': '<title>File Transfer · Liuguang Shizhang</title>',
+    '<h1>文件互传</h1>': '<h1>File Transfer</h1>',
+    '流光拾账 · 同一 WiFi · 无需安装 App': 'Liuguang Shizhang · Same Wi-Fi · No app required',
+    '<h2>传到电脑</h2>': '<h2>Send to Computer</h2>',
+    '可一次选多个文件，原文件不会改动<br>会打开手机自带的文件选择器（系统要求，首次可勾选「始终」设为默认）':
+        'Select multiple files at once; original files are not modified<br>This opens your phone\'s built-in file picker (required by the system; on first use you can choose "Always" to make it the default)',
+    '>选择文件<': '>Choose Files<',
+    '<h2>从电脑下载</h2>': '<h2>Download from Computer</h2>',
+    '点文件名即可保存到手机': 'Click a filename to save it to your phone',
+    '<div class="empty">读取中…</div>': '<div class="empty">Loading…</div>',
+    '>刷新列表<': '>Refresh List<',
+    '数据只在这一个局域网里传，不经过云端<br>「移除」连点两次确认，只从共享列表去掉，文件仍留在电脑共享文件夹、不会删除<br>移除后可在电脑看板恢复显示；传完可以在电脑上看板上点「关闭」':
+        'Data is transferred only within this local network; nothing goes through the cloud<br>Click "Remove" twice to confirm; this only removes the item from the shared list — the file stays on the computer and is not deleted<br>Removed items can be restored in the computer dashboard; when done, click "Close" in the dashboard',
+    "'准备中…'": "'Preparing…'",
+    "'完成 '": "'Done '",
+    "j.msg || '失败'": "j.msg || 'Failed'",
+    "'响应异常'": "'Invalid response'",
+    "'网络中断'": "'Network interrupted'",
+    "? '重试' : '刷新列表'": "? 'Retry' : 'Refresh List'",
+    "'暂无文件，上传或让电脑端添加后会出现在这里'": "'No files yet. Files you upload or add from the computer will appear here.'",
+    ">移除</button>": ">Remove</button>",
+    "el.querySelector('.dl').textContent = '下载';": "el.querySelector('.dl').textContent = 'Download';",
+    ">下载</a>": ">Download</a>",
+    "'连接较慢，点下方「重试」再试一次'": "'Connection is slow. Tap \"Retry\" below to try again.'",
+    "j.msg || '读取失败'": "j.msg || 'Failed to load'",
+    "'连不上电脑，请确认看板还开着、文件互传已开启'": "'Cannot reach the computer. Make sure the dashboard is running and File Transfer is enabled.'",
+    "b.textContent = '移除';": "b.textContent = 'Remove';",
+    "b.textContent = '再点一次';": "b.textContent = 'Click again';",
+    "'已从共享列表移除，文件仍在电脑上'": "'Removed from the shared list; the file is still on the computer'",
+    "j.msg || '移除失败'": "j.msg || 'Failed to remove'",
+    "'连不上电脑，请确认还开着看板'": "'Cannot reach the computer. Make sure the dashboard is still running.'",
+    "reloadBtn.textContent = '刷新列表';": "reloadBtn.textContent = 'Refresh List';",
+}
+
+
+def phone_html():
+    """手机互传页：英文模式输出英文文案。"""
+    h = PHONE_HTML
+    if ui_lang() == "en-US":
+        for zh, en in sorted(PHONE_I18N_EN.items(), key=lambda kv: -len(kv[0])):
+            h = h.replace(zh, en)
+    return h
+
 
 def _lan_ip():
     """优先取 Wi-Fi 网卡地址；VPN 的 utun 不算局域网地址。"""
@@ -3947,12 +4085,12 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
     def _ok(self):
         if _blocked(self.client_address[0]):
             self.close_connection = True
-            self._json(429, {"ok": False, "msg": "口令错误次数过多，请等 30 秒再扫一次码"})
+            self._json(429, {"ok": False, "msg": py_t("py.share.tooMany")})
             return False
         if self._k() != _TOKEN:
             _note_fail(self.client_address[0])
             self.close_connection = True
-            self._json(403, {"ok": False, "msg": "口令不对，请重新扫码"})
+            self._json(403, {"ok": False, "msg": py_t("py.share.badPin")})
             return False
         _FAILS.pop(self.client_address[0], None)
         return True
@@ -3968,7 +4106,7 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
         if not self._ok():
             return
         if p == "/":
-            self._send(200, PHONE_HTML, "text/html; charset=utf-8")
+            self._send(200, phone_html(), "text/html; charset=utf-8")
             return
         if p == "/list":
             files = []
@@ -3997,11 +4135,11 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             fp = os.path.join(_SHARE_DIR, safe)
             root = os.path.realpath(_SHARE_DIR) + os.sep
             if not os.path.isfile(fp) or not os.path.realpath(fp).startswith(root):
-                self._json(404, {"ok": False, "msg": "文件不存在"})
+                self._json(404, {"ok": False, "msg": py_t("py.share.fileMissing")})
                 return
             st = os.stat(fp)
             if _hidden_key(safe, st.st_size, st.st_mtime) in _hidden_keys():
-                self._json(404, {"ok": False, "msg": "这个文件已从共享列表移除"})
+                self._json(404, {"ok": False, "msg": py_t("py.share.fileRemoved")})
                 return
             size = os.path.getsize(fp)
             disp = "attachment; filename=\"file\"; filename*=UTF-8''" + urllib.parse.quote(safe)
@@ -4017,12 +4155,12 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
-        self._json(404, {"ok": False, "msg": "地址不存在"})
+        self._json(404, {"ok": False, "msg": py_t("py.share.notFound")})
 
     def do_POST(self):
         p = self._path()
         if p not in ("/upload", "/remove", "/clear"):
-            self._json(404, {"ok": False, "msg": "地址不存在"})
+            self._json(404, {"ok": False, "msg": py_t("py.share.notFound")})
             return
         if not self._ok():
             return
@@ -4047,13 +4185,13 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
         name = _safe_name(urllib.parse.unquote(q.get("name", [""])[0]))
         fp = self._safe_file(name)
         if fp is None:
-            self._json(404, {"ok": False, "msg": "文件不存在"})
+            self._json(404, {"ok": False, "msg": py_t("py.share.fileMissing")})
             return
         st = os.stat(fp)
         ok, _, _ = _hidden_add({_hidden_key(os.path.basename(fp), st.st_size, st.st_mtime)})
         self._json(200 if ok else 500, {
             "ok": ok,
-            "msg": "已从共享列表移除，文件仍原样留在共享文件夹"
+            "msg": py_t("py.share.removedOne")
                    if ok else "移除失败：清单写入失败"})
         return
 
@@ -4077,8 +4215,7 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             if k not in hidden:
                 keys.add(k)
         ok, added, total = _hidden_add(keys)
-        msg = ("已从共享列表移除 %d 个文件，文件都还在共享文件夹" % added) \
-            if added else "共享列表已经是空的"
+        msg = py_t("py.share.removedMany", added) if added else py_t("py.share.emptyList")
         self._json(200 if ok else 500,
                    {"ok": ok, "removed": added, "hidden": total, "msg": msg})
         return
@@ -4090,7 +4227,7 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             length = 0
         if length <= 0 or length > SHARE_MAX_UPLOAD:
             self.close_connection = True
-            self._json(413, {"ok": False, "msg": "文件为空或超过 2 GB"})
+            self._json(413, {"ok": False, "msg": py_t("py.share.tooBig")})
             return
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         name = _safe_name(urllib.parse.unquote(q.get("name", [""])[0]))
@@ -4118,7 +4255,7 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     pass
             self._json(400 if written < length else 500,
-                       {"ok": False, "msg": "传输中断，请重传" if written < length
+                       {"ok": False, "msg": py_t("py.share.interrupted") if written < length
                         else "写入失败：" + str(e)})
             return
         self._json(200, {"ok": True, "name": os.path.basename(dest), "size": written})
@@ -4143,7 +4280,7 @@ def cmd_serve(token, share_dir):
         except OSError:
             continue
     if srv is None:
-        print(json.dumps({"ok": False, "msg": "端口 8765-8776 都被占用"}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "msg": py_t("py.share.portBusy")}, ensure_ascii=False))
         return
     state = {
         "ok": True, "ip": ip, "port": port, "token": token,

@@ -37,8 +37,9 @@ OLD_APP = os.path.join(BACKUP, "流光拾账.app")
 VERSION_FILE = os.path.join(BASE, "VERSION")
 NEW_DMG = DMG + ".building.dmg"
 
-NEED = ("monitor.py", "template.html", "main.swift", "app.icns",
+NEED = ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "app.icns",
         "Info.plist", "安装说明.txt", "卸载.command", "为Intel电脑编译.command")
+NEED += ("i18n/zh-CN.json", "i18n/en-US.json")
 
 
 SIGN_DIR = os.path.join(BASE, "签名")
@@ -209,8 +210,9 @@ def build_bundle(exe):
     os.makedirs(MACOS)
     shutil.copy(exe, os.path.join(MACOS, "TrafficBoard"))
     os.chmod(os.path.join(MACOS, "TrafficBoard"), 0o755)
-    for n in ("monitor.py", "template.html", "main.swift", "app.icns"):
+    for n in ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "app.icns"):
         shutil.copy(os.path.join(BASE, n), os.path.join(RES, n))
+    shutil.copytree(os.path.join(BASE, "i18n"), os.path.join(RES, "i18n"), dirs_exist_ok=True)
     shutil.copy(os.path.join(BASE, "安装说明.txt"),
                 os.path.join(RES, "使用说明.md"))
     shutil.copy(os.path.join(BASE, "Info.plist"),
@@ -274,7 +276,8 @@ def main():
     exe_new = exe + ".building"
     r = run(["/usr/bin/swiftc", "-swift-version", "5", "-O",
              "-target", "arm64-apple-macos12.0",
-             os.path.join(BASE, "main.swift"), "-o", exe_new], timeout=300)
+             os.path.join(BASE, "main.swift"), os.path.join(BASE, "UsageCore.swift"),
+             "-o", exe_new], timeout=300)
     if not r or r.returncode != 0 or not os.path.exists(exe_new):
         if os.path.exists(exe_new):
             os.remove(exe_new)

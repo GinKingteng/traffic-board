@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>流光拾账</title>
+<title data-i18n="doc.title">流光拾账</title>
 <style>
 :root{
   --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --ink2:#3d4759; --muted:#8792a6;
@@ -644,12 +644,12 @@ body.noscroll{overflow:hidden}
         </svg>
       </div>
       <div>
-        <h1>流光拾账</h1>
-        <p>总共用了多少 · 分别是谁用的</p>
+        <h1 data-i18n="k0001">流光拾账</h1>
+        <p data-i18n="k0002">总共用了多少 · 分别是谁用的</p>
       </div>
     </div>
     <div class="top-right">
-      <span class="live"><i></i> 正在记录</span>
+      <span class="live"><i></i> <span data-i18n="k0003">正在记录</span></span>
       <span class="stamp" id="stamp"></span>
     </div>
   </header>
@@ -658,45 +658,45 @@ body.noscroll{overflow:hidden}
 
   <div class="tabbar">
     <div class="tabs">
-      <button class="tab on" data-tab="traffic">看板</button>
-      <button class="tab" data-tab="resident">软件监控</button>
-      <button class="tab" data-tab="files">文件互传</button>
-      <button class="tab" data-tab="process">设置</button>
+      <button class="tab on" data-tab="traffic" data-i18n="k0004">看板</button>
+      <button class="tab" data-tab="resident" data-i18n="k0005">软件监控</button>
+      <button class="tab" data-tab="files" data-i18n="k0006">文件互传</button>
+      <button class="tab" data-tab="process" data-i18n="k0007">设置</button>
     </div>
   </div>
 
   <div id="tabTraffic">
     <div class="toolbar">
       <div class="seg" id="seg">
-        <button data-r="7" style="display:none">近 7 天</button>
-        <button data-r="14" style="display:none">近 14 天</button>
-        <button data-r="30" style="display:none">近 30 天</button>
-        <button data-r="0" class="on">全部</button>
+        <button data-r="7" style="display:none" data-i18n="k0008">近 7 天</button>
+        <button data-r="14" style="display:none" data-i18n="k0009">近 14 天</button>
+        <button data-r="30" style="display:none" data-i18n="k0010">近 30 天</button>
+        <button data-r="0" class="on" data-i18n="k0011">全部</button>
       </div>
       <div class="daypick">
-        <label>查看日期</label>
+        <label data-i18n="k0012">查看日期</label>
         <select id="daySel"></select>
       </div>
-      <button class="ghost" id="exportBtn">导出 CSV 明细</button>
+      <button class="ghost" id="exportBtn" data-i18n="k0013">导出 CSV 明细</button>
     </div>
     <div class="scope-hint" id="scopeHint" style="display:none"></div>
 
     <section class="cards">
       <div class="card">
-        <div class="stat-label" id="labTotal">当天总流量</div>
+        <div class="stat-label" id="labTotal" data-i18n="k0014">当天总流量</div>
         <div class="stat-value num" id="vTotal">—</div>
         <div class="stat-sub" id="vDownUp">—</div>
         <div class="mini"><span class="d" id="miniD"></span><span class="u" id="miniU"></span></div>
       </div>
       <div class="card">
-        <div class="stat-label">这天最费流量的</div>
+        <div class="stat-label" data-i18n="k0015">这天最费流量的</div>
         <div class="stat-value app" id="vTopApp">—</div>
         <div class="stat-sub" id="vTopSub">—</div>
       </div>
       <div class="card">
-        <div class="stat-label">这天识别到的</div>
+        <div class="stat-label" data-i18n="k0016">这天识别到的</div>
         <div class="stat-value num" id="vAppCount">—</div>
-        <div class="stat-sub" id="vAppSum" title="软件逐项是实测值；总量来自物理网卡。「未归因」拆成「未采到（看板没运行）」和「系统与链路开销（不属于任何软件）」两笔，三笔相加等于总量">—</div>
+        <div class="stat-sub" id="vAppSum" title="软件逐项是实测值；总量来自物理网卡。「未归因」拆成「未采到（看板没运行）」和「系统与链路开销（不属于任何软件）」两笔，三笔相加等于总量" data-i18n-title="k0087">—</div>
       </div>
     </section>
 
@@ -705,20 +705,20 @@ body.noscroll{overflow:hidden}
     <div class="grid2">
       <section class="panel">
         <div class="head"><div>
-          <h2>对外流量 · 按应用</h2>
-          <div class="desc" title="只算对外网卡收发；没拆到应用的历史流量如实留在「未识别」">实测 · 从大到小</div>
+          <h2 data-i18n="k0017">对外流量 · 按应用</h2>
+          <div class="desc" title="只算对外网卡收发；没拆到应用的历史流量如实留在「未识别」" data-i18n-title="k0088" data-i18n="k0018">实测 · 从大到小</div>
         </div></div>
         <div class="rankgrid" id="bRank"></div>
         <div class="bmore-note" id="bMoreNote"></div>
       </section>
       <section class="panel">
-        <h2>这天各时段</h2>
-        <div class="desc" id="hourDesc">点应用只看它 · 点柱子换一天</div>
+        <h2 data-i18n="k0019">这天各时段</h2>
+        <div class="desc" id="hourDesc" data-i18n="k0020">点应用只看它 · 点柱子换一天</div>
         <div class="hour-chart" id="hourChart"></div>
-        <div class="hour-axis"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div>
+        <div class="hour-axis"><span data-i18n="k0021">0 点</span><span data-i18n="k0022">6 点</span><span data-i18n="k0023">12 点</span><span data-i18n="k0024">18 点</span><span data-i18n="k0025">23 点</span></div>
         <div class="hour-note" id="hourNote"></div>
         <div class="gapbox" id="gapBox" style="display:none">
-          <div class="gap-title">合盖 / 未采样时段</div>
+          <div class="gap-title" data-i18n="k0026">合盖 / 未采样时段</div>
           <div class="gap-sub" id="gapSub"></div>
           <div id="gapList"></div>
         </div>
@@ -727,8 +727,8 @@ body.noscroll{overflow:hidden}
 
     <section class="panel">
       <div class="head"><div>
-        <h2>每天用了多少</h2>
-        <div class="desc">点柱子切到那天</div>
+        <h2 data-i18n="k0027">每天用了多少</h2>
+        <div class="desc" data-i18n="k0028">点柱子切到那天</div>
       </div></div>
       <div class="chart-wrap">
         <div class="axis" id="axis"></div>
@@ -738,7 +738,7 @@ body.noscroll{overflow:hidden}
     </section>
 
     <section class="panel">
-      <h2>安装与运行状态</h2>
+      <h2 data-i18n="k0029">安装与运行状态</h2>
       <div class="status-grid" id="statusGrid"></div>
     </section>
   </div>
@@ -746,26 +746,26 @@ body.noscroll{overflow:hidden}
   <div id="tabResident" style="display:none">
     <div class="rsumline" id="rSum"></div>
     <div class="rtoolbar">
-      <input id="rSearch" type="search" placeholder="找软件、自启项或已安装的应用…" autocomplete="off">
-      <button class="qbtn" id="btnOff" title="临时收起，打开软件会自动放回">一键收起</button>
-      <button class="qbtn" id="btnRestore" title="把收起的服务全部放回">全部放回</button>
+      <input id="rSearch" type="search" placeholder="找软件、自启项或已安装的应用…" data-i18n-ph="k0089" autocomplete="off">
+      <button class="qbtn" id="btnOff" title="临时收起，打开软件会自动放回" data-i18n-title="k0090" data-i18n="k0030">一键收起</button>
+      <button class="qbtn" id="btnRestore" title="把收起的服务全部放回" data-i18n-title="k0091" data-i18n="k0031">全部放回</button>
     </div>
-    <div class="pstatus" id="pStatus">每 8 秒自动刷新。</div>
+    <div class="pstatus" id="pStatus" data-i18n="k0032">每 8 秒自动刷新。</div>
 
 <section class="panel sc" id="residualBox">
       <div class="head">
         <div>
-          <h2>已退出，后台还在跑 <small id="resSum"></small></h2>
-          <div class="desc" title="停止 = 先卸自启项再结束进程，打开软件自动放回">主界面关了、进程还在 → 可停</div>
+          <h2><span data-i18n="k0033">已退出，后台还在跑</span> <small id="resSum"></small></h2>
+          <div class="desc" title="停止 = 先卸自启项再结束进程，打开软件自动放回" data-i18n-title="k0092" data-i18n="k0034">主界面关了、进程还在 → 可停</div>
         </div>
-        <button class="ghost" id="pRefresh" title="立即重新读一次进程">刷新</button>
+        <button class="ghost" id="pRefresh" title="立即重新读一次进程" data-i18n-title="k0093" data-i18n="k0035">刷新</button>
       </div>
       <div id="resList"></div>
     </section>
 
     <section class="panel sc">
       <div class="head"><div>
-        <h2>正在运行 <small id="runSum"></small></h2>
+        <h2><span data-i18n="k0036">正在运行</span> <small id="runSum"></small></h2>
       </div></div>
       <div id="runList"></div>
     </section>
@@ -773,10 +773,10 @@ body.noscroll{overflow:hidden}
 <section class="panel sc">
       <div class="head">
         <div>
-          <h2>开机自启动 <small id="autoSum"></small></h2>
-          <div class="desc" title="关掉后开机不再自动起；手动打开软件照常能用">登录时自己起来的</div>
+          <h2><span data-i18n="k0037">开机自启动</span> <small id="autoSum"></small></h2>
+          <div class="desc" title="关掉后开机不再自动起；手动打开软件照常能用" data-i18n-title="k0094" data-i18n="k0038">登录时自己起来的</div>
         </div>
-        <button class="ghost" id="autoReset" title="把我在这里关过的自启项一次开回来">恢复我关过的</button>
+        <button class="ghost" id="autoReset" title="把我在这里关过的自启项一次开回来" data-i18n-title="k0095" data-i18n="k0039">恢复我关过的</button>
       </div>
       <div id="autoList"></div>
       <div class="autofoot" id="autoSysNote"></div>
@@ -786,17 +786,17 @@ body.noscroll{overflow:hidden}
     <section class="panel sc">
       <div class="head">
         <div>
-          <h2>本机安装的应用 <small id="appsSum"></small></h2>
-          <div class="desc" title="点「卸载」会先列出要删的每一条路径，确认后才动手；系统自带的应用不在此列">系统自带的不列</div>
+          <h2><span data-i18n="k0040">本机安装的应用</span> <small id="appsSum"></small></h2>
+          <div class="desc" title="点「卸载」会先列出要删的每一条路径，确认后才动手；系统自带的应用不在此列" data-i18n-title="k0096" data-i18n="k0041">系统自带的不列</div>
         </div>
         <div class="selsort">
-          <button class="ghost" id="appsRefresh" title="重新扫一遍 /Applications">重新扫描</button>
+          <button class="ghost" id="appsRefresh" title="重新扫一遍 /Applications" data-i18n-title="k0097" data-i18n="k0042">重新扫描</button>
         </div>
       </div>
-      <div id="appsList"><div class="empty">切换到这一页会自动扫描。</div></div>
+      <div id="appsList"><div class="empty" data-i18n="k0043">切换到这一页会自动扫描。</div></div>
     </section>
 <div class="alwaysfold">
-      <button class="morebtn" id="alwaysBtn">没有主界面 / 系统级常驻 <b id="pAlways">—</b> 个 · 看板不代管 ▾</button>
+      <button class="morebtn" id="alwaysBtn"><span data-i18n="k0044">没有主界面 / 系统级常驻</span> <b id="pAlways">—</b> <span data-i18n="k0045">个 · 看板不代管 ▾</span></button>
       <div id="alwaysBox" style="display:none"></div>
     </div>
   </div>
@@ -805,51 +805,71 @@ body.noscroll{overflow:hidden}
     <!-- 0.9.63：菜单栏下拉菜单里的内容搬到这里；点图标直接开面板，不再先弹菜单 -->
     <section class="panel" style="padding:16px 20px">
       <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px">本机</h2>
+        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0046">本机</h2>
       </div></div>
       <div class="quick">
-        <span class="badge" id="appState">运行中 · 每 20 秒记录</span>
+        <span class="badge" id="appState" data-i18n="k0047">运行中 · 每 20 秒记录</span>
         <span class="ssum" id="appVer">v—</span>
       </div>
       <div class="quick" style="margin-top:10px">
-        <button class="sbtn" id="btnRefreshNow">立即刷新</button>
-        <button class="sbtn" id="btnOpenData">打开数据文件夹</button>
+        <button class="sbtn" id="btnRefreshNow" data-i18n="k0048">立即刷新</button>
+        <button class="sbtn" id="btnOpenData" data-i18n="k0049">打开数据文件夹</button>
       </div>
       <div class="quick" style="margin-top:10px">
-        <button class="sbtn" id="btnToggleShare">文件互传：读取中</button>
-        <button class="sbtn" id="btnToggleAuto">开机自启：读取中</button>
-        <button class="sbtn quit" id="btnQuit">退出流光拾账（停止记录）</button>
+        <button class="sbtn" id="btnToggleShare" data-i18n="k0050">文件互传：读取中</button>
+        <button class="sbtn" id="btnToggleAuto" data-i18n="k0051">开机自启：读取中</button>
+        <button class="sbtn quit" id="btnQuit" data-i18n="k0052">退出流光拾账（停止记录）</button>
       </div>
     </section>
 
     <section class="panel" style="padding:16px 20px">
       <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px">关于</h2>
-        <div class="desc">流光拾账 · 剑青藤出品</div>
+        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0053">关于</h2>
+        <div class="desc" data-i18n="k0054">流光拾账 · 剑青藤出品</div>
       </div></div>
       <div class="quick">
-        <span class="badge">版本：<b id="aboutVersion">—</b></span>
-        <button class="sbtn" id="btnCheckUpdate">检查更新</button><button class="sbtn" id="btnOfficialSite">青藤坊官网</button>
+        <span class="badge"><span data-i18n="k0055">版本：</span><b id="aboutVersion">—</b></span>
+        <button class="sbtn" id="btnCheckUpdate" data-i18n="k0056">检查更新</button><button class="sbtn" id="btnOfficialSite" data-i18n="k0057">青藤坊官网</button>
       </div>
-      <div class="desc" style="margin-top:10px">平时不联网；只有你点「检查更新」时才会访问青藤坊官网的版本清单，不上报任何数据。</div>
+      <div class="desc" style="margin-top:10px" data-i18n="k0058">检查更新只在手动点击时联网；匿名使用统计默认开启，只在启动/退出时各记录一条事件，可在下方「语言与隐私」里关闭。</div>
       <div class="quick" style="margin-top:10px">
-        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUpdateNet"> 允许联网检查更新</label>
+        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUpdateNet"> <span data-i18n="k0059">允许联网检查更新</span></label>
       </div>
       <div class="desc" id="updateResult" style="margin-top:10px;white-space:pre-wrap"></div>
     </section>
 
     <section class="panel" style="padding:16px 20px">
       <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px">省电与合盖</h2>
+        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="lang.title">语言与隐私</h2>
       </div></div>
       <div class="quick">
-        <span class="badge" id="pwBadge">电源：<b>—</b></span>
-        <select class="qsel" id="powerSel" title="温和关后台同步；标准再关合盖长连接；彻底再加低电量模式，可随时恢复">
-          <option value="">省电档位：未设置</option>
-          <option value="gentle">省电档位：温和</option>
-          <option value="standard">省电档位：标准</option>
-          <option value="full">省电档位：彻底</option>
-          <option value="restore">恢复改动前设置</option>
+        <label class="badge" for="langSel"><span data-i18n="lang.language">界面语言</span></label>
+        <select class="qsel" id="langSel">
+          <option value="system" data-i18n="lang.system">跟随系统</option>
+          <option value="zh-CN" data-i18n="lang.zh">简体中文</option>
+          <option value="en-US" data-i18n="lang.en">English</option>
+        </select>
+      </div>
+      <div class="desc" style="margin-top:10px" data-i18n="lang.hint">切换后立即生效，重启后保持。</div>
+      <div class="quick" style="margin-top:10px">
+        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUsage"> <span data-i18n="lang.usageEnable">允许发送匿名使用统计</span></label>
+      </div>
+      <div class="desc" style="margin-top:10px" data-i18n="lang.usageDesc">默认开启。只发送启动与退出时间、应用版本、系统版本、平台/架构、界面语言等基础信息；不采集流量明细、访问内容、文件路径、搜索词、文档内容、剪贴板、账号或 IP 地址。关闭后清空待发送队列并停止采集，重新开启后下次启动恢复。</div>
+      <div class="desc" style="margin-top:6px" data-i18n="lang.usageMore">断网或发送失败时先暂存在本机（最多 200 条、保留 30 天），联网后的下次启动会补发；同一事件不会重复计数。</div>
+    </section>
+
+    <section class="panel" style="padding:16px 20px">
+      <div class="head"><div>
+        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0060">省电与合盖</h2>
+      </div></div>
+      <div class="quick">
+        <span class="badge" id="pwBadge"><span data-i18n="k0061">电源：</span><b>—</b></span>
+        <select class="qsel" id="powerSel" title="温和关后台同步；标准再关合盖长连接；彻底再加低电量模式，可随时恢复" data-i18n-title="k0098">
+          <option value="" data-i18n="k0062">省电档位：未设置</option>
+          <option value="gentle" data-i18n="k0063">省电档位：温和</option>
+          <option value="standard" data-i18n="k0064">省电档位：标准</option>
+          <option value="full" data-i18n="k0065">省电档位：彻底</option>
+          <option value="restore" data-i18n="k0066">恢复改动前设置</option>
         </select>
       </div>
     </section>
@@ -858,46 +878,46 @@ body.noscroll{overflow:hidden}
   <div id="tabFiles" style="display:none">
     <section class="panel">
       <div class="head"><div>
-        <h2>文件互传</h2>
-        <div class="desc" title="连不上先查是否同一 WiFi；移除只改列表，原文件不动">同一 WiFi，手机扫码直接传</div>
+        <h2 data-i18n="k0006">文件互传</h2>
+        <div class="desc" title="连不上先查是否同一 WiFi；移除只改列表，原文件不动" data-i18n-title="k0099" data-i18n="k0067">同一 WiFi，手机扫码直接传</div>
       </div></div>
 
       <div class="swarn" id="shareWarn" style="display:none"></div>
 
       <div class="share-hero">
         <div class="qrbox">
-          <img id="shareQR" alt="互传二维码" style="display:none">
-          <div class="qrph" id="shareQRPh">未开启</div>
+          <img id="shareQR" alt="互传二维码" data-i18n-alt="k0100" style="display:none">
+          <div class="qrph" id="shareQRPh" data-i18n="k0068">未开启</div>
         </div>
         <div class="share-info">
-          <div class="sstate" id="shareState">未开启</div>
-          <div class="surl" id="shareURL">开启后显示地址和二维码</div>
+          <div class="sstate" id="shareState" data-i18n="k0068">未开启</div>
+          <div class="surl" id="shareURL" data-i18n="k0069">开启后显示地址和二维码</div>
           <div class="stoken" id="shareToken"></div>
           <div class="sacts">
-            <button class="sbtn primary" id="btnShareToggle">开启文件互传</button>
-            <button class="sbtn" id="btnShareCopy" style="display:none">复制地址</button>
-            <button class="sbtn" id="btnShareRestart" style="display:none">重新开启（换 WiFi 后点）</button>
-            <button class="sbtn" id="btnShareOpen">在访达中打开共享文件夹</button>
+            <button class="sbtn primary" id="btnShareToggle" data-i18n="k0070">开启文件互传</button>
+            <button class="sbtn" id="btnShareCopy" style="display:none" data-i18n="k0071">复制地址</button>
+            <button class="sbtn" id="btnShareRestart" style="display:none" data-i18n="k0072">重新开启（换 WiFi 后点）</button>
+            <button class="sbtn" id="btnShareOpen" data-i18n="k0073">在访达中打开共享文件夹</button>
           </div>
-          <div class="ssteps">1 点开启　2 手机扫码　3 互传文件　· 不想要的条目可「移除」　· 用完点「关闭」</div>
+          <div class="ssteps" data-i18n="k0074">1 点开启　2 手机扫码　3 互传文件　· 不想要的条目可「移除」　· 用完点「关闭」</div>
         </div>
       </div>
     </section>
 
     <section class="panel">
       <div class="head"><div>
-        <h2>共享文件夹里的文件</h2>
+        <h2 data-i18n="k0075">共享文件夹里的文件</h2>
       </div>
       <div class="head-acts">
         <span class="ssum" id="shareSummary"></span>
-        <button class="ghost" id="btnShareAdd" title="把文件放进共享文件夹，手机就能下载">添加要发送的文件</button>
-        <button class="ghost danger" id="btnShareClear" title="只从列表移除，文件原样留在共享文件夹">清空</button>
+        <button class="ghost" id="btnShareAdd" title="把文件放进共享文件夹，手机就能下载" data-i18n-title="k0101" data-i18n="k0076">添加要发送的文件</button>
+        <button class="ghost danger" id="btnShareClear" title="只从列表移除，文件原样留在共享文件夹" data-i18n-title="k0102" data-i18n="k0077">清空</button>
         <button class="hidmore" id="btnShareRestore" style="display:none"></button>
       </div></div>
-      <div id="shareList" class="sfilelist"><div class="empty">还没有文件 · 点「添加要发送的文件」，或用手机扫码上传</div></div>
+      <div id="shareList" class="sfilelist"><div class="empty" data-i18n="k0078">还没有文件 · 点「添加要发送的文件」，或用手机扫码上传</div></div>
       <div class="hidpanel" id="shareHidden" style="display:none">
-        <div class="hidtop"><span>这些文件仍在共享文件夹，只是没在列表里显示</span>
-          <button class="hidbtn" id="btnShareRestoreAll">全部恢复</button>
+        <div class="hidtop"><span data-i18n="k0079">这些文件仍在共享文件夹，只是没在列表里显示</span>
+          <button class="hidbtn" id="btnShareRestoreAll" data-i18n="k0080">全部恢复</button>
         </div>
         <div class="hidlist" id="shareHiddenList"></div>
       </div>
@@ -907,25 +927,102 @@ body.noscroll{overflow:hidden}
   <div class="toast" id="toast"></div>
   <div class="modal" id="confirmBox" style="display:none">
     <div class="modal-card">
-      <h3 id="cfTitle">请确认</h3>
+      <h3 id="cfTitle" data-i18n="k0081">请确认</h3>
       <p id="cfMsg"></p>
       <div class="modal-btns">
-        <button class="qbtn" id="cfNo">取消</button>
-        <button class="qbtn primary" id="cfYes">确定</button>
+        <button class="qbtn" id="cfNo" data-i18n="k0082">取消</button>
+        <button class="qbtn primary" id="cfYes" data-i18n="k0083">确定</button>
       </div>
     </div>
   </div>
 
   <footer>
-    流光拾账 · 流量与进程数据只保存在这台电脑，不上报、不记录访问内容；只有你主动点「检查更新」时才会联网查询版本<br>
-    要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」<br>
-    测试版 · 数据只保存在这台电脑
+    <span data-i18n="k0084">流光拾账 · 流量与进程数据只保存在这台电脑，不记录访问内容；检查更新仅在手动点击时联网；匿名使用统计默认开启，可在设置里关闭</span><br>
+    <span data-i18n="k0085">要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」</span><br>
+    <span data-i18n="k0086">测试版 · 数据只保存在这台电脑</span>
   </footer>
 </div>
 
 <script>
 const DATA = __DATA_JSON__;
 const $ = s => document.querySelector(s);
+/* ---------- i18n ---------- */
+const I18N = __I18N_JSON__;
+const UI_NAMES = __NAME_MAP__;
+const BOOT_LANG = "__BOOT_LANG__";
+let LANG = (window.__LIUGUANG_LANG__ || BOOT_LANG || "zh-CN");
+if(!I18N[LANG]) LANG = I18N["zh-CN"] ? "zh-CN" : Object.keys(I18N)[0];
+function t(k){
+  const s = I18N[LANG] && I18N[LANG][k];
+  return s != null ? s : k;
+}
+function dispName(n){
+  if(LANG === "zh-CN" || n == null) return n;
+  const m = UI_NAMES[LANG] || {};
+  if(m[n] != null) return m[n];
+  const s = String(n);
+  // 系统项统一带「系统·」前缀；未知进程也用 System · 兜底，英文界面不出现中文前缀。
+  if(s.indexOf("系统·") === 0){
+    const rest = s.slice(3);
+    if(m["系统·" + rest] != null) return m["系统·" + rest];
+    if(m[rest] != null) return "System · " + m[rest];
+    return "System · " + rest;
+  }
+  return s;
+}
+const STATE_KEY = {"在用":"state.using","后台":"state.background","未运行":"state.notRunning",
+  "今天用过":"state.todayUsed","已退出还在跑":"state.residual","没在用":"state.idle",
+  "后台常驻":"state.backgroundResident","后台服务":"state.backgroundService",
+  "有后台活动":"state.activeBackground","今天没动":"state.todayIdle"};
+function dispState(x){
+  const k = STATE_KEY[x];
+  return k ? t(k) : (x || "");
+}
+function dispPower(m){
+  const map = {"温和":"power.gentle","标准":"power.standard","彻底":"power.full","默认":"power.default"};
+  return map[m] ? t(map[m]) : (m || "");
+}
+function dispCat(c){
+  if(LANG === "zh-CN" || !c) return c;
+  const m = UI_NAMES[LANG] || {};
+  return m[c] || c;
+}
+function hasCJK(x){ return /[\u3400-\u9fff]/.test(String(x == null ? "" : x)); }
+function applyStaticLanguage(){
+  try{ document.documentElement.lang = LANG; }catch(e){}
+  const tt = document.querySelector("title");
+  if(tt) tt.textContent = t("doc.title");
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    el.textContent = t(el.getAttribute("data-i18n"));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach(el => {
+    el.setAttribute("title", t(el.getAttribute("data-i18n-title")));
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => {
+    el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph")));
+  });
+  document.querySelectorAll("[data-i18n-alt]").forEach(el => {
+    el.setAttribute("alt", t(el.getAttribute("data-i18n-alt")));
+  });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach(el => {
+    el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria-label")));
+  });
+}
+function applyLanguage(lang){
+  if(lang && I18N[lang]) LANG = lang;
+  try{ window.__LIUGUANG_LANG__ = LANG; }catch(e){}
+  applyStaticLanguage();
+  if(typeof renderAll !== "function") return;
+  try{ renderAll(); }catch(e){}
+  try{ loadProcesses(); }catch(e){}
+  try{ loadAutostart(); }catch(e){}
+  try{ loadShare(); }catch(e){}
+  try{ if(typeof appsLoaded !== "undefined" && appsLoaded) renderApps(); }catch(e){}
+  try{ if(typeof updatePrefOn !== "undefined" && $("#chkUpdateNet")) $("#chkUpdateNet").checked = updatePrefOn; }catch(e){}
+  try{ loadAppSettings(); }catch(e){}
+  try{ const ur = $("#updateResult"); if(ur) ur.innerHTML = ""; }catch(e){}
+}
+
 let range = 0;   // 0 = 全部；7/14/30 = 趋势图显示最近 N 天
 let selected = DATA.today;
 // 0.9.9：选中某个应用后，右侧时段图单独看它的分时；再点一次或点「看全天」取消。
@@ -943,7 +1040,7 @@ const DATA_STALE = DATA.today !== REAL_TODAY;
 
 // 范围决定「可选日期集合」，日期决定「下方详情」，两者永远一致
 function visibleDays(){ return range > 0 ? DATA.days.slice(-range) : DATA.days.slice(); }
-function rangeLabel(){ return range > 0 ? ("最近 " + range + " 天") : ("全部 " + DATA.days.length + " 天"); }
+function rangeLabel(){ return range > 0 ? (t("k0103") + range + t("k0104")) : (t("k0105") + DATA.days.length + t("k0104")); }
 
 function fmt(n){
   n = Number(n) || 0;
@@ -961,11 +1058,11 @@ function renderNotice(){
   const sum = DATA.days.reduce((s,d) => s + d.total, 0);
   const n = DATA.days.filter(d => d.total > 0).length;
   if(sum < 1024 * 1024){
-    box.innerHTML = '<div class="notice"><b>刚开始记录。</b> 数据从 ' +
-      esc(DATA.generated) + ' 开始采集，用一会儿（开网页、传文件）再回来看，' +
-      '柱图和应用排行就会慢慢填满；明天起就能做每天对比了。</div>';
+    box.innerHTML = t("k0106") +
+      esc(DATA.generated) + t("k0107") +
+      t("k0108");
   } else if(n <= 1){
-    box.innerHTML = '<div class="notice">目前只有 1 天记录，明天打开就能看到每天对比了。</div>';
+    box.innerHTML = t("k0109");
   } else box.innerHTML = "";
 }
 
@@ -973,7 +1070,7 @@ function renderSelect(){
   const sel = $("#daySel");
   const days = visibleDays().slice().reverse();
   sel.innerHTML = days.map(d => '<option value="' + d.date + '">' +
-    (d.date === tbToday() ? "今天 · " : "") + d.date + "</option>").join("");
+    (d.date === tbToday() ? t("k0110") : "") + d.date + "</option>").join("");
   // 选中日若被新范围裁掉，自动落回范围内最新的一天
   if(!days.some(d => d.date === selected)) selected = days.length ? days[0].date : DATA.today;
   sel.value = selected;
@@ -987,11 +1084,11 @@ function renderScope(){
     b.style.display = (r > 0 && n <= r) ? "none" : "";
     b.classList.toggle("on", r === range);
   });
-  let hint = "共 <b>" + n + " 天</b>记录 · 上面的合计与趋势图按<b>" + rangeLabel() + "</b>算；" +
-    "卡片、软件排行、时段图看的是<b>" +
-    (selected === tbToday() ? "今天" : selected) + "这一天的单日数据</b>。" +
-    "点柱子或换日期即可切换。";
-  if(n <= 7) hint += "<br>记录满 8 天后，左边会自动出现范围按钮。";
+  let hint = t("k0111") + n + t("k0112") + rangeLabel() + t("k0113") +
+    t("k0114") +
+    (selected === tbToday() ? t("k0115") : selected) + t("k0116") +
+    t("k0117");
+  if(n <= 7) hint += t("k0118");
   $("#scopeHint").innerHTML = hint;
 }
 
@@ -1010,11 +1107,11 @@ function renderRangeSum(){
   const span = shortDate(all[0].date) +
     (all.length > 1 ? " – " + shortDate(all[all.length - 1].date) : "");
   let h = '<b>' + rangeLabel() + '</b><span class="rsep">·</span>' + span +
-    '<span class="rsep">·</span>合计 <b>' + fmt(total) + '</b>' +
-    '<span class="rsep">·</span>日均 <b>' + fmt(avg) + '</b>';
+    t("k0119") + fmt(total) + '</b>' +
+    t("k0120") + fmt(avg) + '</b>';
   if(peak && peak.total > 0 && all.length > 1){
-    h += '<span class="rsep">·</span>最多 <span class="rpick" data-day="' + peak.date +
-      '" title="切到这一天">' + shortDate(peak.date) + '</span> 的 <b>' + fmt(peak.total) + '</b>';
+    h += t("k0121") + peak.date +
+      t("k0122") + shortDate(peak.date) + t("k0123") + fmt(peak.total) + '</b>';
   }
   box.innerHTML = h;
 }
@@ -1030,7 +1127,7 @@ function renderDays(){
     const h = Math.max(2, d.total / max * 100);
     const col = document.createElement("div");
     col.className = "col" + (d.date === selected ? " on" : "");
-    col.innerHTML = '<div class="tip">' + d.date + ' · 共 ' + fmt(d.total) + '</div>' +
+    col.innerHTML = '<div class="tip">' + d.date + t("k0124") + fmt(d.total) + '</div>' +
         '<div class="bar" style="height:' + h + '%"></div>';
     col.onclick = () => { selected = d.date; $("#daySel").value = d.date;
                           renderScope(); renderAll(); };
@@ -1061,10 +1158,10 @@ function renderHourHead(){
   const app = selAppData();
   const desc = $("#hourDesc");
   if(app){
-    desc.innerHTML = '只看 <b>' + esc(app.name) + '</b> · 这天 ' + fmt(app.total) +
-      ' <span class="hourclear" id="hourClear">看全天</span>';
+    desc.innerHTML = t("k0125") + esc(dispName(app.name)) + t("k0126") + fmt(app.total) +
+      t("k0127");
   } else {
-    desc.textContent = "点应用只看它 · 点柱子换一天";
+    desc.textContent = t("k0020");
   }
 }
 
@@ -1082,8 +1179,8 @@ function renderHours(){
       const pct = v ? Math.max(3, v / amax * 100) : 1;
       const raw = app.total ? v / app.total * 100 : 0;
       const share = raw > 0 && raw < 1 ? "<1" : Math.round(raw);
-      const atip = '<b>' + h + ' 点</b> · ' + fmt(v) +
-        (v ? " <span class='tsub'>占它全天 " + share + '%</span>' : '');
+      const atip = '<b>' + h + t("k0128") + fmt(v) +
+        (v ? t("k0129") + share + '%</span>' : '');
       ahtml += '<div class="hour-col" data-tip="' + atip + '"><div class="hour-bar" style="height:' + pct +
         '%">' +
         '<div class="hour-seg normal" style="height:' + (v ? 100 : 0) + '%"></div>' +
@@ -1103,8 +1200,8 @@ function renderHours(){
     const normal = Math.max(0, v - gap);
     const pct = v ? Math.max(3, v/max*100) : 1;
     const normalPct = v ? normal/v*100 : 100;
-    const tip = '<b>' + h + ' 点</b> · ' + fmt(v) +
-      (gap > 0 ? " <span class='tsub'>含合盖 / 后台累计 " + fmt(gap) + '</span>' : '');
+    const tip = '<b>' + h + t("k0128") + fmt(v) +
+      (gap > 0 ? t("k0130") + fmt(gap) + '</span>' : '');
     html += '<div class="hour-col" data-tip="' + tip + '"><div class="hour-bar" style="height:' + pct + '%">' +
       '<div class="hour-seg normal" style="height:' + normalPct + '%"></div>' +
       (gap > 0 ? '<div class="hour-seg bg" style="height:' + (100-normalPct) + '%"></div>' : '') +
@@ -1116,9 +1213,9 @@ function renderHours(){
 function renderHourNote(){
   const app = selAppData();
   if(app){
-    $("#hourNote").innerHTML = "「" + esc(app.name) + "」全天 " + fmt(app.total) +
-      " · 再点一次这行，或点上方「看全天」";
-    $("#hourNote").title = "24 根柱子相加 = 这个软件这天的实测用量";
+    $("#hourNote").innerHTML = t("k0131") + esc(dispName(app.name)) + t("k0132") + fmt(app.total) +
+      t("k0133");
+    $("#hourNote").title = t("k0134");
     return;
   }
   const gaps = DATA.gaps[selected] || [];
@@ -1126,16 +1223,16 @@ function renderHourNote(){
   const rows = DATA.hours[selected] || [];
   const gapBytes = rows.reduce((s,r) => s + (r.gapDown||0) + (r.gapUp||0), 0);
   let txt = "";
-  if(estimated) txt = "时段分布为<b>估算</b> · 日总量仍精确";
+  if(estimated) txt = t("k0135");
   if(gaps.length){
     const hours = gaps.reduce((s,g) => s + g.seconds, 0) / 3600;
-    txt += (txt ? "<br>" : "") + "<b>" + gaps.length + " 段</b>未采样 · 约 " +
-      hours.toFixed(1) + " 小时（浅色斜纹）";
+    txt += (txt ? "<br>" : "") + "<b>" + gaps.length + t("k0136") +
+      hours.toFixed(1) + t("k0137");
   }
   if(!txt){
     txt = gapBytes > 0
-      ? "约 " + fmt(gapBytes) + " 没能精确分时 · 日总量不受影响"
-      : "全天连续采样 · 可直接按小时看";
+      ? t("k0138") + fmt(gapBytes) + t("k0139")
+      : t("k0140");
   }
   $("#hourNote").innerHTML = txt;
 }
@@ -1158,19 +1255,19 @@ function renderGapProcs(){
   box.style.display = "block";
   $("#gapList").innerHTML = "";
   const gapTotal = gaps.reduce((s,g) => s + g.total, 0);
-  $("#gapSub").innerHTML = "共 <b>" + fmt(gapTotal) + "</b> 没采到进程 · 算在总量里，" +
-    "按应用拆不出 → 未识别";
-  $("#gapSub").title = "这 " + gaps.length + " 段合盖 / 未采样时段的量计入总流量，" +
-    "但无法按应用拆分，如实留在「未识别」";
+  $("#gapSub").innerHTML = t("k0111") + fmt(gapTotal) + t("k0141") +
+    t("k0142");
+  $("#gapSub").title = t("k0143") + gaps.length + t("k0144") +
+    t("k0145");
 }
 
 function renderStatus(){
   const r = DATA.runtime || {};
   const items = [
-    {ok:!!r.appInstalled, t:"客户端已安装", d:r.appInstalled ? "已安装 · 菜单栏常驻运行" : "未安装 · 请拖入应用程序文件夹"},
-    {ok:!!r.daemon, t:"记录状态", d:r.daemon ? "客户端运行中 · 每 20 秒采集一次" : "未运行 · 打开流光拾账即开始"},
-    {ok:!!r.launchd, t:"开机自启", d:r.launchd ? "已注册 · 登录自动运行" : (r.plistExists ? "配置已写好 · 下次登录生效" : "双击 App 自动配置")},
-    {ok:true, t:"版本与数据", d:"v" + (r.version || "1.0") + " · 已记录 " + DATA.days.filter(x => x.total > 0).length + " 天"},
+    {ok:!!r.appInstalled, t:t("k0146"), d:r.appInstalled ? t("k0147") : t("k0148")},
+    {ok:!!r.daemon, t:t("k0149"), d:r.daemon ? t("k0150") : t("k0151")},
+    {ok:!!r.launchd, t:t("k0152"), d:r.launchd ? t("k0153") : (r.plistExists ? t("k0154") : t("k0155"))},
+    {ok:true, t:t("k0156"), d:"v" + (r.version || "1.0") + t("k0157") + DATA.days.filter(x => x.total > 0).length + t("k0104")},
   ];
   $("#statusGrid").innerHTML = items.map(x =>
     '<div class="st-item"><div class="st-ico ' + (x.ok ? "ok" : "no") + '">' +
@@ -1185,10 +1282,11 @@ function renderAll(){
 
 function appRow(a, used){
   const cls = a.state === "在用" ? "using" : a.state === "已退出还在跑" ? "residual" : "";
+  const nm = dispName(a.name || "?");
   return '<div class="app-row"><div class="app-ico">' +
-    esc((a.name || "?")[0].toUpperCase()) + '</div>' +
-    '<div class="app-n" title="' + esc(a.name) + '">' + esc(a.name) + '</div>' +
-    '<span class="app-s ' + cls + '">' + esc(a.state || "没在用") + '</span>' +
+    esc(nm[0].toUpperCase()) + '</div>' +
+    '<div class="app-n" title="' + esc(nm) + '">' + esc(nm) + '</div>' +
+    '<span class="app-s ' + cls + '">' + esc(dispState(a.state || "没在用")) + '</span>' +
     '<div class="app-v num">' + (used ? fmt(a.total) : "—") + '</div></div>';
 }
 
@@ -1204,9 +1302,9 @@ function renderMain(){
 function renderCards(){
   const d = D(selected);
   const down = d ? d.down : 0, up = d ? d.up : 0, total = d ? d.total : 0;
-  $("#labTotal").textContent = (selected === tbToday() ? "今天" : "当天") + "总流量";
+  $("#labTotal").textContent = (selected === tbToday() ? t("k0115") : t("k0158")) + t("k0159");
   $("#vTotal").textContent = fmt(total);
-  $("#vDownUp").innerHTML = "下载 <b>" + fmt(down) + "</b>　上传 <b>" + fmt(up) + "</b>";
+  $("#vDownUp").innerHTML = t("k0160") + fmt(down) + t("k0161") + fmt(up) + "</b>";
   const p = total > 0 ? down / total * 100 : 50;
   $("#miniD").style.width = p + "%"; $("#miniU").style.width = (100 - p) + "%";
 
@@ -1215,15 +1313,15 @@ function renderCards(){
   const all = ua.map(a => ({name:a.name, total:a.total}))
     .concat(sy.map(a => ({name:a.name, total:a.total})))
     .sort((x, y) => y.total - x.total);
-  $("#vTopApp").textContent = all.length ? all[0].name : "—";
+  $("#vTopApp").textContent = all.length ? dispName(all[0].name) : "—";
   const appSum = ua.reduce((t, a) => t + a.total, 0);
   const gapSum = sy.reduce((t, a) => t + a.total, 0);
   const pct = total > 0 && all.length ? Math.round(all[0].total / total * 100) : 0;
-  $("#vTopSub").textContent = all.length ? fmt(all[0].total) + " · 占总量 " + pct + "%" : "这天没有记录";
-  $("#vAppCount").textContent = ua.length + " 项";
+  $("#vTopSub").textContent = all.length ? fmt(all[0].total) + t("k0162") + pct + "%" : t("k0163");
+  $("#vAppCount").textContent = ua.length + t("k0164");
   // 三笔账写成一条看得见的等式：软件合计 + 差额 = 网卡总量，一字节都不漏。
   $("#vAppSum").textContent = all.length
-    ? "软件 " + fmt(appSum) + " ＋ 未归因 " + fmt(gapSum) + " ＝ " + fmt(total) : "";
+    ? t("k0165") + fmt(appSum) + t("k0166") + fmt(gapSum) + t("k0167") + fmt(total) : "";
 }
 
 function renderRank(){
@@ -1245,36 +1343,38 @@ function renderRank(){
   const rowHtml = x => {
     const r = resByName[x.name];
     const st = r ? (r.state === "在用" ? "在用" : r.state === "后台" ? "后台" : "") : "";
+    const dn = dispName(x.name);
+    const dProcs = x.procs ? x.procs.map(p => ({name: dispName(p.name), total: p.total})) : null;
     let tip = "";
     if(x.procs && x.procs.length){
-      tip = '<b>' + esc(x.name) + '</b> · 构成明细<br>';
-      x.procs.slice(0, 6).forEach(p => { tip += esc(p.name) + ' ' + fmt(p.total) + '<br>'; });
+      tip = '<b>' + esc(dn) + t("k0168");
+      dProcs.slice(0, 6).forEach(p => { tip += esc(p.name) + ' ' + fmt(p.total) + '<br>'; });
       tip = ' data-tip="' + tip + '"';
     } else if(x.name.indexOf('未识别') >= 0){
-      tip = '<b>' + esc(x.name) + '</b> · 走了代理、但没归到具体应用的流量<br>' +
-        "<span class='tsub'>连接在两次采样之间就断开、或发起进程已退出，查不到是谁；" +
-        '这部分不按占比摊给任何软件，如实单列</span>';
+      tip = '<b>' + esc(dn) + t("k0169") +
+        t("k0170") +
+        t("k0171");
       tip = ' data-tip="' + tip + '"';
     } else if(x.name.indexOf('未采到') >= 0 || x.name.indexOf('开销') >= 0){
       // 差额拆成两笔：一笔是看板没运行期间的，一笔是 socket 层看不见的。
       const isMiss = x.name.indexOf('未采到') >= 0;
-      tip = '<b>' + esc(x.name) + '</b> · 网卡总账减去逐项实测后的差<br>' +
+      tip = '<b>' + esc(dn) + t("k0172") +
         "<span class='tsub'>" + (isMiss
-          ? '看板退出、电脑睡眠的那段时间网卡照样在收发，这段谁也没采集，按实测缺口补在账上'
-          : '链路层帧头、TCP 重传、组播广播、TLS 加密这些字节，内核的 socket 计数里没有对应进程，不属于任何软件') +
+          ? t("k0173")
+          : t("k0174")) +
         '</span>';
       tip = ' data-tip="' + tip + '"';
     }
     return '<div class="brow' + (selApp === x.name ? " sel" : "") + '" data-app="' + esc(x.name) +
-      '" data-total="' + x.total + '"' + tip + '><div class="bname">' + esc(x.name) + '</div>' +
+      '" data-total="' + x.total + '"' + tip + '><div class="bname">' + esc(dn) + '</div>' +
       '<div class="bbar"><i style="width:' + Math.max(2, x.total / max * 100).toFixed(1) + '%"></i></div>' +
       '<div class="bmb">' + fmt(x.total) + '</div>' +
-      '<div class="bst ' + (st === "在用" ? "on" : "") + '">' + st + '</div></div>';
+      '<div class="bst ' + (st === "在用" ? "on" : "") + '">' + esc(dispState(st)) + '</div></div>';
   };
   let html = shown.map(rowHtml).join("");
   if(restN){
-    html += '<div class="brow rest" data-total="' + restTotal + '"><div class="bname">其余 ' + restN +
-      ' 项 合计</div><div class="bbar"><i style="width:' +
+    html += '<div class="brow rest" data-total="' + restTotal + t("k0175") + restN +
+      t("k0176") +
       Math.max(2, restTotal / max * 100).toFixed(1) + '%"></i></div><div class="bmb">' +
       fmt(restTotal) + '</div><div class="bst"></div></div>';
   }
@@ -1300,15 +1400,15 @@ let svcState = null;  // getStatus 的服务状态（临时收起几项）
 
 // 0.9.12：这一页只回答四件事——谁在跑、谁退了还在跑、哪些开机自启、哪些不归我管。
 function rSumHtml(){
-  let h = '正在运行 <b>' + ((pSum && pSum.running) || 0) + '</b> 个 · 已退出但后台还在跑 <b>' +
-    ((pSum && pSum.residual) || 0) + '</b> 个';
+  let h = t("k0177") + ((pSum && pSum.running) || 0) + t("k0178") +
+    ((pSum && pSum.residual) || 0) + t("k0179");
   if(autoData){
-    h += ' · 开机自启 <b>' + autoData.userTotal + '</b> 项（开着 <b>' +
-      autoData.userEnabled + '</b> 项）';
-    if(autoData.mineCount) h += ' · 我关过 <b>' + autoData.mineCount + '</b> 项';
+    h += t("k0180") + autoData.userTotal + t("k0181") +
+      autoData.userEnabled + t("k0182");
+    if(autoData.mineCount) h += t("k0183") + autoData.mineCount + t("k0184");
   }
   const m = (svcState && typeof svcState.managed === "number") ? svcState.managed : 0;
-  if(m) h += ' · 临时收起 <b>' + m + '</b> 项';
+  if(m) h += t("k0185") + m + t("k0184");
   return h;
 }
 
@@ -1317,37 +1417,37 @@ function renderResidents(){ $("#rSum").innerHTML = rSumHtml(); }
 function exportCsv(){
   if(HAS_BRIDGE){
     tbCall("exportCsv", {}).then(r => {
-      if(!r || !r.ok){ toast((r && r.msg) || "导出失败", true); return; }
+      if(!r || !r.ok){ toast((r && r.msg) || t("k0186"), true); return; }
       if(r.canceled) return;
-      toast(r.msg || "已导出 CSV 明细");
-    }).catch(() => toast("导出失败", true));
+      toast(r.msg || t("k0187"));
+    }).catch(() => toast(t("k0186"), true));
     return;
   }
-  let s = "日期,时段,名称,类别,进程名,下载字节,上传字节,合计字节\n";
+  let s = t("k0188");
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g,"'") + '"';
   DATA.days.forEach(d => {
     (DATA.userApps[d.date] || []).forEach(a => {
-      s += d.date + ',,' + q(a.name) + ',我装的应用,,' + a.down + ',' + a.up + ',' + a.total + "\n";
+      s += d.date + ',,' + q(a.name) + t("k0189") + a.down + ',' + a.up + ',' + a.total + "\n";
     });
     (DATA.system[d.date] || []).forEach(a => {
-      s += d.date + ',,' + q(a.name) + ',macOS 系统后台,,' + a.down + ',' + a.up + ',' + a.total + "\n";
+      s += d.date + ',,' + q(a.name) + t("k0190") + a.down + ',' + a.up + ',' + a.total + "\n";
     });
   });
   const blob = new Blob(["\ufeff" + s], {type:"text/csv;charset=utf-8"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "流量明细_" + DATA.today + ".csv";
+  a.download = t("k0191") + DATA.today + ".csv";
   a.click(); URL.revokeObjectURL(a.href);
 }
 
 // 0.9.64：页面放旧了就别再写「最后更新」装最新。把停住的时间摆出来，
 // 同时让原生立刻补一次采样，而不是等下一次整点重载。
 if(DATA_STALE){
-  $("#stamp").textContent = "数据停在 " + DATA.generated + " · 正在更新…";
+  $("#stamp").textContent = t("k0192") + DATA.generated + t("k0193");
   $("#stamp").classList.add("warn");
 }else{
-  $("#stamp").textContent = "测试版 " + ((DATA.runtime && DATA.runtime.version) || "0.9") +
-    " · 最后更新 " + DATA.generated;
+  $("#stamp").textContent = t("k0194") + ((DATA.runtime && DATA.runtime.version) || "0.9") +
+    t("k0195") + DATA.generated;
 }
 $("#seg").onclick = e => {
   const b = e.target.closest("button"); if(!b) return;
@@ -1365,6 +1465,7 @@ $("#rangeSum").onclick = e => {
 $("#exportBtn").onclick = exportCsv;
 /* 0.9.2：系统进程明细已并入「今天谁在动」，不再单独展开 */
 
+applyStaticLanguage();
 renderNotice(); renderSelect(); renderScope(); renderAll();
 
 // 0.9.67：不是今天的页面、跨过零点、从后台回到前台，都主动补一次数据。
@@ -1402,7 +1503,7 @@ window.__tbCallback = function(id, ok, b64){
     const bin = atob(b64 || "");
     const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
     data = JSON.parse(new TextDecoder().decode(bytes));
-  }catch(e){ data = {ok:false, msg:"返回数据解析失败"}; }
+  }catch(e){ data = {ok:false, msg:t("k0196")}; }
   (ok ? p.resolve : p.reject)(data);
 };
 function tbCall(action, params){
@@ -1421,10 +1522,10 @@ function tbCall(action, params){
         : action === "getProcesses"
         ? {ok:true, processes:d}
         : action === "getAutostart" ? {ok:true, autostart:d.autostart || {groups:[],systemCount:0,userTotal:0,userEnabled:0,mineCount:0}}
-        : {ok:true, power:d.power, services:d.services, msg:"预览模式，未改动系统设置"}), 60);
+        : {ok:true, power:d.power, services:d.services, msg:t("k0197")}), 60);
       return;
     }
-    reject({ok:false, msg:"进程数据需要在「流光拾账」客户端里查看（当前是浏览器预览）"});
+    reject({ok:false, msg:t("k0198")});
   });
 }
 function esc(s){
@@ -1479,9 +1580,9 @@ function askConfirm(msg, opts){
   return new Promise(resolve => {
     cfResolve = resolve;
     $("#cfMsg").textContent = msg;
-    $("#cfTitle").textContent = opts.title || "请确认";
+    $("#cfTitle").textContent = opts.title || t("k0081");
     const yes = $("#cfYes");
-    yes.textContent = opts.okText || "确定";
+    yes.textContent = opts.okText || t("k0083");
     yes.className = "qbtn " + (opts.danger ? "danger" : "primary");
     $("#confirmBox").style.display = "flex";
   });
@@ -1498,28 +1599,29 @@ function pInitial(name){
 /* 三组清单共用同一套表头，列顺序与 .prow 完全一致 */
 function phead(){
   return '<div class="phead"><span class="pdot"></span>' +
-    '<span>软件名称</span>' +
-    '<span>后台进程 / 自启服务</span>' +
-    '<span class="ptraffic" title="今日累计上传 + 下载">今日流量</span>' +
-    '<span>状态</span><span>操作</span></div>';
+    t("k0199") +
+    t("k0200") +
+    t("k0201") +
+    t("k0202");
 }
 function prow(x, kind){
-  const tag = kind === "residual" ? "软件已关"
-    : (kind === "always" ? (x.orphan ? "残留待清理" : "常驻服务") : "软件在跑");
+  const tag = kind === "residual" ? t("k0203")
+    : (kind === "always" ? (x.orphan ? t("k0204") : t("k0205")) : t("k0206"));
   const cls = kind === "residual" ? "res" : (kind === "always" ? "always" : "");
-  let meta = "后台进程 " + x.procCount + " 个";
+  let meta = t("k0207") + x.procCount + t("k0208");
   if(x.services && x.services.length){
-    meta += " · 自启服务 " + x.services.length + " 项" +
-      (x.enabledServices ? "（" + x.enabledServices + " 项仍启用）" : "（已全部停用）");
+    meta += t("k0209") + x.services.length + t("k0164") +
+      (x.enabledServices ? t("k0210") + x.enabledServices + t("k0211") : t("k0212"));
   }
   const btn = (kind === "residual" && !x.protected)
-    ? '<button class="pstop" data-stop="' + esc(x.name) + '">停止</button>'
-    : '<span class="pnoact" title="这一组不提供停止操作">—</span>';
+    ? '<button class="pstop" data-stop="' + esc(x.name) + t("k0213")
+    : t("k0214");
+  const dn = dispName(x.name);
   const note = x.note
-    ? '<span class="pnote' + (x.orphan ? ' orphan' : '') + '">' + esc(x.note) + '</span>'
+    ? '<span class="pnote' + (x.orphan ? ' orphan' : '') + '">' + esc(dispName(x.note)) + '</span>'
     : '';
-  return '<div class="prow"><span class="pdot ' + cls + '">' + esc(pInitial(x.name)) + '</span>' +
-    '<span class="pname"><span class="pn">' + esc(x.name) + '</span>' + note + '</span>' +
+  return '<div class="prow"><span class="pdot ' + cls + '">' + esc(pInitial(dn)) + '</span>' +
+    '<span class="pname"><span class="pn">' + esc(dn) + '</span>' + note + '</span>' +
     '<span class="pmeta">' + esc(meta) + '</span>' +
     '<span class="ptraffic">' + esc(x.trafficText) + '</span>' +
     '<span class="ptag ' + cls + '">' + tag + '</span>' + btn + '</div>';
@@ -1528,28 +1630,28 @@ function renderProcesses(d){
   pData = d; pSum = d.summary;
   $("#rSum").innerHTML = rSumHtml();
   $("#pAlways").textContent = d.summary.always;
-  $("#runSum").textContent = d.running.length ? (d.running.length + " 个") : "";
+  $("#runSum").textContent = d.running.length ? (d.running.length + t("k0208")) : "";
   $("#runList").innerHTML = d.running.length
     ? phead() + d.running.map(x => prow(x, "running")).join("")
-    : '<div class="empty">当前没有识别到正在运行的第三方软件。</div>';
+    : t("k0215");
   // 常显：0 条也要写明白，别让用户以为这段监控被删了（刷新按钮也在这一块里）
   $("#residualBox").style.display = "";
-  $("#resSum").textContent = d.residual.length ? (d.residual.length + " 个") : "0 个";
+  $("#resSum").textContent = d.residual.length ? (d.residual.length + t("k0208")) : t("k0216");
   if(d.residual.length){
     $("#resList").innerHTML = phead() + d.residual.map(x => prow(x, "residual")).join("");
   } else {
     const na = (d.always || []).length;
     $("#resList").innerHTML =
-      '<div class="empty">当前没有已退出但后台还在跑的软件。' +
+      t("k0217") +
       '<span style="display:block;margin-top:4px;font-size:13px;color:var(--muted)">' +
-      '关掉软件后如果还有进程没退，会自动列在这里并给「停止」按钮。' +
-      (na ? '另有 ' + na + ' 项常驻后台服务（输入法 / 驱动）在下方，看板不代管。' : '') +
+      t("k0218") +
+      (na ? t("k0219") + na + t("k0220") : '') +
       '</span></div>';
   }
   $("#alwaysBox").innerHTML = d.always.length
     ? phead() + d.always.map(x => prow(x, "always")).join("")
-    : '<div class="empty">没有需要单独说明的常驻服务。</div>';
-  $("#pStatus").textContent = "更新于 " + d.generated + " · 每 8 秒自动刷新";
+    : t("k0221");
+  $("#pStatus").textContent = t("k0222") + d.generated + t("k0223");
   renderBadges(d.power, d.services);
 }
 
@@ -1559,29 +1661,29 @@ function renderAutostart(a){
   const rows = (a.groups || []).filter(g => !q || g.name.toLowerCase().includes(q) ||
     g.items.some(i => i.label.toLowerCase().includes(q)));
   $("#autoSum").textContent = a.userTotal
-    ? ("共 " + a.userTotal + " 项 · 开着 " + a.userEnabled + " 项") : "没有";
+    ? (t("k0224") + a.userTotal + t("k0225") + a.userEnabled + t("k0164")) : t("k0226");
   $("#autoList").innerHTML = rows.length ? rows.map(g => {
     const allOn = g.enabled === g.total;
     const mineN = g.items.filter(i => i.byMe).length;
-    const meta = allOn ? ("全部开着 · " + g.total + " 项")
-      : g.enabled ? (g.enabled + " / " + g.total + " 项开着")
-      : ("已全部关闭 · " + g.total + " 项");
-    let h = '<div class="arow" data-g="' + esc(g.name) + '" title="点开看具体是哪几项">' +
+    const meta = allOn ? (t("k0227") + g.total + t("k0164"))
+      : g.enabled ? (g.enabled + " / " + g.total + t("k0228"))
+      : (t("k0229") + g.total + t("k0164"));
+    let h = '<div class="arow" data-g="' + esc(g.name) + t("k0230") +
       '<div class="aname"><span class="adot' + (g.enabled ? " on" : "") + '"></span>' +
-      esc(g.name) + '</div>' +
-      '<div class="ameta">' + meta + (mineN ? " · 我关的 " + mineN + " 项" : "") + '</div>' +
+      esc(dispName(g.name)) + '</div>' +
+      '<div class="ameta">' + meta + (mineN ? t("k0231") + mineN + t("k0164") : "") + '</div>' +
       '<div><button class="abtn' + (allOn ? " on" : "") + '" data-auto="' + (allOn ? "off" : "on") +
-      '" data-g="' + esc(g.name) + '">' + (allOn ? "关闭自启" : "开启自启") + '</button></div></div>';
+      '" data-g="' + esc(g.name) + '">' + (allOn ? t("k0232") : t("k0233")) + '</button></div></div>';
     if(g.__open){
       h += '<div class="aitems">' + g.items.map(i =>
         '<div class="airow"><code>' + esc(i.label) + '</code><span class="' +
-        (i.enabled ? "" : "aioff") + '">' + (i.enabled ? "开着" : "已关闭") +
-        (i.byMe ? " · 我关的" : "") + '</span></div>').join("") + '</div>';
+        (i.enabled ? "" : "aioff") + '">' + (i.enabled ? t("k0234") : t("k0235")) +
+        (i.byMe ? t("k0236") : "") + '</span></div>').join("") + '</div>';
     }
     return h;
-  }).join("") : '<div class="empty">没有符合条件的自启项。</div>';
+  }).join("") : t("k0237");
   $("#autoSysNote").innerHTML = a.systemCount
-    ? ("另有 <b>" + a.systemCount + "</b> 项系统级（root）守护，需要管理员密码，看板不代管。")
+    ? (t("k0238") + a.systemCount + t("k0239"))
     : "";
   renderResidents();
 }
@@ -1598,10 +1700,10 @@ $("#autoList").onclick = e => {
   if(btn){
     const g = (autoData && autoData.groups || []).find(x => x.name === btn.dataset.g);
     if(!g) return;
-    btn.disabled = true; btn.textContent = "处理中…";
+    btn.disabled = true; btn.textContent = t("k0240");
     tbCall("setAutostart", {labels: g.items.map(i => i.label), mode: btn.dataset.auto})
-      .then(r => { toast((r && r.msg) || "已处理", !(r && r.ok)); loadAutostart(); },
-            err => { toast((err && err.msg) || "操作失败", true); loadAutostart(); });
+      .then(r => { toast((r && r.msg) || t("k0241"), !(r && r.ok)); loadAutostart(); },
+            err => { toast((err && err.msg) || t("k0242"), true); loadAutostart(); });
     return;
   }
   const row = e.target.closest(".arow");
@@ -1612,13 +1714,13 @@ $("#autoList").onclick = e => {
 };
 $("#autoReset").onclick = () => {
   tbCall("resetAutostart", {}).then(r => {
-    toast((r && r.msg) || "已处理", !(r && r.ok));
+    toast((r && r.msg) || t("k0241"), !(r && r.ok));
     loadAutostart();
-  }, err => toast((err && err.msg) || "操作失败", true));
+  }, err => toast((err && err.msg) || t("k0242"), true));
 };
 function renderBadges(power, services){
   if(power){
-    $("#pwBadge").innerHTML = "电源：<b>" + esc(power.mode) + "</b>";
+    $("#pwBadge").innerHTML = t("k0243") + esc(dispPower(power.mode)) + "</b>";
     $("#powerSel").value = {"温和":"gentle","标准":"standard","彻底":"full"}[power.mode] || "";
   }
   if(services){
@@ -1630,14 +1732,14 @@ function renderBadges(power, services){
 function loadProcesses(){
   if(pBusy) return;
   pBusy = true;
-  $("#pStatus").textContent = "正在读取进程…";
+  $("#pStatus").textContent = t("k0244");
   tbCall("getProcesses", {}).then(r => {
     pBusy = false;
     if(r && r.ok && r.processes) renderProcesses(r.processes);
-    else toast((r && r.msg) || "读取进程失败", true);
+    else toast((r && r.msg) || t("k0245"), true);
   }, e => {
     pBusy = false;
-    $("#pStatus").textContent = "进程数据不可用";
+    $("#pStatus").textContent = t("k0246");
   });
 }
 function fitResident(){
@@ -1699,48 +1801,51 @@ $("#alwaysBtn").onclick = () => {
   const box = $("#alwaysBox"), on = box.style.display === "none";
   box.style.display = on ? "" : "none";
   const n = (pSum && pSum.always) || 0;
-  $("#alwaysBtn").innerHTML = "系统级 / 无主界面服务 <b>" + n + "</b> 个 · 看板不代管 " + (on ? "▴" : "▾");
+  $("#alwaysBtn").innerHTML = t("k0247") + n + t("k0248") + (on ? "▴" : "▾");
 };
 
 $("#tabResident").onclick = e => {
   const b = e.target.closest("[data-stop]");
   if(!b) return;
   const name = b.dataset.stop;
-  askConfirm("要临时收起「" + name + "」的后台残留吗？\n\n只卸载本次会话的自启项并结束仍在运行的后台进程；你之后打开这个软件时会自动放回，不用手动恢复、不用输密码。软件本身不会被卸载。")
+  askConfirm(t("k0249") + name + t("k0250"))
     .then(yes => {
       if(!yes) return null;
-      b.disabled = true; b.textContent = "处理中…";
+      b.disabled = true; b.textContent = t("k0240");
       return tbCall("stopResidual", {name:name});
     })
     .then(r => {
       if(!r) return;
-      toast(r.msg || "已处理", !r.ok);
+      toast(r.msg || t("k0241"), !r.ok);
       if(r.ok && r.processes) renderProcesses(r.processes);
       else loadProcesses();
     })
-    .catch(err => { toast((err && err.msg) || "操作失败", true); loadProcesses(); });
+    .catch(err => { toast((err && err.msg) || t("k0242"), true); loadProcesses(); });
 };
 $("#btnOff").onclick = () => {
-  askConfirm("「收工」会临时收起第三方后台登录项（只动用户级，不碰系统级服务）。\n\n你之后打开任何软件，它的后台服务都会自动放回，不用手动恢复、不用输密码。确定继续吗？")
+  askConfirm(t("k0251"))
     .then(yes => { if(!yes) return null; return tbCall("serviceSwitch", {mode:"off"}); })
     .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
-    .catch(e => toast((e && e.msg) || "操作失败", true));
+    .catch(e => toast((e && e.msg) || t("k0242"), true));
 };
 $("#btnRestore").onclick = () => {
-  askConfirm("把「收工」临时收起的后台服务全部放回，确定继续吗？\n\n不需要管理员密码，也不需要重启。")
+  askConfirm(t("k0252"))
     .then(yes => { if(!yes) return null; return tbCall("serviceSwitch", {mode:"restore"}); })
     .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
-    .catch(e => toast((e && e.msg) || "操作失败", true));
+    .catch(e => toast((e && e.msg) || t("k0242"), true));
 };
 $("#powerSel").onchange = e => {
   const m = e.target.value;
   if(!m) return;
-  const label = m === "restore" ? "恢复改动前的电源设置"
-    : "把省电档位设为「" + e.target.options[e.target.selectedIndex].text.replace("省电档位：", "") + "」";
-  askConfirm(label + "，需要输入一次管理员密码。\n\n关掉合盖长连接后，合盖期间收不到推送，开盖后会补上。确定继续吗？")
+  let optLabel = e.target.options[e.target.selectedIndex].text;
+  const pre = t("power.prefix");
+  if(optLabel.indexOf(pre) === 0) optLabel = optLabel.slice(pre.length);
+  const label = m === "restore" ? t("k0253")
+    : t("k0254") + optLabel + t("k0255");
+  askConfirm(label + t("k0256"))
     .then(yes => { if(!yes){ e.target.value = ""; return null; } return tbCall("powerMode", {mode:m}); })
     .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
-    .catch(err => toast((err && err.msg) || "操作失败", true));
+    .catch(err => toast((err && err.msg) || t("k0242"), true));
 };
 
 tbCall("getStatus", {}).then(r => { if(r && r.ok) renderBadges(r.power, r.services); }, () => {});
@@ -1778,7 +1883,7 @@ function fmtSize(n){
 }
 // 0.9.62：图片显示缩略图，其它类型显示扩展名；图片加载失败自动退回扩展名
 function thumbBox(f){
-  const ext = ((f.name || "").split(".").pop() || "文件").toUpperCase().slice(0, 4);
+  const ext = ((f.name || "").split(".").pop() || t("k0257")).toUpperCase().slice(0, 4);
   return '<span class="sthumb">' + esc(ext) +
     (f.thumb ? '<img src="' + esc(f.thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
     '</span>';
@@ -1786,7 +1891,7 @@ function thumbBox(f){
 function renderShare(r){
   shareRunning = !!r.running;
   const st = $("#shareState");
-  st.textContent = r.running ? "已开启 · 手机可以连了" : "未开启";
+  st.textContent = r.running ? t("k0258") : t("k0068");
   st.className = "sstate" + (r.running ? " on" : "");
   const qr = $("#shareQR"), ph = $("#shareQRPh");
   if(r.running && r.qr){
@@ -1795,23 +1900,23 @@ function renderShare(r){
     qr.style.display = ""; ph.style.display = "none";
   } else {
     qr.removeAttribute("src"); qr.style.display = "none"; ph.style.display = "";
-    ph.textContent = r.running ? "二维码生成中…" : "未开启";
+    ph.textContent = r.running ? t("k0259") : t("k0068");
   }
-  $("#shareURL").textContent = r.running ? r.url : "开启后显示地址和二维码";
+  $("#shareURL").textContent = r.running ? r.url : t("k0069");
   $("#shareToken").textContent = r.running
-    ? "口令已包含在二维码里 · 端口 " + (r.port || "—") + " · 共享目录：下载 / 流光拾账-互传"
-    : "默认不开启，不会占用端口，也不会留后台进程";
-  const t = $("#btnShareToggle");
-  t.textContent = r.running ? "关闭文件互传" : "开启文件互传";
-  t.className = "sbtn primary" + (r.running ? " stop" : "");
+    ? t("k0260") + (r.port || "—") + t("k0261")
+    : t("k0262");
+  const btnTg = $("#btnShareToggle");
+  btnTg.textContent = r.running ? t("k0263") : t("k0070");
+  btnTg.className = "sbtn primary" + (r.running ? " stop" : "");
   $("#btnShareCopy").style.display = r.running ? "" : "none";
   const w = $("#shareWarn");
   if(r.warning){ w.textContent = r.warning; w.style.display = ""; }
   else w.style.display = "none";
   const files = r.files || [];
   $("#shareSummary").textContent = files.length
-    ? "共 " + files.length + " 个 · 合计 " + fmtSize(r.total || 0)
-    : "暂无文件";
+    ? t("k0224") + files.length + t("k0264") + fmtSize(r.total || 0)
+    : t("k0265");
   $("#btnShareClear").disabled = !files.length;
   const rb = $("#btnShareRestart");
   rb.style.display = r.running ? "" : "none";
@@ -1820,25 +1925,25 @@ function renderShare(r){
     ? files.map(f => '<div class="srow">' + thumbBox(f) + '<span class="sname" title="' + esc(f.name) + '">' +
         esc(f.name) + '</span><span class="ssize num">' + fmtSize(f.size) + '</span>' +
         '<span class="stime">' + esc(f.mtime || "") + '</span>' +
-        '<button class="slink" data-reveal="' + esc(f.name) + '">在访达中显示</button>' +
-        '<button class="slink rm" data-remove="' + esc(f.name) + '">移除</button></div>').join("")
-    : '<div class="empty">共享列表里暂无文件：点「添加要发送的文件」，或用手机扫码上传</div>';
+        '<button class="slink" data-reveal="' + esc(f.name) + t("k0266") +
+        '<button class="slink rm" data-remove="' + esc(f.name) + t("k0267")).join("")
+    : t("k0268");
   const hid = r.hidden || [];
   if(!hid.length) hidOpen = false;
   const more = $("#btnShareRestore");
   more.style.display = hid.length ? "" : "none";
-  more.textContent = hidOpen ? "收起" : "已移除 " + hid.length + " 个 · 恢复";
+  more.textContent = hidOpen ? t("k0269") : t("k0270") + hid.length + t("k0271");
   $("#shareHidden").style.display = (hid.length && hidOpen) ? "" : "none";
   $("#shareHiddenList").innerHTML = hid.map(f =>
     '<div class="hidrow"><span class="hidname" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
     '<span class="ssize num">' + fmtSize(f.size || 0) + '</span>' +
-    '<button class="hidbtn" data-restore="' + esc(f.name) + '">恢复</button></div>').join("");
+    '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, appShareOn = false;
 let updatePrefOn = true;
-function appAutoText(on){ return on ? "开机自启：已开启 · 下次登录生效" : "开机自启：未开启（点击开启）"; }
-function appShareText(on){ return "文件互传：" + (on ? "开（点击关闭）" : "关（点击开启）"); }
+function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
+function appShareText(on){ return t("k0275") + (on ? t("k0276") : t("k0277")); }
 function renderUpdateResult(html){
   const el = $("#updateResult");
   if(el) el.innerHTML = html || "";
@@ -1851,7 +1956,7 @@ function renderAppSettings(r, s, auto){
   appAutoOn = (auto && typeof auto.on === "boolean") ? !!auto.on : !!(r.launchd || r.plistExists);
   $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
   $("#btnToggleShare").textContent = typeof s.running === "boolean"
-    ? appShareText(s.running) : "文件互传：—";
+    ? appShareText(s.running) : t("k0278");
   if(typeof s.running === "boolean") appShareOn = s.running;
 }
 function loadAppSettings(){
@@ -1859,80 +1964,118 @@ function loadAppSettings(){
     tbCall("getStatus", {}).catch(() => ({})),
     tbCall("fileShareStatus", {}).catch(() => ({})),
     tbCall("getAppAutostart", {}).catch(() => null),
-    tbCall("getUpdatePref", {}).catch(() => null)
+    tbCall("getUpdatePref", {}).catch(() => null),
+    tbCall("getLanguage", {}).catch(() => null),
+    tbCall("getUsagePref", {}).catch(() => null)
   ]).then(a => {
     renderAppSettings(a[0], a[1], a[2]);
     if($("#chkUpdateNet")){
       updatePrefOn = a[3] && typeof a[3].enabled === "boolean" ? !!a[3].enabled : true;
       $("#chkUpdateNet").checked = updatePrefOn;
     }
+    if($("#langSel") && a[4] && a[4].preference){
+      $("#langSel").value = a[4].preference;
+    }
+    if($("#chkUsage") && a[5] && typeof a[5].enabled === "boolean"){
+      $("#chkUsage").checked = a[5].enabled;
+    }
   }).catch(() => {});
 }
 $("#btnCheckUpdate").onclick = () => {
-  if(!HAS_BRIDGE){ toast("需要在客户端里使用", true); return; }
-  renderUpdateResult("正在检查…");
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  renderUpdateResult(t("k0280"));
   tbCall("checkUpdate", {}).then(r => {
     if(!r || !r.ok){
       renderUpdateResult("");
-      toast((r && r.msg) || "检查更新失败", true);
+      toast((r && r.msg) || t("k0281"), true);
       if(r && r.needEnable && $("#chkUpdateNet")){
         updatePrefOn = false; $("#chkUpdateNet").checked = false;
       }
       return;
     }
     if(r.hasUpdate){
-      let h = "发现新版本 " + esc(r.latest) + "（当前 " + esc(r.current) + "）";
+      let h = t("k0282") + esc(r.latest) + t("k0283") + esc(r.current) + t("k0284");
       if(r.date) h += " · " + esc(r.date);
-      if(r.notes) h += "\n" + esc(r.notes);
-      h += '\n<button class="sbtn" id="btnGoUpdate">前往官网下载新版</button>';
+      if(r.notes) h += "\n" + esc(t("update.notes")) + t("update.colon") + esc(r.notes);
+      h += t("k0285");
       renderUpdateResult(h);
       const go = $("#btnGoUpdate");
       if(go) go.onclick = () => {
         tbCall("openUpdateSite", {}).then(x => {
-          if(!x || !x.ok) toast((x && x.msg) || "无法打开下载页", true);
-        }).catch(() => toast("需要在客户端里使用", true));
+          if(!x || !x.ok) toast((x && x.msg) || t("k0286"), true);
+        }).catch(() => toast(t("k0279"), true));
       };
     } else {
-      renderUpdateResult("已是最新版本 " + esc(r.latest || r.current || ""));
-      toast((r && r.msg) || "已是最新版本");
+      renderUpdateResult(t("k0287") + esc(r.latest || r.current || ""));
+      toast((r && r.msg) || t("k0288"));
     }
   }).catch(() => {
     renderUpdateResult("");
-    toast("检查更新失败，请稍后再试", true);
+    toast(t("k0289"), true);
   });
 };
 $("#btnOfficialSite").onclick = () => {
   tbCall("openOfficialSite", {}).then(r => {
-    if(!r || !r.ok) toast((r && r.msg) || "无法打开官网", true);
-  }).catch(() => toast("需要在客户端里使用", true));
+    if(!r || !r.ok) toast((r && r.msg) || t("k0290"), true);
+  }).catch(() => toast(t("k0279"), true));
 };
 if($("#chkUpdateNet")) $("#chkUpdateNet").onchange = e => {
   const enabled = !!e.target.checked;
   tbCall("setUpdatePref", {enabled: enabled}).then(r => {
     if(!r || !r.ok){
       e.target.checked = !enabled;
-      toast((r && r.msg) || "保存失败", true);
+      toast((r && r.msg) || t("k0291"), true);
       return;
     }
     updatePrefOn = !!r.enabled;
     e.target.checked = updatePrefOn;
-    toast(updatePrefOn ? "已开启联网检查更新（仅点击检查时联网）" : "已关闭联网检查更新");
+    toast(updatePrefOn ? t("k0292") : t("k0293"));
   }).catch(() => {
     e.target.checked = !enabled;
-    toast("需要在客户端里使用", true);
+    toast(t("k0279"), true);
+  });
+};
+if($("#langSel")) $("#langSel").onchange = e => {
+  const v = e.target.value || "system";
+  tbCall("setLanguage", {language: v}).then(r => {
+    if(!r || !r.ok){
+      toast((r && r.msg) || t("lang.setFail"), true);
+      loadAppSettings();
+      return;
+    }
+    applyLanguage(r.language || LANG);
+    loadAppSettings();
+  }).catch(() => {
+    toast(t("lang.setFail"), true);
+    loadAppSettings();
+  });
+};
+if($("#chkUsage")) $("#chkUsage").onchange = e => {
+  const enabled = !!e.target.checked;
+  tbCall("setUsagePref", {enabled: enabled}).then(r => {
+    if(!r || !r.ok){
+      e.target.checked = !enabled;
+      toast((r && r.msg) || t("k0291"), true);
+      return;
+    }
+    e.target.checked = !!r.enabled;
+    toast(r.enabled ? t("usage.on") : t("usage.off"));
+  }).catch(() => {
+    e.target.checked = !enabled;
+    toast(t("k0279"), true);
   });
 };
 $("#btnRefreshNow").onclick = () => {
-  tbCall("refreshNow", {}).then(r => toast(r && r.ok ? "已刷新" : "刷新失败", !(r && r.ok)))
-    .catch(() => toast("需要在客户端里使用", true));
+  tbCall("refreshNow", {}).then(r => toast(r && r.ok ? t("k0294") : t("k0295"), !(r && r.ok)))
+    .catch(() => toast(t("k0279"), true));
 };
 $("#btnOpenData").onclick = () => {
-  tbCall("openDataFolder", {}).catch(() => toast("需要在客户端里使用", true));
+  tbCall("openDataFolder", {}).catch(() => toast(t("k0279"), true));
 };
 $("#btnToggleAuto").onclick = () => {
   tbCall("appAutostartToggle", {}).then(r => {
     if(!r || !r.ok){
-      toast((r && r.msg) || "切换失败", true);
+      toast((r && r.msg) || t("k0296"), true);
       if(r && typeof r.on === "boolean"){
         appAutoOn = !!r.on;
         $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
@@ -1941,20 +2084,20 @@ $("#btnToggleAuto").onclick = () => {
     }
     appAutoOn = !!r.on;
     $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
-    toast(r.msg || (appAutoOn ? "开机自启已开启，下次登录生效" : "开机自启已关闭"));
-  }).catch(() => toast("需要在客户端里使用", true));
+    toast(r.msg || (appAutoOn ? t("k0297") : t("k0298")));
+  }).catch(() => toast(t("k0279"), true));
 };
 $("#btnToggleShare").onclick = () => {
   tbCall(appShareOn ? "fileShareStop" : "fileShareStart", {}).then(r => {
-    if(!r || !r.ok){ toast((r && r.msg) || "切换失败", true); return; }
+    if(!r || !r.ok){ toast((r && r.msg) || t("k0296"), true); return; }
     appShareOn = !appShareOn;
     $("#btnToggleShare").textContent = appShareText(appShareOn);
-    toast(appShareOn ? "文件互传已开启" : "文件互传已关闭");
+    toast(appShareOn ? t("k0299") : t("k0300"));
     loadShare();
-  }).catch(() => toast("需要在客户端里使用", true));
+  }).catch(() => toast(t("k0279"), true));
 };
 $("#btnQuit").onclick = () => {
-  askConfirm("退出流光拾账会停止记录。关掉窗口不算退出，只有这里才真正退出。")
+  askConfirm(t("k0301"))
     .then(yes => { if(!yes) return null; return tbCall("quitAppAction", {}); })
     .catch(() => {});
 };
@@ -1964,11 +2107,11 @@ function loadShare(){
   tbCall("fileShareStatus", {}).then(r => {
     shareBusy = false;
     if(r && r.ok) renderShare(r);
-    else $("#shareState").textContent = "状态读取失败";
+    else $("#shareState").textContent = t("k0302");
   }).catch(() => {
     shareBusy = false;
-    $("#shareState").textContent = "需要在客户端里使用";
-    $("#shareURL").textContent = "当前是浏览器预览，文件互传只在原生客户端里可用";
+    $("#shareState").textContent = t("k0279");
+    $("#shareURL").textContent = t("k0303");
   });
 }
 $("#btnShareToggle").onclick = () => {
@@ -1977,10 +2120,10 @@ $("#btnShareToggle").onclick = () => {
   const act = shareRunning ? "fileShareStop" : "fileShareStart";
   tbCall(act, {}).then(r => {
     b.disabled = false;
-    if(r && !r.ok){ toast(r.msg || "操作失败", true); return; }
-    toast(act === "fileShareStart" ? "已开启，扫下面的码" : "已关闭文件互传");
+    if(r && !r.ok){ toast(r.msg || t("k0242"), true); return; }
+    toast(act === "fileShareStart" ? t("k0304") : t("k0305"));
     loadShare();
-  }).catch(e => { b.disabled = false; toast((e && e.msg) || "操作失败", true); });
+  }).catch(e => { b.disabled = false; toast((e && e.msg) || t("k0242"), true); });
 };
 $("#btnShareCopy").onclick = () => {
   const u = $("#shareURL").textContent;
@@ -1988,8 +2131,8 @@ $("#btnShareCopy").onclick = () => {
     const ta = document.createElement("textarea");
     ta.value = u; document.body.appendChild(ta); ta.select();
     document.execCommand("copy"); document.body.removeChild(ta);
-    toast("地址已复制");
-  }catch(e){ toast("复制失败，请手动选中地址", true); }
+    toast(t("k0306"));
+  }catch(e){ toast(t("k0307"), true); }
 };
 $("#btnShareOpen").onclick = () => tbCall("fileShareReveal", {}).catch(() => {});
 $("#btnShareRestart").onclick = () => {
@@ -1997,33 +2140,33 @@ $("#btnShareRestart").onclick = () => {
   b.disabled = true;
   tbCall("fileShareRestart", {}).then(r => {
     b.disabled = false;
-    if(r && !r.ok){ toast(r.msg || "重新开启失败", true); return; }
-    toast("地址已刷新，请让手机重新扫码");
+    if(r && !r.ok){ toast(r.msg || t("k0308"), true); return; }
+    toast(t("k0309"));
     loadShare();
-  }).catch(e => { b.disabled = false; toast((e && e.msg) || "操作失败", true); });
+  }).catch(e => { b.disabled = false; toast((e && e.msg) || t("k0242"), true); });
 };
 $("#btnShareClear").onclick = () => {
   const n = $("#shareList").querySelectorAll(".srow").length;
-  if(!n){ toast("共享列表已经是空的"); return; }
-  askConfirm("把列表里的 " + n + " 个文件从共享列表移除？\n\n文件会原样留在「下载 / 流光拾账-互传」，不会删除、不会移动；随时可在标题旁的小链接里恢复。")
+  if(!n){ toast(t("k0310")); return; }
+  askConfirm(t("k0311") + n + t("k0312"))
     .then(yes => { if(!yes) return null; return tbCall("fileShareClear", {}); })
-    .then(r => { if(!r) return; toast(r.msg || "已清空", !r.ok); loadShare(); })
-    .catch(e => toast((e && e.msg) || "操作失败", true));
+    .then(r => { if(!r) return; toast(r.msg || t("k0313"), !r.ok); loadShare(); })
+    .catch(e => toast((e && e.msg) || t("k0242"), true));
 };
 $("#btnShareAdd").onclick = () => {
   tbCall("fileShareAdd", {}).then(r => {
-    if(r && !r.cancelled) toast(r.msg || "已添加");
+    if(r && !r.cancelled) toast(r.msg || t("k0314"));
     loadShare();
-  }).catch(e => toast((e && e.msg) || "操作失败", true));
+  }).catch(e => toast((e && e.msg) || t("k0242"), true));
 };
 $("#shareList").onclick = e => {
   const rm = e.target.closest("[data-remove]");
   if(rm){
     const name = rm.dataset.remove;
-    askConfirm("把「" + name + "」从共享列表移除？\n\n文件原样留在共享文件夹，不会删除、不会移动；可在标题旁的小链接里恢复。")
+    askConfirm(t("k0315") + name + t("k0316"))
       .then(yes => { if(!yes) return null; return tbCall("fileShareRemove", {name:name}); })
-      .then(r => { if(!r) return; toast(r.msg || "已移除", !r.ok); loadShare(); })
-      .catch(err => toast((err && err.msg) || "操作失败", true));
+      .then(r => { if(!r) return; toast(r.msg || t("k0317"), !r.ok); loadShare(); })
+      .catch(err => toast((err && err.msg) || t("k0242"), true));
     return;
   }
   const b = e.target.closest("[data-reveal]");
@@ -2031,14 +2174,14 @@ $("#shareList").onclick = e => {
 };
 function doRestore(payload){
   tbCall("fileShareRestore", payload).then(r => {
-    if(r && !r.ok){ toast(r.msg || "恢复失败", true); return; }
-    toast(r.msg || "已恢复显示"); loadShare();
-  }).catch(e => toast((e && e.msg) || "恢复失败", true));
+    if(r && !r.ok){ toast(r.msg || t("k0318"), true); return; }
+    toast(r.msg || t("k0319")); loadShare();
+  }).catch(e => toast((e && e.msg) || t("k0318"), true));
 }
 $("#btnShareRestore").onclick = () => {
   hidOpen = !hidOpen;
   const n = $("#shareHiddenList").querySelectorAll(".hidrow").length;
-  $("#btnShareRestore").textContent = hidOpen ? "收起" : "已移除 " + n + " 个 · 恢复";
+  $("#btnShareRestore").textContent = hidOpen ? t("k0269") : t("k0270") + n + t("k0271");
   $("#shareHidden").style.display = hidOpen ? "" : "none";
 };
 $("#btnShareRestoreAll").onclick = () => doRestore({all:true});
@@ -2067,14 +2210,14 @@ function fmtB(n){
 async function loadApps(){
   if(appsBusy) return;
   appsBusy = true;
-  $("#appsList").innerHTML = '<div class="empty">正在扫描 /Applications…</div>';
+  $("#appsList").innerHTML = t("k0320");
   try{
     const r = await tbCall("getApps", {});
     appsData = (r && r.apps) || [];
     appsLoaded = true;
     renderApps();
   }catch(e){
-    $("#appsList").innerHTML = '<div class="empty">' + esc((e && e.msg) || "扫描失败") + '</div>';
+    $("#appsList").innerHTML = '<div class="empty">' + esc((e && e.msg) || t("k0321")) + '</div>';
   }
   appsBusy = false;
 }
@@ -2091,16 +2234,23 @@ function sortApps(list){
   if(appsSort === "used") list.sort((x, y) => ((x.lastUsed || 0) - (y.lastUsed || 0)) * d);
   else if(appsSort === "size") list.sort((x, y) => ((x.size || 0) - (y.size || 0)) * d);
   else if(appsSort === "installed") list.sort((x, y) => ((x.installedAt || 0) - (y.installedAt || 0)) * d);
-  else list.sort((x, y) => String(x.name).localeCompare(String(y.name), "zh") * d);
+  else list.sort((x, y) => String(x.name).localeCompare(String(y.name), LANG === "en-US" ? "en" : "zh") * d);
+}
+function descOf(a){
+  const d = a && a.desc;
+  if(!d) return "";
+  if(LANG === "zh-CN" || !hasCJK(d)) return d;
+  const m = UI_NAMES[LANG] || {};
+  return m[d] != null ? m[d] : "";
 }
 function renderApps(){
   const all = appsData || [];
   const q = (rQuery || "").trim().toLowerCase();
   let list = q ? all.filter(a => (a.name + " " + a.bundle).toLowerCase().indexOf(q) >= 0) : all.slice();
   sortApps(list);
-  $("#appsSum").textContent = "（" + all.length + " 个）";
+  $("#appsSum").textContent = t("k0210") + all.length + t("k0322");
   if(!list.length){
-    $("#appsList").innerHTML = '<div class="empty">' + (q ? "没有匹配的应用" : "没扫到第三方应用") + '</div>';
+    $("#appsList").innerHTML = '<div class="empty">' + (q ? t("k0323") : t("k0324")) + '</div>';
     return;
   }
   const per = 12, pages = Math.max(1, Math.ceil(list.length / per));
@@ -2109,31 +2259,33 @@ function renderApps(){
   const ar = k => appsSort === k ? '<i class="ar">' + (appsDir > 0 ? "▲" : "▼") + '</i>' : '<i class="ar dim">↕</i>';
   const head = '<div class="iapp-h">' +
     '<div></div>' +
-    '<div class="th" data-sort="name" title="点一下按名称排，再点一下反向">应用' + ar("name") + '</div>' +
-    '<div class="th" data-sort="installed">装于' + ar("installed") + '</div>' +
-    '<div class="th" data-sort="used">上次使用' + ar("used") + '</div>' +
-    '<div class="th r" data-sort="size">占用' + ar("size") + '</div>' +
-    '<div>状态</div><div></div></div>';
+    t("k0325") + ar("name") + '</div>' +
+    t("k0326") + ar("installed") + '</div>' +
+    t("k0327") + ar("used") + '</div>' +
+    t("k0328") + ar("size") + '</div>' +
+    t("k0329");
   $("#appsList").innerHTML = head + view.map(a => {
     const i = all.indexOf(a);
-    const tip = (a.desc ? a.desc + "\n\n" : "") + (a.bundle || "无 bundle id") + "\n" + a.path;
+    const dsc = descOf(a);
+    const tip = (a.desc && (LANG === "zh-CN" || !hasCJK(a.desc)) ? dsc + "\n\n" : "") + (a.bundle || t("k0330")) + "\n" + a.path;
     return '<div class="iapp">' +
       '<div class="iapp-ico">' + esc(pInitial(a.name)) + '</div>' +
       '<div class="iapp-wrap"><div class="iapp-n">' + esc(a.name) +
         (a.ver ? '<span class="iapp-v">' + esc(a.ver) + '</span>' : '') +
-        (a.cat ? '<span class="iapp-cat">' + esc(a.cat) + '</span>' : '') + '</div>' +
-        '<div class="iapp-b" data-tip="' + esc(tip) + '">' + esc(a.desc || a.bundle || "") + '</div></div>' +
+        (a.cat && (LANG === "zh-CN" || !hasCJK(dispCat(a.cat)) || UI_NAMES[LANG] && UI_NAMES[LANG][a.cat])
+          ? '<span class="iapp-cat">' + esc(dispCat(a.cat)) + '</span>' : '') + '</div>' +
+        '<div class="iapp-b" data-tip="' + esc(tip) + '">' + esc(descOf(a)) + '</div></div>' +
       '<div class="iapp-d">' + fmtDay(a.installedAt) + '</div>' +
-      '<div class="iapp-d' + (a.lastUsed ? "" : " dim") + '">' + (a.lastUsed ? fmtDay(a.lastUsed) : "没用过") + '</div>' +
+      '<div class="iapp-d' + (a.lastUsed ? "" : " dim") + '">' + (a.lastUsed ? fmtDay(a.lastUsed) : t("k0331")) + '</div>' +
       '<div class="iapp-meta r">' + fmtB(a.size) + '</div>' +
-      '<div class="iapp-run' + (a.running ? "" : " off") + '">' + (a.running ? "运行中" : "") + '</div>' +
-      '<button class="abtn danger" data-un="' + i + '">卸载</button>' +
+      '<div class="iapp-run' + (a.running ? "" : " off") + '">' + (a.running ? t("k0332") : "") + '</div>' +
+      '<button class="abtn danger" data-un="' + i + t("k0333") +
       '</div>';
   }).join("") +
   (pages > 1 ? '<div class="pager">' +
-    '<button class="pbtn" data-pg="-1"' + (appsPage <= 1 ? " disabled" : "") + '>‹ 上一页</button>' +
-    '<span>第 ' + appsPage + ' / ' + pages + ' 页 · 共 ' + list.length + ' 个</span>' +
-    '<button class="pbtn" data-pg="1"' + (appsPage >= pages ? " disabled" : "") + '>下一页 ›</button>' +
+    '<button class="pbtn" data-pg="-1"' + (appsPage <= 1 ? " disabled" : "") + t("k0334") +
+    t("k0335") + appsPage + ' / ' + pages + t("k0336") + list.length + t("k0337") +
+    '<button class="pbtn" data-pg="1"' + (appsPage >= pages ? " disabled" : "") + t("k0338") +
     '</div>' : "");
   const headEl = $("#appsList").closest("section").querySelector(".head");
   const hEl = document.querySelector(".iapp-h");
@@ -2143,26 +2295,26 @@ function renderApps(){
 async function uninstallApp(a){
   let pv;
   try{ pv = await tbCall("uninstallApp", {bundle:a.bundle, path:a.path, dryRun:true}); }
-  catch(e){ toast((e && e.msg) || "读取卸载清单失败", true); return; }
-  if(!pv || !pv.ok){ toast((pv && pv.msg) || "这个应用不能在这里卸载", true); return; }
-  const lines = (pv.items || []).map(it => "· " + it.kind + "　" + fmtB(it.bytes) + "\n　 " + shortPath(it.path));
-  let msg = "卸载「" + pv.name + "」\n\n下面这些会一起删掉，共 " + fmtB(pv.total) + "：\n\n" + lines.join("\n");
-  if(pv.running) msg += "\n\n它现在正在运行，会先让它正常退出（退不掉就强制结束）。";
+  catch(e){ toast((e && e.msg) || t("k0339"), true); return; }
+  if(!pv || !pv.ok){ toast((pv && pv.msg) || t("k0340"), true); return; }
+  const lines = (pv.items || []).map(it => "· " + dispName(it.kind) + t("k0341") + fmtB(it.bytes) + t("k0342") + shortPath(it.path));
+  let msg = t("k0343") + pv.name + t("k0344") + fmtB(pv.total) + t("k0345") + lines.join("\n");
+  if(pv.running) msg += t("k0346");
   if(pv.needRoot && pv.needRoot.length){
-    msg += "\n\n系统目录里还有 " + pv.needRoot.length + " 项要管理员权限，这次不动，卸完会告诉你是哪些。";
+    msg += t("k0347") + pv.needRoot.length + t("k0348");
   }
-  msg += "\n\n这是直接删盘、不进废纸篓，删掉就找不回来了。确定卸载吗？";
-  const yes = await askConfirm(msg, {title: "卸载 " + pv.name, okText: "确认卸载", danger: true});
+  msg += t("k0349");
+  const yes = await askConfirm(msg, {title: t("k0350") + pv.name, okText: t("k0351"), danger: true});
   if(!yes) return;
   const btn = $("#appsList").querySelector('[data-un="' + (appsData || []).indexOf(a) + '"]');
-  if(btn){ btn.disabled = true; btn.textContent = "卸载中…"; }
+  if(btn){ btn.disabled = true; btn.textContent = t("k0352"); }
   try{
     const r = await tbCall("uninstallApp", {bundle:a.bundle, path:a.path});
-    toast(r.msg || (r.ok ? "已卸载" : "卸载失败"), !r.ok);
+    toast(r.msg || (r.ok ? t("k0353") : t("k0354")), !r.ok);
     if(r.ok) loadApps();
   }catch(e){
-    toast((e && e.msg) || "卸载失败", true);
-    if(btn){ btn.disabled = false; btn.textContent = "卸载"; }
+    toast((e && e.msg) || t("k0354"), true);
+    if(btn){ btn.disabled = false; btn.textContent = t("k0355"); }
   }
 }
 $("#appsRefresh").onclick = () => { appsLoaded = false; loadApps(); };

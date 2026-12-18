@@ -4,11 +4,14 @@ import Darwin
 import CoreImage
 import ImageIO
 import CoreGraphics
+import Security
 
-let kVersion = "0.9.67"
+let kVersion = "0.9.68"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
-let kSupport = kHome + "/Library/Application Support/流量看板"
+// 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
+let kSupport = ProcessInfo.processInfo.environment["LIUGUANG_DATA_DIR"]
+    ?? (kHome + "/Library/Application Support/流量看板")
 let kDB = kSupport + "/流量记录.db"
 let kHTML = kSupport + "/看板.html"
 let kCSV = kSupport + "/流量明细.csv"
@@ -19,11 +22,16 @@ let kOffFlag = kSupport + "/autostart-off"
 let kChannel = "liuguang"
 let kSite = "https://www.jianqingteng.com/qingtengfang"
 // 检查更新：接口与下载页集中在这一处，站点契约变化时只改这里
-let kUpdateAPI = kSite + "/api/apps?platform=macos&slug=" + kChannel
+let kUpdateAPI = kSite + "/api/apps?platform=macos&slug=" + kChannel + "&c=" + kChannel
 let kDownloadPage = kSite + "/app/" + kChannel + "?c=" + kChannel
 let kOfficialSite = kSite + "/?c=" + kChannel
-// 联网检查更新开关（默认开：只在用户点「检查更新」时联网，不自动检查、不上报）
+// 联网检查更新开关（默认开：只在用户点「检查更新」时联网，不自动检查）
 let kUpdatePrefKey = "liuguang.updateCheckEnabled"
+let kUsagePrefKey = "liuguang.usageEnabled"
+let kLangPrefKey = "liuguang.language"
+// 0.10.0：偏好域。App 与 monitor.py 默认用 com.trafficboard.app；测试可用 LIUGUANG_PREF_SUITE 隔离
+let kPrefSuite = ProcessInfo.processInfo.environment["LIUGUANG_PREF_SUITE"] ?? "com.trafficboard.app"
+let kPrefs: UserDefaults = UserDefaults(suiteName: kPrefSuite) ?? .standard
 // v2.6 文件互传：共享目录放在「下载」里，访达一眼能看到；状态文件供 App 与服务端同步
 let kShareDir = kHome + "/Downloads/流光拾账-互传"
 let kShareState = kSupport + "/文件互传状态.json"
@@ -32,6 +40,74 @@ let kShareState = kSupport + "/文件互传状态.json"
 let kShareHidden = kSupport + "/不显示清单.json"
 // v2.6.4 按需放行：本 App 临时收起的后台服务清单
 let kManaged = kSupport + "/按需放行.json"
+
+// ==================== 0.10.0：界面语言（zh-CN / en-US，与 monitor.py / template.html 共用 i18n/*.json） ====================
+/// 资源目录：优先 TRAFFICBOARD_RES（测试/构建），否则 Bundle 资源目录
+let kResDir: String = {
+    if let e = ProcessInfo.processInfo.environment["TRAFFICBOARD_RES"], !e.isEmpty { return e }
+    return Bundle.main.resourcePath ?? ""
+}()
+
+func normalizeLang(_ raw: String) -> String {
+    let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).stripQuotes().lowercased()
+    if s.hasPrefix("zh") { return "zh-CN" }
+    if s.hasPrefix("en") { return "en-US" }
+    return ""
+}
+extension String {
+    func stripQuotes() -> String { trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+}
+func systemLanguage() -> String {
+    for l in Locale.preferredLanguages {
+        let n = normalizeLang(l)
+        if !n.isEmpty { return n }
+    }
+    return "zh-CN"
+}
+func languagePreference() -> String {
+    let raw = kPrefs.string(forKey: kLangPrefKey) ?? "system"
+    return ["system", "zh-CN", "en-US"].contains(raw) ? raw : "system"
+}
+func currentLanguage() -> String {
+    if let e = ProcessInfo.processInfo.environment["LIUGUANG_LANG"], !e.isEmpty {
+        let n = normalizeLang(e)
+        if !n.isEmpty { return n }
+    }
+    let p = languagePreference()
+    if p == "system" { return systemLanguage() }
+    return p
+}
+private let i18nCacheLock = NSLock()
+private var swiftDictCache: [String: [String: String]] = [:]
+func swiftDict(_ lang: String) -> [String: String] {
+    i18nCacheLock.lock(); defer { i18nCacheLock.unlock() }
+    if let d = swiftDictCache[lang] { return d }
+    var d: [String: String] = [:]
+    let path = kResDir + "/i18n/" + lang + ".json"
+    if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+       let sw = obj["swift"] as? [String: String] {
+        d = sw
+    }
+    swiftDictCache[lang] = d
+    return d
+}
+/// Swift 原生界面（菜单/状态栏/面板/错误提示）的翻译；缺词条回退中文，再回退 key。
+func tr(_ key: String, _ args: [String] = []) -> String {
+    let d = swiftDict(currentLanguage())
+    let fb = swiftDict("zh-CN")
+    var s = d[key] ?? fb[key] ?? key
+    for (i, a) in args.enumerated() {
+        s = s.replacingOccurrences(of: "{\(i)}", with: a)
+    }
+    return s
+}
+/// 解码失败时的兜底 JSON 错误串
+func jsonErrString(_ msg: String) -> String {
+    if let d = try? JSONSerialization.data(withJSONObject: ["ok": false, "msg": msg], options: []),
+       let s = String(data: d, encoding: .utf8) { return s }
+    return "{\"ok\":false}"
+}
 
 // 0.9.62：共享文件缩略图。ImageIO 直接读原图生成小图，HEIC / JPG / PNG 都支持，
 // 不用 QuickLook 的异步回调、不 spawn 外部命令。缓存按「名字+大小+修改时间」，
@@ -88,11 +164,11 @@ private func makeShareThumb(name: String, fullPath: String,
 final class BoardWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         menu.removeAllItems()
-        let copyItem = NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+        let copyItem = NSMenuItem(title: tr("context.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "")
         copyItem.target = nil
-        let allItem = NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
+        let allItem = NSMenuItem(title: tr("context.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
         allItem.target = nil
-        let reloadItem = NSMenuItem(title: "刷新", action: #selector(BoardWebView.boardReload), keyEquivalent: "")
+        let reloadItem = NSMenuItem(title: tr("context.reload"), action: #selector(BoardWebView.boardReload), keyEquivalent: "")
         reloadItem.target = self
         menu.addItem(copyItem)
         menu.addItem(allItem)
@@ -164,15 +240,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var launchObserver: NSObjectProtocol?
     var appWatcher: Timer?
     var lastAppSet: Set<String> = []
+    // 0.10.0：匿名使用统计（延迟上报，不阻塞界面）
+    var usage: UsageStats!
+    var pendingDoneSignal = DispatchSemaphore(value: 0)
     // 0.9.67：防并发采样。一次 refresh 最长 = 3 次 runOnce（20 + 75 + 20 秒，各带硬超时），
     // 留足余量；超过这个阈值视为卡死，重建 worker，避免两个 sample 进程同时写库。
     let refreshStaleLimit: TimeInterval = 200
 
-    var res: String { Bundle.main.resourcePath ?? "" }
+    var res: String {
+        if let e = ProcessInfo.processInfo.environment["TRAFFICBOARD_RES"], !e.isEmpty { return e }
+        return Bundle.main.resourcePath ?? ""
+    }
     var script: String { res + "/monitor.py" }
     var exePath: String { Bundle.main.bundlePath + "/Contents/MacOS/TrafficBoard" }
 
+    /// 子进程环境：数据目录、资源目录、语言与偏好域（测试隔离友好）
+    private func childEnv() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["TRAFFICBOARD_RES"] = res
+        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        env["TRAFFICBOARD_DATA_DIR"] = kSupport
+        env["LIUGUANG_LANG"] = currentLanguage()
+        env["LIUGUANG_PREF_DOMAIN"] = kPrefSuite
+        return env
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        usage = UsageStats(dataDir: kSupport, version: kVersion, prefs: kPrefs,
+                           localeProvider: { currentLanguage() })
         setupMainMenu()
         setupStatusItem()
         setupWindow()
@@ -202,6 +297,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                                 userInfo: nil, repeats: true)
         RunLoop.main.add(sampleTimer, forMode: .common)
         timer = sampleTimer
+        // 0.10.0：匿名使用统计 —— 启动完成后延迟 2.5 秒再入队并上报，绝不阻塞启动/菜单栏/窗口
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            self?.usage.launch()
+        }
         // 启动只驻留菜单栏，不自动弹窗口；点菜单栏图标才打开
     }
 
@@ -255,6 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // 0.10.0：退出事件同步写本地队列（不联网、不阻塞退出）
+        usage?.recordExit()
         timer?.invalidate()
         appWatcher?.invalidate()
         if let obs = launchObserver {
@@ -280,21 +381,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         main.addItem(appItem)
         let appMenu = NSMenu()
         // 故意不放「退出」项：⌘Q 不生效，退出只能走设置页或菜单栏右键
-        appMenu.addItem(withTitle: "关于流光拾账",
-                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+        appMenu.addItem(withTitle: tr("menu.about"),
+                        action: #selector(showAbout),
                         keyEquivalent: "")
-        appMenu.addItem(withTitle: "青藤坊官网",
+        appMenu.items.last?.target = self
+        appMenu.addItem(withTitle: tr("menu.official"),
                         action: #selector(openOfficialSite), keyEquivalent: "")
         appMenu.items.last?.target = self
         appItem.submenu = appMenu
 
         let winItem = NSMenuItem()
         main.addItem(winItem)
-        let winMenu = NSMenu(title: "窗口")
-        winMenu.addItem(withTitle: "关闭窗口",
+        let winMenu = NSMenu(title: tr("menu.window"))
+        winMenu.addItem(withTitle: tr("menu.closeWindow"),
                         action: #selector(NSWindow.performClose(_:)),
                         keyEquivalent: "w")
-        winMenu.addItem(withTitle: "打开看板窗口",
+        winMenu.addItem(withTitle: tr("menu.openDashboard"),
                         action: #selector(showWindow), keyEquivalent: "o")
         winMenu.items.last?.target = self
         winItem.submenu = winMenu
@@ -308,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
             if let img = NSImage(systemSymbolName: "arrow.up.arrow.down.circle.fill",
-                                 accessibilityDescription: "流光拾账") {
+                                 accessibilityDescription: tr("status.loading")) {
                 img.isTemplate = true
                 btn.image = img
             } else {
@@ -316,14 +418,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             // 0.9.63：左键直接开面板，不再先弹一层菜单。状态、开关、维护入口
             // 全部搬进「设置」页；右键只留退出，守住「关窗不退出」这条约定。
-            btn.toolTip = "流光拾账 · 点击打开看板，右键退出"
-            btn.title = " 读取中"
+            btn.toolTip = tr("status.tooltip")
+            btn.title = " " + tr("status.reading")
             btn.target = self
             btn.action = #selector(statusBarClicked(_:))
             btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         statusMenu = NSMenu()
-        let quit = NSMenuItem(title: "退出流光拾账（停止记录）",
+        let quit = NSMenuItem(title: tr("status.quit"),
                               action: #selector(quitApp), keyEquivalent: "")
         quit.target = self
         statusMenu.addItem(quit)
@@ -344,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window = NSWindow(contentRect: rect,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "流光拾账"
+        window.title = tr("window.title")
         window.minSize = NSSize(width: 800, height: 560)
         window.isReleasedWhenClosed = false
         window.center()
@@ -361,9 +463,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     // 正常软件的入口：界面不显示裸路径，想找数据由菜单在访达里定位
+    @objc func showAbout() {
+        let credits = NSAttributedString(string: tr("about.credits"),
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        let opts: [NSApplication.AboutPanelOptionKey: Any] = [
+            .applicationName: tr("about.appName"),
+            .applicationVersion: kVersion,
+            .credits: credits
+        ]
+        NSApp.orderFrontStandardAboutPanel(options: opts)
+    }
+
     @objc func openOfficialSite() {
-        if let url = URL(string: kOfficialSite) {
-            NSWorkspace.shared.open(url)
+        guard let url = URL(string: kOfficialSite), NSWorkspace.shared.open(url) else {
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = tr("about.officialSite")
+            a.informativeText = tr("open.fail") + kOfficialSite
+            a.runModal()
+            return
         }
     }
 
@@ -453,7 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let first = parts.first, !first.isEmpty {
             statusItem.button?.title = " " + String(first)
         } else {
-            statusItem.button?.title = " 流光拾账"
+            statusItem.button?.title = " " + tr("status.loading")
         }
     }
 
@@ -534,9 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func runOnce(_ cmd: String, timeout: TimeInterval = 30) -> String {
-        var env = ProcessInfo.processInfo.environment
-        env["TRAFFICBOARD_RES"] = res
-        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        var env = childEnv()
         env["TRAFFICBOARD_NATIVE"] = "1"
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -618,7 +734,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "openOfficialSite", "openUpdateSite",
         // 0.9.65：原生导出、手动检查更新与开机自启真实状态
         "exportCsv", "checkUpdate", "getAppAutostart",
-        "getUpdatePref", "setUpdatePref"
+        "getUpdatePref", "setUpdatePref",
+        // 0.10.0：语言切换与匿名使用统计开关
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
@@ -629,7 +747,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // 0.9.65：官网/更新按钮改由原生处理（之前漏进 nativeActions，被转发给
         // Python 后不在其白名单里，返回 ok:false，前端只挂 catch 就静默无反应）
         "openOfficialSite", "openUpdateSite", "exportCsv",
-        "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate"
+        "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate",
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref"
     ]
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -642,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard allowedActions.contains(action) else {
             DispatchQueue.main.async {
                 self.reply(id: id, ok: false,
-                           text: "{\"ok\":false,\"msg\":\"动作不在白名单内\"}")
+                           text: jsonErrString(tr("err.notWhitelisted")))
             }
             return
         }
@@ -690,7 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func jsonReply(_ obj: [String: Any]) -> String {
         guard let d = try? JSONSerialization.data(withJSONObject: obj, options: []),
               let str = String(data: d, encoding: .utf8) else {
-            return "{\"ok\":false,\"msg\":\"结果编码失败\"}"
+            return jsonErrString(tr("err.encode"))
         }
         return str
     }
@@ -800,22 +919,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // MARK: - 0.9.65：官网入口、原生导出、手动检查更新
     private func openSite(_ urlString: String) -> String {
         guard let url = URL(string: urlString) else {
-            return jsonReply(["ok": false, "msg": "链接无效"])
+            return jsonReply(["ok": false, "msg": tr("open.invalid")])
         }
         if NSWorkspace.shared.open(url) {
             return jsonReply(["ok": true, "url": urlString])
         }
-        return jsonReply(["ok": false, "msg": "无法打开浏览器，请手动访问 " + urlString])
+        return jsonReply(["ok": false, "msg": tr("open.fail") + urlString])
     }
 
     /// 导出走 NSSavePanel 让用户选位置：后台先让 Python 生成明细再复制到目标路径。
     private func exportCsvAsync(id: Int) {
         let panel = NSSavePanel()
-        panel.title = "导出流量明细"
-        panel.message = "选择 CSV 保存位置"
+        panel.title = tr("export.panelTitleFull")
+        panel.message = tr("export.panelTitle")
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd-HHmm"
-        panel.nameFieldStringValue = "流光拾账-流量明细-\(df.string(from: Date())).csv"
+        panel.nameFieldStringValue = tr("export.defaultName") + "\(df.string(from: Date())).csv"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         if panel.runModal() != .OK {
@@ -823,7 +942,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             return
         }
         guard let dest = panel.url else {
-            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": "没有选择保存位置"]))
+            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": tr("export.noPath")]))
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -836,12 +955,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     if fm.fileExists(atPath: dest.path) { try fm.removeItem(atPath: dest.path) }
                     try fm.copyItem(atPath: kCSV, toPath: dest.path)
                     let sz = ((try? fm.attributesOfItem(atPath: dest.path)[.size]) as? NSNumber)?.intValue ?? 0
-                    out = ["ok": true, "msg": "已导出 CSV 明细", "path": dest.path, "size": sz]
+                    out = ["ok": true, "msg": tr("export.ok"), "path": dest.path, "size": sz]
                 } catch {
-                    out = ["ok": false, "msg": "写入失败：" + error.localizedDescription]
+                    out = ["ok": false, "msg": tr("export.writeFail") + error.localizedDescription]
                 }
             } else {
-                out = ["ok": false, "msg": "生成明细失败，请稍后再试"]
+                out = ["ok": false, "msg": tr("export.genFail")]
             }
             DispatchQueue.main.async {
                 self.reply(id: id, ok: true, text: self.jsonReply(out))
@@ -850,8 +969,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func updatePrefEnabled() -> Bool {
-        if UserDefaults.standard.object(forKey: kUpdatePrefKey) == nil { return true }
-        return UserDefaults.standard.bool(forKey: kUpdatePrefKey)
+        if kPrefs.object(forKey: kUpdatePrefKey) == nil { return true }
+        return kPrefs.bool(forKey: kUpdatePrefKey)
     }
 
     private func setUpdatePref(_ payload: [String: Any]) -> String {
@@ -859,7 +978,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let b = payload["enabled"] as? Bool { enabled = b }
         else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
         else { enabled = false }
-        UserDefaults.standard.set(enabled, forKey: kUpdatePrefKey)
+        kPrefs.set(enabled, forKey: kUpdatePrefKey)
+        kPrefs.synchronize()
         return jsonReply(["ok": true, "enabled": enabled])
     }
 
@@ -869,11 +989,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard updatePrefEnabled() else {
             reply(id: id, ok: true, text: jsonReply([
                 "ok": false, "needEnable": true,
-                "msg": "联网检查更新已关闭，请先在「关于」里打开开关"]))
+                "msg": tr("update.disabled")]))
             return
         }
         guard let url = URL(string: kUpdateAPI) else {
-            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": "更新地址无效"]))
+            reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": tr("update.badUrl")]))
             return
         }
         var req = URLRequest(url: url)
@@ -881,101 +1001,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("liuguang/\(kVersion)", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
-            let out = AppDelegate.parseUpdate(data: data, response: resp, error: err)
+            let out = parseUpdatePayload(data, resp, err, currentVersion: kVersion,
+                                         channel: kChannel, site: kSite,
+                                         downloadPage: kDownloadPage)
             DispatchQueue.main.async {
                 self?.reply(id: id, ok: true, text: self?.jsonReply(out) ?? "{\"ok\":false}")
             }
         }.resume()
     }
 
-    private static func parseUpdate(data: Data?, response: URLResponse?, error: Error?) -> [String: Any] {
-        if let error = error {
-            return ["ok": false, "msg": "联网检查失败：" + error.localizedDescription]
-        }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return ["ok": false, "msg": "官网返回异常，请稍后再试"]
-        }
-        guard let data = data,
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return ["ok": false, "msg": "官网返回的数据无法解析"]
-        }
-        var appObj: [String: Any]?
-        if let arr = root["apps"] as? [[String: Any]] {
-            appObj = arr.first { ($0["slug"] as? String) == kChannel }
-        } else if let dict = root["apps"] as? [String: Any] {
-            appObj = dict[kChannel] as? [String: Any]
-        } else if root["slug"] as? String == kChannel {
-            appObj = root
-        }
-        guard let app = appObj else {
-            return ["ok": false, "msg": "官网清单里没有流光拾账的发布信息"]
-        }
-        // 兼容 versions.macos / versions 数组 / 平铺字段三种形态
-        var ver: [String: Any] = app
-        if let dict = app["versions"] as? [String: Any] {
-            if let mac = dict["macos"] as? [String: Any] { ver = mac }
-            else if let first = dict.values.first as? [String: Any] { ver = first }
-        } else if let arr = app["versions"] as? [[String: Any]] {
-            let macs = arr.filter { (($0["platform"] as? String) ?? "macos") == "macos" }
-            if let pick = macs.max(by: { compareVersions(($0["version"] as? String) ?? "", ($1["version"] as? String) ?? "") < 0 }) {
-                ver = pick
-            } else if let pick = arr.first {
-                ver = pick
-            }
-        }
-        let latest = (ver["version"] as? String) ?? (app["version"] as? String) ?? ""
-        guard !latest.isEmpty else {
-            return ["ok": false, "msg": "官网清单缺少版本号"]
-        }
-        let notes = (ver["notes"] as? String) ?? (app["notes"] as? String) ?? ""
-        var url = (ver["url"] as? String) ?? (ver["download"] as? String) ?? (ver["file"] as? String) ?? ""
-        if url.isEmpty { url = kDownloadPage }
-        // 契约：url 已是绝对 URL，直接用不重复拼 host；旧版相对路径兜底补域名。
-        if url.hasPrefix("/") {
-            url = "https://www.jianqingteng.com" + url
-        } else if !url.hasPrefix("http://") && !url.hasPrefix("https://") {
-            url = kSite + "/" + url
-        }
-        let hasUpdate = compareVersions(latest, kVersion) > 0
-        var out: [String: Any] = [
-            "ok": true,
-            "hasUpdate": hasUpdate,
-            "current": kVersion,
-            "latest": latest,
-            "notes": notes,
-            "date": (ver["date"] as? String) ?? "",
-            "minSystem": (ver["minSystem"] as? String) ?? "",
-            "sha256": (ver["sha256"] as? String) ?? "",
-            "url": url,
-            "downloadPage": kDownloadPage,
-            "msg": hasUpdate ? "发现新版本 " + latest : "已是最新版本 " + kVersion
-        ]
-        if let sz = ver["size"] as? NSNumber { out["size"] = sz.intValue }
-        return out
-    }
-
-    private static func compareVersions(_ a: String, _ b: String) -> Int {
-        func core(_ s: String) -> [Int] {
-            let head = s.split(separator: "-").first.map(String.init) ?? s
-            return head.split(separator: ".").map { Int($0) ?? 0 }
-        }
-        let pa = core(a), pb = core(b)
-        let n = max(pa.count, pb.count)
-        for i in 0..<n {
-            let x = i < pa.count ? pa[i] : 0
-            let y = i < pb.count ? pb[i] : 0
-            if x != y { return x > y ? 1 : -1 }
-        }
-        let aPre = a.contains("-"), bPre = b.contains("-")
-        if aPre != bPre { return aPre ? -1 : 1 }   // 同号：正式版 > 预发布
-        if a == b { return 0 }
-        return a < b ? -1 : 1
-    }
-
     private func runNativeAction(_ name: String, payload: [String: Any]) -> String {
         switch name {
         case "fileShareStart":   return startShare()
-        case "fileShareStop":    stopShare(); return jsonReply(["ok": true, "msg": "已关闭文件互传"])
+        case "fileShareStop":    stopShare(); return jsonReply(["ok": true, "msg": tr("share.stopped")])
         case "fileShareStatus":  return shareStatus()
         case "fileShareAdd":     return addShareFiles()
         case "fileShareReveal":  return revealShare(payload["name"] as? String)
@@ -995,11 +1033,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             "ok": true,
             "on": autostartEnabled(),
             "plistExists": FileManager.default.fileExists(atPath: kPlist),
-            "msg": autostartEnabled() ? "开机自启已开启，下次登录生效" : "开机自启未开启"])
+            "msg": autostartEnabled() ? tr("autostart.on") : tr("autostart.off")])
         case "getUpdatePref":   return jsonReply(["ok": true, "enabled": updatePrefEnabled()])
         case "setUpdatePref":   return setUpdatePref(payload)
-        default:                 return jsonReply(["ok": false, "msg": "未知动作"])
+        case "getLanguage":     return jsonReply(["ok": true, "language": currentLanguage(),
+                                                  "preference": languagePreference(),
+                                                  "system": systemLanguage()])
+        case "setLanguage":     return setLanguage(payload)
+        case "getUsagePref":    return jsonReply(["ok": true, "enabled": usage?.isEnabled() ?? UsageStats.prefEnabled(kPrefs)])
+        case "setUsagePref":    return setUsagePref(payload)
+        default:                 return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
         }
+    }
+
+    // MARK: - 0.10.0：语言切换与匿名使用统计开关
+    private func applyLanguageToNativeUI() {
+        setupMainMenu()
+        if let btn = statusItem.button {
+            let img = NSImage(systemSymbolName: "arrow.up.arrow.down.circle.fill",
+                              accessibilityDescription: tr("status.loading"))
+            img?.isTemplate = true
+            if img != nil { btn.image = img }
+            btn.toolTip = tr("status.tooltip")
+            let reading = ["读取中", "Reading…"]
+            if btn.title.trimmingCharacters(in: .whitespaces).isEmpty
+                || reading.contains(where: { btn.title.contains($0) }) {
+                btn.title = " " + tr("status.reading")
+            }
+        }
+        if let quit = statusMenu?.items.first {
+            quit.title = tr("status.quit")
+        }
+        window?.title = tr("window.title")
+    }
+
+    private func setLanguage(_ payload: [String: Any]) -> String {
+        let raw = (payload["language"] as? String) ?? (payload["lang"] as? String) ?? "system"
+        let pref = ["system", "zh-CN", "en-US"].contains(raw) ? raw : normalizeLang(raw)
+        guard !pref.isEmpty else {
+            return jsonReply(["ok": false, "msg": tr("lang.setFail")])
+        }
+        kPrefs.set(pref, forKey: kLangPrefKey)
+        kPrefs.synchronize()
+        applyLanguageToNativeUI()
+        return jsonReply(["ok": true, "language": currentLanguage(), "preference": pref,
+                          "system": systemLanguage()])
+    }
+
+    private func setUsagePref(_ payload: [String: Any]) -> String {
+        let enabled: Bool
+        if let b = payload["enabled"] as? Bool { enabled = b }
+        else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
+        else { enabled = false }
+        if let u = usage {
+            _ = u.setEnabled(enabled)
+        } else {
+            kPrefs.set(enabled, forKey: UsageStats.prefKey)
+            kPrefs.synchronize()
+        }
+        return jsonReply(["ok": true, "enabled": enabled])
     }
 
     private func readShareState() -> [String: Any]? {
@@ -1105,15 +1197,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = [script, "serve", token, kShareDir]
         var env = ProcessInfo.processInfo.environment
-        env["TRAFFICBOARD_RES"] = res
-        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        env = childEnv()
         p.environment = env
         p.standardOutput = Pipe()
         p.standardError = Pipe()
         do {
             try p.run()
         } catch {
-            return jsonReply(["ok": false, "msg": "无法启动互传服务：\(error.localizedDescription)"])
+            return jsonReply(["ok": false, "msg": tr("share.startFail") + error.localizedDescription])
         }
         shareProc = p
         p.terminationHandler = { _ in
@@ -1132,7 +1223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         if shareURL.isEmpty {
             stopShare()
-            return jsonReply(["ok": false, "msg": "互传服务没能起来，请点菜单栏「立即刷新」后重试"])
+            return jsonReply(["ok": false, "msg": tr("share.notReady")])
         }
         return shareStatus()
     }
@@ -1175,10 +1266,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.message = "选择要发给手机的文件（会复制到共享文件夹，原文件不动）"
-        panel.prompt = "加入"
+        panel.message = tr("share.addMessage")
+        panel.prompt = tr("share.addPrompt")
         guard panel.runModal() == .OK else {
-            return jsonReply(["ok": true, "cancelled": true, "msg": "已取消"])
+            return jsonReply(["ok": true, "cancelled": true, "msg": tr("share.cancelled")])
         }
         var n = 0
         for u in panel.urls {
@@ -1188,18 +1279,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
         }
         warmShareThumbs()   // 0.9.62：刚加的文件马上备好缩略图
-        return jsonReply(["ok": true, "added": n, "msg": "已加入 \(n) 个文件"])
+        return jsonReply(["ok": true, "added": n, "msg": tr("share.added", ["\(n)"])])
     }
 
     /// 单个移除：只记进不显示清单，磁盘上的文件一个字节都不动。
     private func removeShareFile(_ name: String?) -> String {
         guard let n = name, !n.isEmpty else {
-            return jsonReply(["ok": false, "msg": "没指定要移除的文件"]) }
+            return jsonReply(["ok": false, "msg": tr("share.noRemove")]) }
         guard let it = hiddenItem(n) else {
-            return jsonReply(["ok": false, "msg": "文件已经不在共享文件夹里"]) }
+            return jsonReply(["ok": false, "msg": tr("share.notInFolder")]) }
         _ = hiddenAdd([it])
         return jsonReply(["ok": true,
-                          "msg": "已从共享列表移除，文件仍原样留在共享文件夹"])
+                          "msg": tr("share.removedOne")])
     }
 
     /// 清空：把当前可见条目全部记进不显示清单，已隐藏的不重复记。
@@ -1214,8 +1305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let total = hiddenAdd(items)
         return jsonReply(["ok": true, "removed": items.count, "hidden": total,
                           "msg": items.count > 0
-                            ? "已从共享列表移除 \(items.count) 个文件，文件都还在共享文件夹"
-                            : "共享列表已经是空的"])
+                            ? tr("share.removedMany", ["\(items.count)"])
+                            : tr("share.empty")])
     }
 
     /// 恢复显示：从清单里摘掉一条或全部，文件本来就没被移动过。
@@ -1223,10 +1314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let all = payload["all"] as? Bool ?? false
         let name = payload["name"] as? String
         if !all && (name ?? "").isEmpty {
-            return jsonReply(["ok": false, "msg": "没指定要恢复的文件"]) }
+            return jsonReply(["ok": false, "msg": tr("share.noRestore")]) }
         let n = hiddenDrop(name: all ? nil : name)
         return jsonReply(["ok": true, "restored": n,
-                          "msg": n > 0 ? "已恢复显示 \(n) 个文件" : "没有需要恢复的文件"])
+                          "msg": n > 0 ? tr("share.restored", ["\(n)"]) : tr("share.nothingRestore")])
     }
 
     /// 换 WiFi 后旧 IP 失效：一键停掉再用新 IP 起，重新生成二维码。
@@ -1316,9 +1407,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let curIP = currentLanIP()
             if !curIP.isEmpty && !oldIP.isEmpty && curIP != oldIP {
                 out["stale"] = true
-                out["warning"] = "Wi-Fi 换了，旧地址已经失效。点「重新开启」刷新二维码，手机再扫一次。"
+                out["warning"] = tr("share.warnWifi")
             } else if st?["tun"] as? Bool == true {
-                out["warning"] = "检测到代理的 TUN / 全局模式，手机可能连不上；建议切回规则模式再传。"
+                out["warning"] = tr("share.warnTun")
             }
         }
         return jsonReply(out)
@@ -1331,8 +1422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             jsonText = s
         }
         var env = ProcessInfo.processInfo.environment
-        env["TRAFFICBOARD_RES"] = res
-        env["TRAFFICBOARD_APP"] = Bundle.main.bundlePath
+        env = childEnv()
         env["TRAFFICBOARD_NATIVE"] = "1"
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -1344,14 +1434,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         do {
             try p.run()
         } catch {
-            return "{\"ok\":false,\"msg\":\"无法启动采集器\"}"
+            return jsonErrString(tr("err.startCollector"))
         }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         let out = (String(data: data, encoding: .utf8) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return out.isEmpty
-            ? "{\"ok\":false,\"msg\":\"采集器没有返回数据\"}" : out
+            ? jsonErrString(tr("err.noCollectorData")) : out
     }
 
     // MARK: - 开机自启（0.9.65：写 plist 只发生在用户主动开启时；状态读真实值）
@@ -1460,8 +1550,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             "on": nowOn,
             "plistExists": FileManager.default.fileExists(atPath: kPlist),
             "msg": applied
-                ? (nowOn ? "开机自启已开启，下次登录生效" : "开机自启已关闭")
-                : "开机自启设置未生效，请检查系统登录项权限"])
+                ? (nowOn ? tr("autostart.enabled") : tr("autostart.disabled"))
+                : tr("autostart.fail")])
     }
 
     @objc func quitApp() {

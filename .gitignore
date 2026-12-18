@@ -39,3 +39,8 @@ __pycache__/
 按需放行.json
 自启项设置.json
 电源设置-改动前-*.txt
+monitor.lock
+usage-install-id
+usage-queue.json
+usage-queue.json.tmp.*
+usage-state.json
