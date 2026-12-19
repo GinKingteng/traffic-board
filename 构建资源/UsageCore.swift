@@ -94,25 +94,17 @@ final class UsageStats {
            let v = Double(e), v >= 0 { self.retryDelay = v }
     }
 
-    // ---- 匿名统计开关 ----
+    // ---- 匿名统计（始终运行；保留内部测试用环境变量禁用） ----
     static func prefEnabled(_ prefs: UserDefaults) -> Bool {
-        if prefs.object(forKey: prefKey) == nil { return true }
-        return prefs.bool(forKey: prefKey)
+        return true
     }
     func isEnabled() -> Bool {
         if ProcessInfo.processInfo.environment["LIUGUANG_USAGE_DISABLED"] == "1" { return false }
-        if stoppedThisRun { return false }
-        return UsageStats.prefEnabled(prefs)
+        return !stoppedThisRun
     }
     @discardableResult
     func setEnabled(_ on: Bool) -> Bool {
-        prefs.set(on, forKey: UsageStats.prefKey)
-        prefs.synchronize()
-        if !on {
-            stoppedThisRun = true
-            clearQueue()
-        }
-        return on
+        return true
     }
     func clearQueue() {
         lock.lock(); defer { lock.unlock() }

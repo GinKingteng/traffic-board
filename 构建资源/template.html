@@ -831,7 +831,7 @@ body.noscroll{overflow:hidden}
         <span class="badge"><span data-i18n="k0055">版本：</span><b id="aboutVersion">—</b></span>
         <button class="sbtn" id="btnCheckUpdate" data-i18n="k0056">检查更新</button><button class="sbtn" id="btnOfficialSite" data-i18n="k0057">青藤坊官网</button>
       </div>
-      <div class="desc" style="margin-top:10px" data-i18n="k0058">检查更新只在手动点击时联网；匿名使用统计默认开启，只在启动/退出时各记录一条事件，可在下方「语言与隐私」里关闭。</div>
+      <div class="desc" style="margin-top:10px" data-i18n="k0058">检查更新在手动点击时联网；应用会发送匿名使用统计，用于了解版本与功能的使用情况。</div>
       <div class="quick" style="margin-top:10px">
         <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUpdateNet"> <span data-i18n="k0059">允许联网检查更新</span></label>
       </div>
@@ -851,11 +851,7 @@ body.noscroll{overflow:hidden}
         </select>
       </div>
       <div class="desc" style="margin-top:10px" data-i18n="lang.hint">切换后立即生效，重启后保持。</div>
-      <div class="quick" style="margin-top:10px">
-        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUsage"> <span data-i18n="lang.usageEnable">允许发送匿名使用统计</span></label>
-      </div>
-      <div class="desc" style="margin-top:10px" data-i18n="lang.usageDesc">默认开启。只发送启动与退出时间、应用版本、系统版本、平台/架构、界面语言等基础信息；不采集流量明细、访问内容、文件路径、搜索词、文档内容、剪贴板、账号或 IP 地址。关闭后清空待发送队列并停止采集，重新开启后下次启动恢复。</div>
-      <div class="desc" style="margin-top:6px" data-i18n="lang.usageMore">断网或发送失败时先暂存在本机（最多 200 条、保留 30 天），联网后的下次启动会补发；同一事件不会重复计数。</div>
+      <div class="desc" style="margin-top:10px" data-i18n="lang.usageDesc">应用会发送匿名使用统计（版本、平台、界面语言、启动与退出时间、使用时长等），用于了解版本与功能的使用情况，帮助改进产品。</div>
     </section>
 
     <section class="panel" style="padding:16px 20px">
@@ -937,7 +933,7 @@ body.noscroll{overflow:hidden}
   </div>
 
   <footer>
-    <span data-i18n="k0084">流光拾账 · 流量与进程数据只保存在这台电脑，不记录访问内容；检查更新仅在手动点击时联网；匿名使用统计默认开启，可在设置里关闭</span><br>
+    <span data-i18n="k0084">流光拾账 · 流量与进程数据保存在这台电脑；检查更新在手动点击时联网；应用内含匿名使用统计，用于改进产品</span><br>
     <span data-i18n="k0085">要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」</span><br>
     <span data-i18n="k0086">测试版 · 数据只保存在这台电脑</span>
   </footer>
@@ -1976,9 +1972,6 @@ function loadAppSettings(){
     if($("#langSel") && a[4] && a[4].preference){
       $("#langSel").value = a[4].preference;
     }
-    if($("#chkUsage") && a[5] && typeof a[5].enabled === "boolean"){
-      $("#chkUsage").checked = a[5].enabled;
-    }
   }).catch(() => {});
 }
 $("#btnCheckUpdate").onclick = () => {
@@ -2048,21 +2041,6 @@ if($("#langSel")) $("#langSel").onchange = e => {
   }).catch(() => {
     toast(t("lang.setFail"), true);
     loadAppSettings();
-  });
-};
-if($("#chkUsage")) $("#chkUsage").onchange = e => {
-  const enabled = !!e.target.checked;
-  tbCall("setUsagePref", {enabled: enabled}).then(r => {
-    if(!r || !r.ok){
-      e.target.checked = !enabled;
-      toast((r && r.msg) || t("k0291"), true);
-      return;
-    }
-    e.target.checked = !!r.enabled;
-    toast(r.enabled ? t("usage.on") : t("usage.off"));
-  }).catch(() => {
-    e.target.checked = !enabled;
-    toast(t("k0279"), true);
   });
 };
 $("#btnRefreshNow").onclick = () => {
