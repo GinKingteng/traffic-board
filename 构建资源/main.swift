@@ -6,7 +6,7 @@ import ImageIO
 import CoreGraphics
 import Security
 
-let kVersion = "0.9.69"
+let kVersion = "0.9.70"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）

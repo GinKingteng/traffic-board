@@ -2030,13 +2030,18 @@ if($("#chkUpdateNet")) $("#chkUpdateNet").onchange = e => {
 };
 if($("#langSel")) $("#langSel").onchange = e => {
   const v = e.target.value || "system";
+  // 先按用户选择立即切换界面，避免桥回包慢/回包语言字段异常时界面不动
+  const immediate = (v === "system") ? LANG : v;
+  if(I18N[immediate]) applyLanguage(immediate);
   tbCall("setLanguage", {language: v}).then(r => {
     if(!r || !r.ok){
       toast((r && r.msg) || t("lang.setFail"), true);
       loadAppSettings();
       return;
     }
-    applyLanguage(r.language || LANG);
+    const pref = r.preference || v;
+    const next = pref === "system" ? (r.language || LANG) : pref;
+    if(I18N[next]) applyLanguage(next);
     loadAppSettings();
   }).catch(() => {
     toast(t("lang.setFail"), true);
