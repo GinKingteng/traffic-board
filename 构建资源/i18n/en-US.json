@@ -806,5 +806,11 @@
     "update.noRelease": "The website manifest has no release information for Liuguang Shizhang",
     "update.noVersion": "The website manifest is missing a version number",
     "window.title": "Liuguang Shizhang"
-  }
+  },
+  "cs.loading": "Keep running with lid closed: reading…",
+  "cs.on": "Keep running with lid closed: On",
+  "cs.off": "Keep running with lid closed: Off",
+  "cs.toastOn": "Keep running with lid closed enabled (admin password required)",
+  "cs.toastOff": "Keep running with lid closed disabled",
+  "cs.fail": "Could not change the setting (admin prompt cancelled?)"
 }

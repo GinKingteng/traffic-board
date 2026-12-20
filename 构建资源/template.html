@@ -818,6 +818,7 @@ body.noscroll{overflow:hidden}
       <div class="quick" style="margin-top:10px">
         <button class="sbtn" id="btnToggleShare" data-i18n="k0050">文件互传：读取中</button>
         <button class="sbtn" id="btnToggleAuto" data-i18n="k0051">开机自启：读取中</button>
+        <button class="sbtn" id="btnClamshell" data-i18n="cs.loading">合盖继续运行：读取中</button>
         <button class="sbtn quit" id="btnQuit" data-i18n="k0052">退出流光拾账（停止记录）</button>
       </div>
     </section>
@@ -1936,8 +1937,9 @@ function renderShare(r){
     '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
-let appAutoOn = false, appShareOn = false;
+let appAutoOn = false, appShareOn = false, clamshellOn = false;
 let updatePrefOn = true;
+function clamshellText(on){ return t(on ? "cs.on" : "cs.off"); }
 function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
 function appShareText(on){ return t("k0275") + (on ? t("k0276") : t("k0277")); }
 function renderUpdateResult(html){
@@ -1954,6 +1956,7 @@ function renderAppSettings(r, s, auto){
   $("#btnToggleShare").textContent = typeof s.running === "boolean"
     ? appShareText(s.running) : t("k0278");
   if(typeof s.running === "boolean") appShareOn = s.running;
+  if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(clamshellOn);
 }
 function loadAppSettings(){
   Promise.all([
@@ -1973,7 +1976,30 @@ function loadAppSettings(){
       $("#langSel").value = a[4].preference;
     }
   }).catch(() => {});
+  tbCall("getClamshellPref", {}).then(r => {
+    if(r && typeof r.enabled === "boolean"){
+      clamshellOn = !!r.enabled;
+      if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(clamshellOn);
+    } else if($("#btnClamshell")) {
+      $("#btnClamshell").textContent = clamshellText(false);
+    }
+  }).catch(() => { if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(false); });
 }
+if($("#btnClamshell")) $("#btnClamshell").onclick = () => {
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  const btn = $("#btnClamshell");
+  btn.disabled = true;
+  tbCall("setClamshellPref", {enabled: !clamshellOn}).then(r => {
+    btn.disabled = false;
+    if(!r || !r.ok){ toast((r && r.msg) || t("cs.fail"), true); return; }
+    clamshellOn = !!r.enabled;
+    btn.textContent = clamshellText(clamshellOn);
+    toast(t(clamshellOn ? "cs.toastOn" : "cs.toastOff"));
+  }).catch(() => {
+    btn.disabled = false;
+    toast(t("cs.fail"), true);
+  });
+};
 $("#btnCheckUpdate").onclick = () => {
   if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
   renderUpdateResult(t("k0280"));

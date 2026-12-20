@@ -6,7 +6,7 @@ import ImageIO
 import CoreGraphics
 import Security
 
-let kVersion = "0.9.70"
+let kVersion = "0.9.71"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -736,7 +736,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "exportCsv", "checkUpdate", "getAppAutostart",
         "getUpdatePref", "setUpdatePref",
         // 0.10.0：语言切换与匿名使用统计开关
-        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref"
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref",
+        // 0.9.71：合盖继续运行（pmset disablesleep）
+        "getClamshellPref", "setClamshellPref"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
@@ -748,7 +750,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // Python 后不在其白名单里，返回 ok:false，前端只挂 catch 就静默无反应）
         "openOfficialSite", "openUpdateSite", "exportCsv",
         "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate",
-        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref"
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref",
+        "getClamshellPref", "setClamshellPref"
     ]
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -1042,6 +1045,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "setLanguage":     return setLanguage(payload)
         case "getUsagePref":    return jsonReply(["ok": true, "enabled": usage?.isEnabled() ?? UsageStats.prefEnabled(kPrefs)])
         case "setUsagePref":    return setUsagePref(payload)
+        case "getClamshellPref": return jsonReply(["ok": true, "enabled": clamshellKeepAwake()])
+        case "setClamshellPref": return setClamshellPref(payload)
         default:                 return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
         }
     }
@@ -1078,6 +1083,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         applyLanguageToNativeUI()
         return jsonReply(["ok": true, "language": currentLanguage(), "preference": pref,
                           "system": systemLanguage()])
+    }
+
+    private func clamshellKeepAwake() -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        p.arguments = ["-g"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do { try p.run() } catch { return false }
+        p.waitUntilExit()
+        let txt = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return txt.split(separator: "\n").contains { $0.contains("SleepDisabled") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("1") }
+    }
+
+    private func setClamshellPref(_ payload: [String: Any]) -> String {
+        let enabled: Bool
+        if let b = payload["enabled"] as? Bool { enabled = b }
+        else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
+        else { return jsonReply(["ok": false, "msg": tr("cs.fail")]) }
+        let script = NSAppleScript(source: "do shell script \"/usr/bin/pmset -a disablesleep \(enabled ? 1 : 0)\" with administrator privileges")
+        var errInfo: NSDictionary?
+        _ = script?.executeAndReturnError(&errInfo)
+        let actual = clamshellKeepAwake()
+        if actual != enabled {
+            return jsonReply(["ok": false, "enabled": actual, "msg": tr("cs.fail")])
+        }
+        return jsonReply(["ok": true, "enabled": actual])
     }
 
     private func setUsagePref(_ payload: [String: Any]) -> String {
