@@ -938,7 +938,7 @@ body.noscroll{overflow:hidden}
             <div class="set-row">
               <div class="set-row-main">
                 <div class="set-row-title" data-i18n="cs.title">合盖继续运行</div>
-                <div class="set-row-desc" data-i18n="cs.desc">合上盖子后继续运行并记录流量；开启时需要管理员授权。</div>
+                <div class="set-row-desc" data-i18n="cs.desc">开启后，合上盖子 Mac 也不睡：AI 任务、下载、渲染等所有应用都能继续跑完。会持续耗电，建议插电时开启；关闭后恢复系统默认的合盖睡眠。需要管理员授权。</div>
               </div>
               <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria-label="cs.title">
                 <span class="toggle-knob"></span>
@@ -2207,15 +2207,20 @@ function loadAppSettings(){
   tbCall("getClamshellPref", {}).then(r => clamshellRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
     .catch(() => clamshellRender(false));
 }
-if($("#btnClamshell")) $("#btnClamshell").onclick = () => {
+if($("#btnClamshell")) $("#btnClamshell").onclick = async () => {
   if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  const next = !clamshellOn;
   const btn = $("#btnClamshell");
+  if(next){
+    const ok = await askConfirm(t("cs.confirmMsg"), { title: t("cs.confirmTitle"), okText: t("cs.confirmOk") });
+    if(!ok) return;
+  }
   btn.disabled = true;
-  tbCall("setClamshellPref", {enabled: !clamshellOn}).then(r => {
+  tbCall("setClamshellPref", {enabled: next}).then(r => {
     btn.disabled = false;
     if(!r || !r.ok){ toast((r && r.msg) || t("cs.fail"), true); return; }
     clamshellRender(r.enabled);
-    toast(t(clamshellOn ? "cs.toastOn" : "cs.toastOff"));
+    toast(t(r.enabled ? "cs.toastOn" : "cs.toastOff"));
   }).catch(() => {
     btn.disabled = false;
     toast(t("cs.fail"), true);
