@@ -460,7 +460,13 @@
     "state.using": "在用",
     "update.colon": "：",
     "update.notes": "更新说明",
-    "update.notesShort": "说明："
+    "update.notesShort": "说明：",
+    "cs.loading": "合盖继续运行：读取中",
+    "cs.on": "合盖继续运行：已开启",
+    "cs.off": "合盖继续运行：未开启",
+    "cs.toastOn": "已开启合盖继续运行（需要管理员密码）",
+    "cs.toastOff": "已关闭合盖继续运行",
+    "cs.fail": "没有改成功，可能已取消管理员密码"
   },
   "swift": {
     "about.appName": "流光拾账",
@@ -531,11 +537,5 @@
     "update.noRelease": "官网清单里没有流光拾账的发布信息",
     "update.noVersion": "官网清单缺少版本号",
     "window.title": "流光拾账"
-  },
-  "cs.loading": "合盖继续运行：读取中",
-  "cs.on": "合盖继续运行：已开启",
-  "cs.off": "合盖继续运行：未开启",
-  "cs.toastOn": "已开启合盖继续运行（需要管理员密码）",
-  "cs.toastOff": "已关闭合盖继续运行",
-  "cs.fail": "没有改成功，可能已取消管理员密码"
+  }
 }
