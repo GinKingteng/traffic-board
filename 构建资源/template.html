@@ -1148,6 +1148,7 @@ function applyLanguage(lang){
   if(lang && I18N[lang]) LANG = lang;
   try{ window.__LIUGUANG_LANG__ = LANG; }catch(e){}
   applyStaticLanguage();
+  try{ renderStamp(); }catch(e){}
   if(typeof renderAll !== "function") return;
   try{ renderAll(); }catch(e){}
   try{ loadProcesses(); }catch(e){}
@@ -1578,13 +1579,16 @@ function exportCsv(){
 
 // 0.9.64：页面放旧了就别再写「最后更新」装最新。把停住的时间摆出来，
 // 同时让原生立刻补一次采样，而不是等下一次整点重载。
-if(DATA_STALE){
-  $("#stamp").textContent = t("k0192") + DATA.generated + t("k0193");
-  $("#stamp").classList.add("warn");
-}else{
-  $("#stamp").textContent = t("k0194") + ((DATA.runtime && DATA.runtime.version) || "0.9") +
-    t("k0195") + DATA.generated;
+function renderStamp(){
+  if(DATA_STALE){
+    $("#stamp").textContent = t("k0192") + DATA.generated + t("k0193");
+    $("#stamp").classList.add("warn");
+  }else{
+    $("#stamp").textContent = t("k0194") + ((DATA.runtime && DATA.runtime.version) || "0.9") +
+      t("k0195") + DATA.generated;
+  }
 }
+renderStamp();
 $("#seg").onclick = e => {
   const b = e.target.closest("button"); if(!b) return;
   range = Number(b.dataset.r);
