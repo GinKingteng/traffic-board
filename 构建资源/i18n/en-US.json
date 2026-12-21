@@ -746,6 +746,8 @@
     "cs.desc": "Keep running and recording traffic after closing the lid; enabling requires administrator authorization.",
     "cs.stateOn": "On",
     "cs.stateOff": "Off",
+    "set.open": "Settings",
+    "set.back": "Back",
     "set.title": "Settings",
     "set.subtitle": "Changes are saved automatically and take effect immediately.",
     "set.section.general": "General",

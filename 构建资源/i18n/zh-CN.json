@@ -471,6 +471,8 @@
     "cs.desc": "合上盖子后继续运行并记录流量；开启时需要管理员授权。",
     "cs.stateOn": "已开启",
     "cs.stateOff": "未开启",
+    "set.open": "设置",
+    "set.back": "返回",
     "set.title": "设置",
     "set.subtitle": "更改会自动保存并立即生效。",
     "set.section.general": "通用",

@@ -36,7 +36,16 @@ body{
   display:grid;place-items:center;flex:none}
 .brand h1{font-size:23px;font-weight:700;letter-spacing:.5px}
 .brand p{font-size:14px;opacity:.86;margin-top:4px;letter-spacing:.3px}
-.top-right{text-align:right;position:relative;z-index:1}
+.top-right{display:flex;align-items:center;justify-content:flex-end;gap:14px;position:relative;z-index:1;min-width:0}
+.top-status{text-align:right;min-width:0}
+/* 0.9.75：右上角设置齿轮——36×36 icon button，全应用唯一的设置入口 */
+.icon-btn{width:36px;height:36px;flex:0 0 36px;display:inline-flex;align-items:center;justify-content:center;
+  border:0;border-radius:11px;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;padding:0;
+  transition:background .16s,transform .12s;position:relative;z-index:2}
+.icon-btn:hover{background:rgba(255,255,255,.3)}
+.icon-btn:active{transform:scale(.94);background:rgba(255,255,255,.36)}
+.icon-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.icon-btn svg{display:block;pointer-events:none}
 .live{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.18);
   padding:7px 13px;border-radius:20px;font-size:13.5px;font-weight:600}
 .live i{width:7px;height:7px;border-radius:50%;background:#8affc1;
@@ -402,30 +411,42 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .setrow-txt{min-width:0;flex:1}
 .setrow-title{font-size:14.5px;font-weight:600;color:var(--ink2)}
 .setrow .desc{margin-top:4px}
-.toggle{position:relative;width:46px;height:26px;flex:0 0 46px;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;cursor:pointer;padding:0;transition:background .16s,border-color .16s}
-.toggle .toggle-knob{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.toggle{position:relative;width:40px;height:22px;flex:0 0 40px;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;cursor:pointer;padding:0;transition:background .16s,border-color .16s}
+.toggle .toggle-knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
 .toggle.on{background:var(--blue);border-color:var(--blue)}
-.toggle.on .toggle-knob{transform:translateX(20px)}
+.toggle.on .toggle-knob{transform:translateX(18px)}
 .toggle:disabled{opacity:.55;cursor:default}
 /* 0.9.74：设置页重做——分组卡片、行式设置、右侧控件 */
-.settings-page{max-width:1040px;margin:0 auto}
-.settings-head{margin:4px 2px 18px}
+/* 0.9.75：设置改为独立页面（右上角齿轮进入），宽度/内边距/控件按《青藤坊应用交互设计规范》统一 */
+.settings-page{max-width:1000px;margin:0 auto;padding:24px}
+.settings-head{display:flex;align-items:flex-start;gap:14px;margin:0 2px 18px}
+.settings-back{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;margin-top:1px;flex:none;
+  border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13.5px;font-weight:600;
+  border-radius:10px;cursor:pointer;box-shadow:var(--shadow);transition:.16s;white-space:nowrap}
+.settings-back:hover{border-color:var(--blue);color:var(--blue)}
+.settings-back:active{transform:scale(.98)}
+.settings-back:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.settings-back-arrow{font-size:15px;line-height:1;font-weight:600}
+.settings-head-text{min-width:0}
 .settings-head h1{font-size:24px;font-weight:700;letter-spacing:-.2px;color:var(--ink)}
 .settings-head p{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.6}
-.settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.settings-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+@media (min-width:1100px){
+  .settings-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
 .settings-col{display:flex;flex-direction:column;gap:12px;min-width:0}
-.set-group-label{font-size:12.5px;font-weight:650;color:var(--muted);letter-spacing:.3px;margin:8px 4px -2px}
+.set-group-label{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.3px;margin:8px 4px -2px}
 .set-group-label:first-child{margin-top:0}
-.set-card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
-.set-row{display:flex;align-items:center;gap:16px;padding:15px 18px;border-bottom:1px solid var(--line)}
+.set-card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+.set-row{display:flex;align-items:center;gap:16px;padding:15px 18px;min-height:56px;border-bottom:1px solid var(--line)}
 .set-row:last-child{border-bottom:0}
 .set-row-top{align-items:flex-start}
 .set-row-main{flex:1;min-width:0}
-.set-row-title{font-size:14.5px;font-weight:600;color:var(--ink);line-height:1.45}
-.set-row-desc{font-size:12.5px;line-height:1.65;color:var(--muted);margin-top:4px}
-.set-select{border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:500;border-radius:10px;padding:8px 28px 8px 11px;outline:none;cursor:pointer;max-width:230px}
+.set-row-title{font-size:14px;font-weight:600;color:var(--ink);line-height:1.45}
+.set-row-desc{font-size:12px;line-height:1.65;color:var(--muted);margin-top:4px}
+.set-select{border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:500;border-radius:10px;height:34px;padding:0 28px 0 11px;outline:none;cursor:pointer;max-width:230px}
 .set-select:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
-.set-btn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13px;font-weight:600;padding:8px 12px;border-radius:10px;cursor:pointer;white-space:nowrap;transition:.16s}
+.set-btn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13px;font-weight:600;height:32px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;cursor:pointer;white-space:nowrap;transition:.16s}
 .set-btn:hover{border-color:var(--blue);color:var(--blue)}
 .set-btn:active{transform:scale(.98)}
 .set-btn.danger{background:#fff5f5;border-color:#e4b2b2;color:#b23b3b}
@@ -436,15 +457,14 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .set-result .sbtn{margin-top:7px;padding:6px 11px;font-size:12.5px;border-radius:8px}
 .set-danger{border-color:#f0d6d6}
 .set-danger .set-row-title{color:#8d2d2d}
-.set-switch{position:relative;width:46px;height:26px;flex:0 0 46px;display:inline-block;cursor:pointer}
+.set-switch{position:relative;width:40px;height:22px;flex:0 0 40px;display:inline-block;cursor:pointer}
 .set-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
 .set-switch-track{position:absolute;inset:0;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;transition:background .16s,border-color .16s}
-.set-switch-track:after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.set-switch-track:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
 .set-switch input:checked + .set-switch-track{background:var(--blue);border-color:var(--blue)}
-.set-switch input:checked + .set-switch-track:after{transform:translateX(20px)}
+.set-switch input:checked + .set-switch-track:after{transform:translateX(18px)}
 .set-switch input:focus-visible + .set-switch-track{box-shadow:0 0 0 3px var(--blue-soft)}
 @media (max-width:900px){
-  .settings-grid{grid-template-columns:minmax(0,1fr)}
   .set-row{flex-wrap:wrap}
   .set-select{max-width:100%}
 }
@@ -700,8 +720,13 @@ body.noscroll{overflow:hidden}
       </div>
     </div>
     <div class="top-right">
-      <span class="live"><i></i> <span data-i18n="k0003">正在记录</span></span>
-      <span class="stamp" id="stamp"></span>
+      <div class="top-status">
+        <span class="live"><i></i> <span data-i18n="k0003">正在记录</span></span>
+        <span class="stamp" id="stamp"></span>
+      </div>
+      <button class="icon-btn" id="btnSettings" type="button" title="设置" aria-label="设置" data-i18n-title="set.open" data-i18n-aria-label="set.open">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -712,7 +737,6 @@ body.noscroll{overflow:hidden}
       <button class="tab on" data-tab="traffic" data-i18n="k0004">看板</button>
       <button class="tab" data-tab="resident" data-i18n="k0005">软件监控</button>
       <button class="tab" data-tab="files" data-i18n="k0006">文件互传</button>
-      <button class="tab" data-tab="process" data-i18n="k0007">设置</button>
     </div>
   </div>
 
@@ -852,14 +876,14 @@ body.noscroll{overflow:hidden}
     </div>
   </div>
 
-  <div id="tabProcess" style="display:none">
-    <div class="settings-page">
-      <div class="settings-head">
-        <div>
-          <h1 data-i18n="set.title">设置</h1>
-          <p data-i18n="set.subtitle">更改会自动保存并立即生效。</p>
-        </div>
+  <div id="settingsPage" class="settings-page" style="display:none">
+    <div class="settings-head">
+      <button class="settings-back" id="btnSettingsBack" type="button"><span class="settings-back-arrow" aria-hidden="true">←</span><span data-i18n="set.back">返回</span></button>
+      <div class="settings-head-text">
+        <h1 data-i18n="set.title">设置</h1>
+        <p data-i18n="set.subtitle">更改会自动保存并立即生效。</p>
       </div>
+    </div>
       <div class="settings-grid">
         <div class="settings-col">
           <div class="set-group-label" data-i18n="set.section.general">通用</div>
@@ -988,7 +1012,6 @@ body.noscroll{overflow:hidden}
           </section>
         </div>
       </div>
-    </div>
   </div>
 
   <div id="tabFiles" style="display:none">
@@ -1893,19 +1916,77 @@ function restoreResScroll(done){
 $("#tabResident").addEventListener("scroll", saveResScroll, {passive:true});
 ["wheel", "touchstart", "keydown"].forEach(ev =>
   $("#tabResident").addEventListener(ev, () => { resRestorePending = false; }, {passive:true}));
+/* 0.9.75：设置是主区域里的独立页面，不再是顶层 Tab。
+   入口只有顶栏右上角的齿轮；返回（按钮 / Esc）回到进入设置前的那一页，
+   期间不刷新、不重建原页面，日期 / 应用 / 筛选 / 滚动位置都还在。 */
+let currentTab = "traffic";
+let settingsReturn = "traffic";
+let settingsScroll = null;
+function settingsOpen(){
+  const p = $("#settingsPage");
+  return !!p && p.style.display !== "none";
+}
+function openSettings(){
+  if(settingsOpen()) return;   // 已在设置页：再点齿轮不重复打开、不覆盖返回目标
+  const back = ["traffic","resident","files"].indexOf(currentTab) >= 0 ? currentTab : "traffic";
+  settingsReturn = back;
+  settingsScroll = { win: (window.pageYOffset || document.documentElement.scrollTop || 0),
+                     resident: $("#tabResident").scrollTop };
+  resRestorePending = false;
+  $("#tabTraffic").style.display  = "none";
+  $("#tabResident").style.display = "none";
+  $("#tabFiles").style.display    = "none";
+  const tb = document.querySelector(".tabbar"); if(tb) tb.style.display = "none";
+  $("#settingsPage").style.display = "";
+  document.querySelectorAll(".tab").forEach(b => b.classList.remove("on"));
+  document.body.classList.remove("noscroll");
+  try{ localStorage.setItem("tbSettingsReturn", back); }catch(e){}
+  // "process" 只作为原生侧「当前在设置页」的页面标识，用来在重载时恢复设置页；它不在顶层 Tab 里
+  try{ tbCall("setCurrentTab", {tab:"process"}).catch(() => {}); }catch(e){}
+  try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){ try{ window.scrollTo(0, 0); }catch(e2){} }
+  loadProcesses();
+  loadAppSettings();
+}
+function closeSettings(){
+  if(!settingsOpen()) return;
+  const back = ["traffic","resident","files"].indexOf(settingsReturn) >= 0 ? settingsReturn : "traffic";
+  const st = settingsScroll;
+  settingsScroll = null;
+  setTab(back);
+  if(st){
+    const apply = () => {
+      if(back === "resident"){ const el = $("#tabResident"); if(el) el.scrollTop = st.resident; }
+      else { try{ window.scrollTo(0, st.win); }catch(e){} }
+    };
+    apply();
+    // 软件监控页的 fitResident 在 30ms 后重设 maxHeight，等它之后再放回滚动位置
+    if(back === "resident") setTimeout(apply, 50);
+  }
+}
+$("#btnSettings").onclick = openSettings;
+$("#btnSettingsBack").onclick = closeSettings;
+document.addEventListener("keydown", e => {
+  if(e.key !== "Escape" && e.key !== "Esc") return;
+  if(!settingsOpen()) return;
+  const cf = $("#confirmBox");
+  if(cf && cf.style.display !== "none") return;   // 确认框开着时 Esc 不关设置页
+  e.preventDefault();
+  closeSettings();
+});
 function setTab(which){
-  if(["traffic","resident","process","files"].indexOf(which) < 0) which = "traffic";
+  if(["traffic","resident","files"].indexOf(which) < 0) which = "traffic";
+  currentTab = which;
   $("#tabTraffic").style.display  = which === "traffic"  ? "" : "none";
   $("#tabResident").style.display = which === "resident" ? "" : "none";
-  $("#tabProcess").style.display  = which === "process"  ? "" : "none";
   $("#tabFiles").style.display    = which === "files"    ? "" : "none";
+  $("#settingsPage").style.display = "none";
+  const tb = document.querySelector(".tabbar"); if(tb) tb.style.display = "";
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === which));
   document.body.classList.toggle("noscroll", which === "resident");
   try{ localStorage.setItem("tbTab", which); }catch(e){}
   // 通知原生记住当前页：自动重载时靠这个把标签带回来（停在软件监控页不重载）
   try{ tbCall("setCurrentTab", {tab:which}).catch(() => {}); }catch(e){}
   if(which === "resident"){ loadProcesses(); loadAutostart(); if(!appsLoaded) loadApps(); setTimeout(fitResident, 30); }
-  if(which === "process"){ loadProcesses(); loadAppSettings(); }
   if(which === "files") loadShare();
   try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){}
 }
@@ -1972,12 +2053,19 @@ setInterval(() => {
 }, 10000);
 // 每次重载都从 URL fragment 恢复上次所在标签；浏览器预览再退回 localStorage。
 setTimeout(() => {
-  const valid = ["traffic","resident","process","files"];
+  const valid = ["traffic","resident","files"];
   let last = "";
   try{ last = (location.hash || "").replace(/^#/, ""); }catch(e){}
-  if(valid.indexOf(last) < 0){
+  if(valid.indexOf(last) < 0 && last !== "process"){
     last = "";
     try{ last = localStorage.getItem("tbTab") || ""; }catch(e){}
+  }
+  // 原生重载带回的 #process 表示「设置页当时开着」：先进返回目标页，再打开设置页
+  const restoreSettings = last === "process";
+  if(restoreSettings){
+    let back = "";
+    try{ back = localStorage.getItem("tbSettingsReturn") || ""; }catch(e){}
+    last = valid.indexOf(back) >= 0 ? back : "traffic";
   }
   const bootTab = valid.indexOf(last) >= 0 ? last : "traffic";
   try{ setTab(bootTab); }catch(e){}
@@ -1988,6 +2076,7 @@ setTimeout(() => {
     steps.forEach((ms, i) =>
       setTimeout(() => restoreResScroll(i === steps.length - 1), ms));
   }
+  if(restoreSettings){ try{ openSettings(); }catch(e){} }
 }, 0);
 /* ---------- v2.6 文件互传 ---------- */
 var shareBusy = false, shareRunning = false;

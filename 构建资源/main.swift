@@ -6,7 +6,7 @@ import ImageIO
 import CoreGraphics
 import Security
 
-let kVersion = "0.9.74"
+let kVersion = "0.9.75"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -630,18 +630,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 // 还会收起展开的自启分组。停留期间只攒一笔、不重载；进程 / 自启 /
                 // 互传本来由网页每 10 秒走消息桥自己刷新，数据不会因此变旧。
                 // 离开这一页后下一次采样立刻补上重载，看板数据照样更新。
+                // 0.9.75：独立设置页（process）同样不自动重载，避免停留时被弹回标签页。
                 if force {
                     self.loadHTML()
                     self.pendingReload = false
                 } else if self.window.isVisible {
                     if self.tickCount % 3 == 0 {
-                        if self.currentTab == "resident" {
+                        if self.currentTab == "resident" || self.currentTab == "process" {
                             self.pendingReload = true
                         } else {
                             self.loadHTML()
                             self.pendingReload = false
                         }
-                    } else if self.pendingReload && self.currentTab != "resident" {
+                    } else if self.pendingReload && self.currentTab != "resident" && self.currentTab != "process" {
                         self.loadHTML()
                         self.pendingReload = false
                     }
@@ -817,7 +818,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return str
     }
 
-    /// 网页切标签时告诉原生当前在哪一页；下次自动重载就带上这个 fragment。
+    /// 网页切标签 / 进出设置页时告诉原生当前在哪一页；下次自动重载就带上这个 fragment。
+    /// process 现在表示独立设置页（不再是顶层 Tab），仅用于重载后恢复。
     /// 只改内存里的一个字符串，不动文件、不动系统设置。
     private func setCurrentTab(_ payload: [String: Any]) -> String {
         if let t = payload["tab"] as? String,
