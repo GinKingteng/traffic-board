@@ -407,6 +407,47 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .toggle.on{background:var(--blue);border-color:var(--blue)}
 .toggle.on .toggle-knob{transform:translateX(20px)}
 .toggle:disabled{opacity:.55;cursor:default}
+/* 0.9.74：设置页重做——分组卡片、行式设置、右侧控件 */
+.settings-page{max-width:1040px;margin:0 auto}
+.settings-head{margin:4px 2px 18px}
+.settings-head h1{font-size:24px;font-weight:700;letter-spacing:-.2px;color:var(--ink)}
+.settings-head p{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.6}
+.settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.settings-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.set-group-label{font-size:12.5px;font-weight:650;color:var(--muted);letter-spacing:.3px;margin:8px 4px -2px}
+.set-group-label:first-child{margin-top:0}
+.set-card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.set-row{display:flex;align-items:center;gap:16px;padding:15px 18px;border-bottom:1px solid var(--line)}
+.set-row:last-child{border-bottom:0}
+.set-row-top{align-items:flex-start}
+.set-row-main{flex:1;min-width:0}
+.set-row-title{font-size:14.5px;font-weight:600;color:var(--ink);line-height:1.45}
+.set-row-desc{font-size:12.5px;line-height:1.65;color:var(--muted);margin-top:4px}
+.set-select{border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:500;border-radius:10px;padding:8px 28px 8px 11px;outline:none;cursor:pointer;max-width:230px}
+.set-select:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.set-btn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13px;font-weight:600;padding:8px 12px;border-radius:10px;cursor:pointer;white-space:nowrap;transition:.16s}
+.set-btn:hover{border-color:var(--blue);color:var(--blue)}
+.set-btn:active{transform:scale(.98)}
+.set-btn.danger{background:#fff5f5;border-color:#e4b2b2;color:#b23b3b}
+.set-btn.danger:hover{background:#ffe9e9;border-color:#d99a9a}
+.set-badge{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:500;color:var(--muted);background:#f1f4fa;border-radius:6px;padding:2px 7px;vertical-align:1px;margin-left:4px}
+.set-result{font-size:12.5px;line-height:1.7;color:var(--ink2);margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.set-result:empty{display:none}
+.set-result .sbtn{margin-top:7px;padding:6px 11px;font-size:12.5px;border-radius:8px}
+.set-danger{border-color:#f0d6d6}
+.set-danger .set-row-title{color:#8d2d2d}
+.set-switch{position:relative;width:46px;height:26px;flex:0 0 46px;display:inline-block;cursor:pointer}
+.set-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
+.set-switch-track{position:absolute;inset:0;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;transition:background .16s,border-color .16s}
+.set-switch-track:after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.set-switch input:checked + .set-switch-track{background:var(--blue);border-color:var(--blue)}
+.set-switch input:checked + .set-switch-track:after{transform:translateX(20px)}
+.set-switch input:focus-visible + .set-switch-track{box-shadow:0 0 0 3px var(--blue-soft)}
+@media (max-width:900px){
+  .settings-grid{grid-template-columns:minmax(0,1fr)}
+  .set-row{flex-wrap:wrap}
+  .set-select{max-width:100%}
+}
 /* 0.9.63：退出是低频危险操作，低调但一眼能认出 */
 .sbtn.quit{background:#fff0f0;color:#b23b3b;border-color:#e4b2b2}
 .sbtn.quit:hover{background:#ffe0e0}
@@ -812,82 +853,142 @@ body.noscroll{overflow:hidden}
   </div>
 
   <div id="tabProcess" style="display:none">
-    <!-- 0.9.63：菜单栏下拉菜单里的内容搬到这里；点图标直接开面板，不再先弹菜单 -->
-    <section class="panel" style="padding:16px 20px">
-      <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0046">本机</h2>
-      </div></div>
-      <div class="quick">
-        <span class="badge" id="appState" data-i18n="k0047">运行中 · 每 20 秒记录</span>
-        <span class="ssum" id="appVer">v—</span>
-      </div>
-      <div class="quick" style="margin-top:10px">
-        <button class="sbtn" id="btnRefreshNow" data-i18n="k0048">立即刷新</button>
-        <button class="sbtn" id="btnOpenData" data-i18n="k0049">打开数据文件夹</button>
-      </div>
-      <div class="quick" style="margin-top:10px">
-        <button class="sbtn" id="btnToggleShare" data-i18n="k0050">文件互传：读取中</button>
-        <button class="sbtn" id="btnToggleAuto" data-i18n="k0051">开机自启：读取中</button>
-        <button class="sbtn quit" id="btnQuit" data-i18n="k0052">退出流光拾账（停止记录）</button>
-      </div>
-    </section>
-
-    <section class="panel" style="padding:16px 20px">
-      <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0053">关于</h2>
-        <div class="desc" data-i18n="k0054">流光拾账 · 剑青藤出品</div>
-      </div></div>
-      <div class="quick">
-        <span class="badge"><span data-i18n="k0055">版本：</span><b id="aboutVersion">—</b></span>
-        <button class="sbtn" id="btnCheckUpdate" data-i18n="k0056">检查更新</button><button class="sbtn" id="btnOfficialSite" data-i18n="k0057">青藤坊官网</button>
-      </div>
-      <div class="desc" style="margin-top:10px" data-i18n="k0058">检查更新在手动点击时联网；应用会发送匿名使用统计，用于了解版本与功能的使用情况。</div>
-      <div class="quick" style="margin-top:10px">
-        <label class="badge" style="cursor:pointer"><input type="checkbox" id="chkUpdateNet"> <span data-i18n="k0059">允许联网检查更新</span></label>
-      </div>
-      <div class="desc" id="updateResult" style="margin-top:10px;white-space:pre-wrap"></div>
-    </section>
-
-    <section class="panel" style="padding:16px 20px">
-      <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="lang.title">语言与隐私</h2>
-      </div></div>
-      <div class="quick">
-        <label class="badge" for="langSel"><span data-i18n="lang.language">界面语言</span></label>
-        <select class="qsel" id="langSel">
-          <option value="system" data-i18n="lang.system">跟随系统</option>
-          <option value="zh-CN" data-i18n="lang.zh">简体中文</option>
-          <option value="en-US" data-i18n="lang.en">English</option>
-        </select>
-      </div>
-      <div class="desc" style="margin-top:10px" data-i18n="lang.hint">切换后立即生效，重启后保持。</div>
-      <div class="desc" style="margin-top:10px" data-i18n="lang.usageDesc">应用会发送匿名使用统计（版本、平台、界面语言、启动与退出时间、使用时长等），用于了解版本与功能的使用情况，帮助改进产品。</div>
-    </section>
-
-    <section class="panel" style="padding:16px 20px">
-      <div class="head"><div>
-        <h2 style="font-size:16px;margin-bottom:10px" data-i18n="k0060">省电与合盖</h2>
-      </div></div>
-      <div class="quick">
-        <span class="badge" id="pwBadge"><span data-i18n="k0061">电源：</span><b>—</b></span>
-        <select class="qsel" id="powerSel" title="温和关后台同步；标准再关合盖长连接；彻底再加低电量模式，可随时恢复" data-i18n-title="k0098">
-          <option value="" data-i18n="k0062">省电档位：未设置</option>
-          <option value="gentle" data-i18n="k0063">省电档位：温和</option>
-          <option value="standard" data-i18n="k0064">省电档位：标准</option>
-          <option value="full" data-i18n="k0065">省电档位：彻底</option>
-          <option value="restore" data-i18n="k0066">恢复改动前设置</option>
-        </select>
-      </div>
-      <div class="setrow">
-        <div class="setrow-txt">
-          <div class="setrow-title" data-i18n="cs.title">合盖继续运行</div>
-          <div class="desc" data-i18n="cs.desc">合上盖子后继续运行并记录流量；开启时需要管理员授权。</div>
+    <div class="settings-page">
+      <div class="settings-head">
+        <div>
+          <h1 data-i18n="set.title">设置</h1>
+          <p data-i18n="set.subtitle">更改会自动保存并立即生效。</p>
         </div>
-        <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria="cs.title">
-          <span class="toggle-knob"></span>
-        </button>
       </div>
-    </section>
+      <div class="settings-grid">
+        <div class="settings-col">
+          <div class="set-group-label" data-i18n="set.section.general">通用</div>
+          <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title"><span id="appState" data-i18n="k0047">运行中 · 每 20 秒记录</span></div>
+                <div class="set-row-desc"><span data-i18n="k0055">版本：</span><span id="appVer">v—</span></div>
+              </div>
+              <button class="set-btn" id="btnRefreshNow" data-i18n="k0048">立即刷新</button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.lang.title">界面语言</div>
+                <div class="set-row-desc" data-i18n="lang.hint">切换后立即生效，重启后保持。</div>
+              </div>
+              <select class="set-select" id="langSel" aria-label="界面语言" data-i18n-aria-label="set.lang.title">
+                <option value="system" data-i18n="lang.system">跟随系统</option>
+                <option value="zh-CN" data-i18n="lang.zh">简体中文</option>
+                <option value="en-US" data-i18n="lang.en">English</option>
+              </select>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.autostart.title">开机自动启动</div>
+                <div class="set-row-desc" data-i18n="set.autostart.desc">登录 Mac 后自动开始记录流量；关闭后仍可手动打开应用。</div>
+              </div>
+              <button class="toggle" id="btnToggleAuto" type="button" role="switch" aria-checked="false" aria-label="开机自动启动">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.data.title">数据与备份</div>
+                <div class="set-row-desc" data-i18n="set.data.desc">查看或备份本机流量记录、设置与文件互传数据。</div>
+              </div>
+              <button class="set-btn" id="btnOpenData" data-i18n="k0049">打开数据文件夹</button>
+            </div>
+          </section>
+
+          <div class="set-group-label" data-i18n="set.section.features">功能</div>
+          <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.share.title">文件互传</div>
+                <div class="set-row-desc" data-i18n="k0067">同一 WiFi，手机扫码直接传</div>
+              </div>
+              <button class="toggle" id="btnToggleShare" type="button" role="switch" aria-checked="false" aria-label="文件互传">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="cs.title">合盖继续运行</div>
+                <div class="set-row-desc" data-i18n="cs.desc">合上盖子后继续运行并记录流量；开启时需要管理员授权。</div>
+              </div>
+              <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria-label="cs.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-col">
+          <div class="set-group-label" data-i18n="set.section.power">电源与更新</div>
+          <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title"><span data-i18n="set.power.title">省电模式</span> <span class="set-badge" id="pwBadge"><span data-i18n="k0061">电源：</span><b>—</b></span></div>
+                <div class="set-row-desc" data-i18n="k0098">温和关后台同步；标准再关合盖长连接；彻底再加低电量模式，可随时恢复</div>
+              </div>
+              <select class="set-select" id="powerSel" data-i18n-title="k0098" data-i18n-aria-label="set.power.title">
+                <option value="" data-i18n="k0062">省电档位：未设置</option>
+                <option value="gentle" data-i18n="k0063">省电档位：温和</option>
+                <option value="standard" data-i18n="k0064">省电档位：标准</option>
+                <option value="full" data-i18n="k0065">省电档位：彻底</option>
+                <option value="restore" data-i18n="k0066">恢复改动前设置</option>
+              </select>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="k0059">允许联网检查更新</div>
+                <div class="set-row-desc" data-i18n="set.update.desc">关闭后不会联网检查更新；不影响文件互传与匿名使用统计。</div>
+              </div>
+              <label class="set-switch">
+                <input type="checkbox" id="chkUpdateNet" aria-label="允许联网检查更新" data-i18n-aria-label="k0059">
+                <span class="set-switch-track"></span>
+              </label>
+            </div>
+            <div class="set-row set-row-top">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.update.checkTitle">检查新版本</div>
+                <div class="set-row-desc" data-i18n="k0058">检查更新在手动点击时联网；应用会发送匿名使用统计，用于了解版本与功能的使用情况。</div>
+                <div class="set-result" id="updateResult"></div>
+              </div>
+              <button class="set-btn" id="btnCheckUpdate" data-i18n="k0056">检查更新</button>
+            </div>
+          </section>
+
+          <div class="set-group-label" data-i18n="set.section.about">关于</div>
+          <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="k0054">流光拾账 · 剑青藤出品</div>
+                <div class="set-row-desc"><span data-i18n="k0055">版本：</span><span id="aboutVersion">—</span></div>
+              </div>
+              <button class="set-btn" id="btnOfficialSite" data-i18n="k0057">青藤坊官网</button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.privacy.title">隐私与使用统计</div>
+                <div class="set-row-desc" data-i18n="lang.usageDesc">应用会发送匿名使用统计（版本、平台、界面语言、启动与退出时间、使用时长等），用于了解版本与功能的使用情况，帮助改进产品。</div>
+              </div>
+            </div>
+          </section>
+
+          <div class="set-group-label" data-i18n="set.section.danger">退出</div>
+          <section class="set-card set-danger">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.quit.title">退出并停止记录</div>
+                <div class="set-row-desc" data-i18n="k0301">退出流光拾账会停止记录。关掉窗口不算退出，只有这里才真正退出。</div>
+              </div>
+              <button class="set-btn danger" id="btnQuit" data-i18n="k0052">退出流光拾账（停止记录）</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="tabFiles" style="display:none">
@@ -1968,6 +2069,17 @@ function clamshellRender(on){
 }
 function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
 function appShareText(on){ return t("k0275") + (on ? t("k0276") : t("k0277")); }
+function setToggleButton(btn, on, titleKey){
+  if(!btn) return;
+  btn.classList.toggle("on", !!on);
+  btn.setAttribute("aria-checked", String(!!on));
+  const label = t(titleKey) + " · " + t(on ? "set.state.on" : "set.state.off");
+  btn.title = label; btn.setAttribute("aria-label", label);
+}
+function renderAppSwitches(){
+  setToggleButton($("#btnToggleAuto"), appAutoOn, "set.autostart.title");
+  setToggleButton($("#btnToggleShare"), appShareOn, "set.share.title");
+}
 function renderUpdateResult(html){
   const el = $("#updateResult");
   if(el) el.innerHTML = html || "";
@@ -1978,10 +2090,11 @@ function renderAppSettings(r, s, auto){
   if($("#appVer")) $("#appVer").textContent = "v" + (ver || "—");
   if($("#aboutVersion")) $("#aboutVersion").textContent = ver || "—";
   appAutoOn = (auto && typeof auto.on === "boolean") ? !!auto.on : !!(r.launchd || r.plistExists);
-  $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
-  $("#btnToggleShare").textContent = typeof s.running === "boolean"
-    ? appShareText(s.running) : t("k0278");
-  if(typeof s.running === "boolean") appShareOn = s.running;
+  const knownShare = typeof s.running === "boolean";
+  if(knownShare) appShareOn = s.running;
+  const shareBtn = $("#btnToggleShare");
+  if(shareBtn) shareBtn.disabled = !knownShare;
+  renderAppSwitches();
   clamshellRender(clamshellOn);
 }
 function loadAppSettings(){
@@ -2106,12 +2219,12 @@ $("#btnToggleAuto").onclick = () => {
       toast((r && r.msg) || t("k0296"), true);
       if(r && typeof r.on === "boolean"){
         appAutoOn = !!r.on;
-        $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
+        renderAppSwitches();
       }
       return;
     }
     appAutoOn = !!r.on;
-    $("#btnToggleAuto").textContent = appAutoText(appAutoOn);
+    renderAppSwitches();
     toast(r.msg || (appAutoOn ? t("k0297") : t("k0298")));
   }).catch(() => toast(t("k0279"), true));
 };
@@ -2119,7 +2232,7 @@ $("#btnToggleShare").onclick = () => {
   tbCall(appShareOn ? "fileShareStop" : "fileShareStart", {}).then(r => {
     if(!r || !r.ok){ toast((r && r.msg) || t("k0296"), true); return; }
     appShareOn = !appShareOn;
-    $("#btnToggleShare").textContent = appShareText(appShareOn);
+    renderAppSwitches();
     toast(appShareOn ? t("k0299") : t("k0300"));
     loadShare();
   }).catch(() => toast(t("k0279"), true));
