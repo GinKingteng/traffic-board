@@ -397,6 +397,16 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .slink:hover{background:#dbe5ff}
 .slink.rm{background:#fff0f0;color:#b23b3b}
 .slink.rm:hover{background:#ffe0e0}
+/* 设置页：带说明的开关行 */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 0;margin-top:10px;border-top:1px solid var(--line)}
+.setrow-txt{min-width:0;flex:1}
+.setrow-title{font-size:14.5px;font-weight:600;color:var(--ink2)}
+.setrow .desc{margin-top:4px}
+.toggle{position:relative;width:46px;height:26px;flex:0 0 46px;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;cursor:pointer;padding:0;transition:background .16s,border-color .16s}
+.toggle .toggle-knob{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.toggle.on{background:var(--blue);border-color:var(--blue)}
+.toggle.on .toggle-knob{transform:translateX(20px)}
+.toggle:disabled{opacity:.55;cursor:default}
 /* 0.9.63：退出是低频危险操作，低调但一眼能认出 */
 .sbtn.quit{background:#fff0f0;color:#b23b3b;border-color:#e4b2b2}
 .sbtn.quit:hover{background:#ffe0e0}
@@ -818,7 +828,6 @@ body.noscroll{overflow:hidden}
       <div class="quick" style="margin-top:10px">
         <button class="sbtn" id="btnToggleShare" data-i18n="k0050">文件互传：读取中</button>
         <button class="sbtn" id="btnToggleAuto" data-i18n="k0051">开机自启：读取中</button>
-        <button class="sbtn" id="btnClamshell" data-i18n="cs.loading">合盖继续运行：读取中</button>
         <button class="sbtn quit" id="btnQuit" data-i18n="k0052">退出流光拾账（停止记录）</button>
       </div>
     </section>
@@ -868,6 +877,15 @@ body.noscroll{overflow:hidden}
           <option value="full" data-i18n="k0065">省电档位：彻底</option>
           <option value="restore" data-i18n="k0066">恢复改动前设置</option>
         </select>
+      </div>
+      <div class="setrow">
+        <div class="setrow-txt">
+          <div class="setrow-title" data-i18n="cs.title">合盖继续运行</div>
+          <div class="desc" data-i18n="cs.desc">合上盖子后继续运行并记录流量；开启时需要管理员授权。</div>
+        </div>
+        <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria="cs.title">
+          <span class="toggle-knob"></span>
+        </button>
       </div>
     </section>
   </div>
@@ -1939,7 +1957,15 @@ function renderShare(r){
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, appShareOn = false, clamshellOn = false;
 let updatePrefOn = true;
-function clamshellText(on){ return t(on ? "cs.on" : "cs.off"); }
+function clamshellRender(on){
+  clamshellOn = !!on;
+  const b = $("#btnClamshell");
+  if(!b) return;
+  b.classList.toggle("on", clamshellOn);
+  b.setAttribute("aria-checked", String(clamshellOn));
+  const label = t("cs.title") + "：" + t(clamshellOn ? "cs.stateOn" : "cs.stateOff");
+  b.title = label; b.setAttribute("aria-label", label);
+}
 function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
 function appShareText(on){ return t("k0275") + (on ? t("k0276") : t("k0277")); }
 function renderUpdateResult(html){
@@ -1956,7 +1982,7 @@ function renderAppSettings(r, s, auto){
   $("#btnToggleShare").textContent = typeof s.running === "boolean"
     ? appShareText(s.running) : t("k0278");
   if(typeof s.running === "boolean") appShareOn = s.running;
-  if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(clamshellOn);
+  clamshellRender(clamshellOn);
 }
 function loadAppSettings(){
   Promise.all([
@@ -1976,14 +2002,8 @@ function loadAppSettings(){
       $("#langSel").value = a[4].preference;
     }
   }).catch(() => {});
-  tbCall("getClamshellPref", {}).then(r => {
-    if(r && typeof r.enabled === "boolean"){
-      clamshellOn = !!r.enabled;
-      if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(clamshellOn);
-    } else if($("#btnClamshell")) {
-      $("#btnClamshell").textContent = clamshellText(false);
-    }
-  }).catch(() => { if($("#btnClamshell")) $("#btnClamshell").textContent = clamshellText(false); });
+  tbCall("getClamshellPref", {}).then(r => clamshellRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
+    .catch(() => clamshellRender(false));
 }
 if($("#btnClamshell")) $("#btnClamshell").onclick = () => {
   if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
@@ -1992,8 +2012,7 @@ if($("#btnClamshell")) $("#btnClamshell").onclick = () => {
   tbCall("setClamshellPref", {enabled: !clamshellOn}).then(r => {
     btn.disabled = false;
     if(!r || !r.ok){ toast((r && r.msg) || t("cs.fail"), true); return; }
-    clamshellOn = !!r.enabled;
-    btn.textContent = clamshellText(clamshellOn);
+    clamshellRender(r.enabled);
     toast(t(clamshellOn ? "cs.toastOn" : "cs.toastOff"));
   }).catch(() => {
     btn.disabled = false;

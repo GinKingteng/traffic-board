@@ -741,7 +741,11 @@
     "cs.off": "Keep running with lid closed: Off",
     "cs.toastOn": "Keep running with lid closed enabled (admin password required)",
     "cs.toastOff": "Keep running with lid closed disabled",
-    "cs.fail": "Could not change the setting (admin prompt cancelled?)"
+    "cs.fail": "Could not change the setting (admin prompt cancelled?)",
+    "cs.title": "Keep running with lid closed",
+    "cs.desc": "Keep running and recording traffic after closing the lid; enabling requires administrator authorization.",
+    "cs.stateOn": "On",
+    "cs.stateOff": "Off"
   },
   "swift": {
     "about.appName": "Liuguang Shizhang",
