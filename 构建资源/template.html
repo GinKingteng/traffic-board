@@ -963,7 +963,7 @@ body.noscroll{overflow:hidden}
             <div class="set-row">
               <div class="set-row-main">
                 <div class="set-row-title" data-i18n="k0059">允许联网检查更新</div>
-                <div class="set-row-desc" data-i18n="set.update.desc">关闭后不会联网检查更新；不影响文件互传与匿名使用统计。</div>
+                <div class="set-row-desc" data-i18n="set.update.desc">关闭后不会联网检查更新；文件互传与匿名使用统计各由自己的开关控制。</div>
               </div>
               <label class="set-switch">
                 <input type="checkbox" id="chkUpdateNet" aria-label="允许联网检查更新" data-i18n-aria-label="k0059">
@@ -973,7 +973,7 @@ body.noscroll{overflow:hidden}
             <div class="set-row set-row-top">
               <div class="set-row-main">
                 <div class="set-row-title" data-i18n="set.update.checkTitle">检查新版本</div>
-                <div class="set-row-desc" data-i18n="k0058">检查更新在手动点击时联网；应用会发送匿名使用统计，用于了解版本与功能的使用情况。</div>
+                <div class="set-row-desc" data-i18n="k0058">检查更新在手动点击时联网；匿名使用统计由下方「隐私与使用统计」开关控制。</div>
                 <div class="set-result" id="updateResult"></div>
               </div>
               <button class="set-btn" id="btnCheckUpdate" data-i18n="k0056">检查更新</button>
@@ -992,8 +992,12 @@ body.noscroll{overflow:hidden}
             <div class="set-row">
               <div class="set-row-main">
                 <div class="set-row-title" data-i18n="set.privacy.title">隐私与使用统计</div>
-                <div class="set-row-desc" data-i18n="lang.usageDesc">应用会发送匿名使用统计（版本、平台、界面语言、启动与退出时间、使用时长等），用于了解版本与功能的使用情况，帮助改进产品。</div>
+                <div class="set-row-desc" data-i18n="lang.usageDesc">开启后，应用会发送匿名使用统计（版本、平台、界面语言、启动/退出与活跃时长、功能开关的使用次数等），用于了解版本与功能的使用情况。不含账号、路径、文件名、填写内容或浏览记录。关闭即停止采集与发送并清空本机待发送队列；重新开启会生成新的匿名安装标识。</div>
               </div>
+              <label class="set-switch">
+                <input type="checkbox" id="chkUsageStats" aria-label="匿名使用统计" data-i18n-aria-label="set.privacy.title">
+                <span class="set-switch-track"></span>
+              </label>
             </div>
           </section>
 
@@ -1073,7 +1077,7 @@ body.noscroll{overflow:hidden}
   </div>
 
   <footer>
-    <span data-i18n="k0084">流光拾账 · 流量与进程数据保存在这台电脑；检查更新在手动点击时联网；应用内含匿名使用统计，用于改进产品</span><br>
+    <span data-i18n="k0084">流光拾账 · 流量与进程数据保存在这台电脑；检查更新在手动点击时联网；匿名使用统计可在设置中关闭，关闭后不再采集与发送</span><br>
     <span data-i18n="k0085">要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」</span><br>
     <span data-i18n="k0086">正式版 · 数据只保存在这台电脑</span>
   </footer>
@@ -1944,6 +1948,7 @@ function openSettings(){
   try{ localStorage.setItem("tbSettingsReturn", back); }catch(e){}
   // "process" 只作为原生侧「当前在设置页」的页面标识，用来在重载时恢复设置页；它不在顶层 Tab 里
   try{ tbCall("setCurrentTab", {tab:"process"}).catch(() => {}); }catch(e){}
+  usageAct("open_settings");
   try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){ try{ window.scrollTo(0, 0); }catch(e2){} }
   loadProcesses();
   loadAppSettings();
@@ -2148,6 +2153,11 @@ function renderShare(r){
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, appShareOn = false, clamshellOn = false;
 let updatePrefOn = true;
+let usagePrefOn = true;
+// 使用统计 v2：页面只做「动作状态通知」，只允许白名单动作名，不带任何路径 / 文件名 / 内容
+function usageAct(name){
+  try{ if(HAS_BRIDGE) tbCall("usageAction", {name: String(name || "")}).catch(() => {}); }catch(e){}
+}
 function clamshellRender(on){
   clamshellOn = !!on;
   const b = $("#btnClamshell");
@@ -2203,6 +2213,10 @@ function loadAppSettings(){
     }
     if($("#langSel") && a[4] && a[4].preference){
       $("#langSel").value = a[4].preference;
+    }
+    if($("#chkUsageStats")){
+      usagePrefOn = a[5] && typeof a[5].enabled === "boolean" ? !!a[5].enabled : false;
+      $("#chkUsageStats").checked = usagePrefOn;
     }
   }).catch(() => {});
   tbCall("getClamshellPref", {}).then(r => clamshellRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
@@ -2279,6 +2293,23 @@ if($("#chkUpdateNet")) $("#chkUpdateNet").onchange = e => {
   }).catch(() => {
     e.target.checked = !enabled;
     toast(t("k0279"), true);
+  });
+};
+if($("#chkUsageStats")) $("#chkUsageStats").onchange = e => {
+  if(!HAS_BRIDGE){ e.target.checked = !!usagePrefOn; toast(t("set.privacy.fail"), true); return; }
+  const enabled = !!e.target.checked;
+  tbCall("setUsagePref", {enabled: enabled}).then(r => {
+    if(!r || !r.ok){
+      e.target.checked = !enabled;
+      toast((r && r.msg) || t("set.privacy.fail"), true);
+      return;
+    }
+    usagePrefOn = !!r.enabled;
+    e.target.checked = usagePrefOn;
+    toast(usagePrefOn ? t("set.privacy.on") : t("set.privacy.off"));
+  }).catch(() => {
+    e.target.checked = !enabled;
+    toast(t("set.privacy.fail"), true);
   });
 };
 if($("#langSel")) $("#langSel").onchange = e => {
@@ -2370,7 +2401,7 @@ $("#btnShareCopy").onclick = () => {
     toast(t("k0306"));
   }catch(e){ toast(t("k0307"), true); }
 };
-$("#btnShareOpen").onclick = () => tbCall("fileShareReveal", {}).catch(() => {});
+$("#btnShareOpen").onclick = () => { usageAct("share_reveal"); tbCall("fileShareReveal", {}).catch(() => {}); };
 $("#btnShareRestart").onclick = () => {
   const b = $("#btnShareRestart");
   b.disabled = true;
@@ -2390,6 +2421,7 @@ $("#btnShareClear").onclick = () => {
     .catch(e => toast((e && e.msg) || t("k0242"), true));
 };
 $("#btnShareAdd").onclick = () => {
+  usageAct("share_add");
   tbCall("fileShareAdd", {}).then(r => {
     if(r && !r.cancelled) toast(r.msg || t("k0314"));
     loadShare();

@@ -6,7 +6,7 @@ import ImageIO
 import CoreGraphics
 import Security
 
-let kVersion = "1.0.1"
+let kVersion = "1.1.0"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -242,6 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var lastAppSet: Set<String> = []
     // 0.10.0：匿名使用统计（延迟上报，不阻塞界面）
     var usage: UsageStats!
+    // 使用统计 v2：系统睡眠 / 锁屏标记，避免唤醒后屏幕还锁着就误开活跃区间
+    var usageSystemAsleep = false
+    var usageScreenIsLocked = false
     var pendingDoneSignal = DispatchSemaphore(value: 0)
     // 0.9.67：防并发采样。一次 refresh 最长 = 3 次 runOnce（20 + 75 + 20 秒，各带硬超时），
     // 留足余量；超过这个阈值视为卡死，重建 worker，避免两个 sample 进程同时写库。
@@ -268,6 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func applicationDidFinishLaunching(_ notification: Notification) {
         usage = UsageStats(dataDir: kSupport, version: kVersion, prefs: kPrefs,
                            localeProvider: { currentLanguage() })
+        // 使用统计 v2：launch 事件入队（上报异步，不阻塞启动与界面）；延迟那次只是兜底
+        usage.launch()
         setupMainMenu()
         setupStatusItem()
         setupWindow()
@@ -282,6 +287,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         NotificationCenter.default.addObserver(
             self, selector: #selector(boardBecameActive),
             name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        // 使用统计 v2：窗口 / 应用 / 系统锁屏与睡眠只做「状态通知」，采集、计时与队列都在原生 UsageStats
+        let wnc = NotificationCenter.default
+        wnc.addObserver(self, selector: #selector(usageWindowWillClose), name: NSWindow.willCloseNotification, object: window)
+        wnc.addObserver(self, selector: #selector(usageWindowWillMiniaturize), name: NSWindow.willMiniaturizeNotification, object: window)
+        wnc.addObserver(self, selector: #selector(usageWindowDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: window)
+        wnc.addObserver(self, selector: #selector(usageAppHidden), name: NSApplication.didHideNotification, object: nil)
+        wnc.addObserver(self, selector: #selector(usageAppUnhidden), name: NSApplication.didUnhideNotification, object: nil)
+        let wsnc = NSWorkspace.shared.notificationCenter
+        wsnc.addObserver(self, selector: #selector(usageSystemWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(usageSystemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(usageScreensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(usageScreensDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(usageSessionResigned), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(usageSessionBecameActive), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(self, selector: #selector(usageScreenDidLock), name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
+        dnc.addObserver(self, selector: #selector(usageScreenDidUnlock), name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
         // 0.9.65：启动时不再自动写登录项 plist。用户可能已在「系统设置 → 登录项」
         // 里关掉了自启，这里再写回等于把系统设置覆盖掉。只在用户主动点击开启时才写。
         reapOrphanShare()   // 上次强退可能留下占端口的互传子进程
@@ -354,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // 0.10.0：退出事件同步写本地队列（不联网、不阻塞退出）
+        // 使用统计 v2：退出前写 active_end(quit) + exit 并同步等待本次 flush（有时限，不无限阻塞）
         usage?.recordExit()
         timer?.invalidate()
         appWatcher?.invalidate()
@@ -494,8 +516,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func showWindow() {
+        let wasVisible = window.isVisible
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // 使用统计 v2：用户亲手打开 / 切回窗口 = 活跃区间开始（重复通知无副作用）
+        usageSystemAsleep = false
+        usageScreenIsLocked = false
+        usage?.launch()
+        usage?.becameVisible(reason: wasVisible ? "foreground" : "open")
         loadHTML()
         // 0.9.64：先把旧页面换上去，但立刻检查它是不是几小时前的；
         // 是就当场补采，采完再重载，不让「菜单栏是今天、窗口是昨天」挂在那儿。
@@ -582,7 +610,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return -d.timeIntervalSinceNow
     }
 
-    @objc func boardBecameActive() { refreshIfStale() }
+    @objc func boardBecameActive() {
+        if NSApp.isActive { usageSystemAsleep = false; usageScreenIsLocked = false }
+        usageSyncVisibility()
+        refreshIfStale()
+    }
+
+    // MARK: - 使用统计 v2：活跃区间的窗口 / 系统状态通知
+    // 活跃 = 窗口确实在屏幕上可见（isVisible 且 occlusionState.visible）；
+    // 隐藏、最小化、关窗、锁屏、睡眠、注销都会结束当前活跃区间（发 active_end，不发 exit）。
+    private func usageSyncVisibility() {
+        if usageSystemAsleep || usageScreenIsLocked {
+            usage?.becameHidden(reason: usageScreenIsLocked ? "lock" : "suspend")
+            return
+        }
+        if window.isVisible && window.occlusionState.contains(.visible) {
+            usage?.becameVisible(reason: NSApp.isActive ? "foreground" : "visible")
+        } else if window.isMiniaturized {
+            usage?.becameHidden(reason: "minimized")
+        } else {
+            usage?.becameHidden(reason: "hidden")
+        }
+    }
+    @objc func usageWindowWillClose() { usage?.becameHidden(reason: "window_closed") }
+    @objc func usageWindowWillMiniaturize() { usage?.becameHidden(reason: "minimized") }
+    @objc func usageWindowDidDeminiaturize() { usageSyncVisibility() }
+    @objc func usageAppHidden() { usage?.becameHidden(reason: "hidden") }
+    @objc func usageAppUnhidden() { usageSyncVisibility() }
+    @objc func usageSystemWillSleep() { usageSystemAsleep = true; usage?.becameHidden(reason: "suspend") }
+    @objc func usageSystemDidWake() { usageSystemAsleep = false; usageSyncVisibility() }
+    @objc func usageScreensDidSleep() { usage?.becameHidden(reason: "idle") }
+    @objc func usageScreensDidWake() { usageSyncVisibility() }
+    @objc func usageSessionResigned() { usage?.becameHidden(reason: "logout") }
+    @objc func usageSessionBecameActive() { usageSyncVisibility() }
+    @objc func usageScreenDidLock() { usageScreenIsLocked = true; usage?.becameHidden(reason: "lock") }
+    @objc func usageScreenDidUnlock() { usageScreenIsLocked = false; usageSyncVisibility() }
 
     // 只在「确实旧了」的时候补采：露一次面就采一次太费，20 秒的定时器本来也在跑。
     private func refreshIfStale() {
@@ -737,7 +799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "exportCsv", "checkUpdate", "getAppAutostart",
         "getUpdatePref", "setUpdatePref",
         // 0.10.0：语言切换与匿名使用统计开关
-        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref",
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
         // 0.9.71：合盖继续运行（pmset disablesleep）
         "getClamshellPref", "setClamshellPref"
     ]
@@ -751,7 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // Python 后不在其白名单里，返回 ok:false，前端只挂 catch 就静默无反应）
         "openOfficialSite", "openUpdateSite", "exportCsv",
         "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate",
-        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref",
+        "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
         "getClamshellPref", "setClamshellPref"
     ]
 
@@ -961,6 +1023,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     try fm.copyItem(atPath: kCSV, toPath: dest.path)
                     let sz = ((try? fm.attributesOfItem(atPath: dest.path)[.size]) as? NSNumber)?.intValue ?? 0
                     out = ["ok": true, "msg": tr("export.ok"), "path": dest.path, "size": sz]
+                    self.usage?.recordAction("export_csv")   // 只记动作名，不带路径/文件名
                 } catch {
                     out = ["ok": false, "msg": tr("export.writeFail") + error.localizedDescription]
                 }
@@ -1001,6 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             reply(id: id, ok: true, text: jsonReply(["ok": false, "msg": tr("update.badUrl")]))
             return
         }
+        usage?.recordAction("check_update")
         var req = URLRequest(url: url)
         req.timeoutInterval = 12
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -1017,8 +1081,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     private func runNativeAction(_ name: String, payload: [String: Any]) -> String {
         switch name {
-        case "fileShareStart":   return startShare()
-        case "fileShareStop":    stopShare(); return jsonReply(["ok": true, "msg": tr("share.stopped")])
+        case "fileShareStart":
+            let r = startShare()
+            if r.contains("\"ok\":true") { usage?.recordAction("share_start") }
+            return r
+        case "fileShareStop":
+            let wasRunning = shareProc?.isRunning == true
+            stopShare()
+            if wasRunning { usage?.recordAction("share_stop") }
+            return jsonReply(["ok": true, "msg": tr("share.stopped")])
         case "fileShareStatus":  return shareStatus()
         case "fileShareAdd":     return addShareFiles()
         case "fileShareReveal":  return revealShare(payload["name"] as? String)
@@ -1028,12 +1099,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "fileShareRestart": return restartShare()
         case "setCurrentTab":   return setCurrentTab(payload)
         // 0.9.63：原来菜单栏下拉菜单里的操作，现在由「设置」页走桥调用
-        case "refreshNow":       refreshFromMenu(); return jsonReply(["ok": true])
-        case "openDataFolder":   openDataFolder();  return jsonReply(["ok": true])
-        case "quitAppAction":    quitApp();         return jsonReply(["ok": true])
-        case "appAutostartToggle": return appAutostartSwitch()
-        case "openUpdateSite":  return openSite(kDownloadPage)
-        case "openOfficialSite": return openSite(kOfficialSite)
+        case "refreshNow":       refreshFromMenu(); usage?.recordAction("refresh_now"); return jsonReply(["ok": true])
+        case "openDataFolder":   openDataFolder();  usage?.recordAction("open_data_folder"); return jsonReply(["ok": true])
+        case "quitAppAction":    usage?.recordAction("quit_app"); quitApp();         return jsonReply(["ok": true])
+        case "appAutostartToggle":
+            let r = appAutostartSwitch()
+            if r.contains("\"ok\":true") { usage?.recordAction("app_autostart") }
+            return r
+        case "openUpdateSite":  usage?.recordAction("open_update_site"); return openSite(kDownloadPage)
+        case "openOfficialSite": usage?.recordAction("open_official_site"); return openSite(kOfficialSite)
+        case "usageAction":
+            // 页面只做「状态通知」：动作名必须命中白名单，不带任何路径/文件名/内容
+            let n = (payload["name"] as? String) ?? ""
+            usage?.recordAction(n)
+            return jsonReply(["ok": true])
         case "getAppAutostart": return jsonReply([
             "ok": true,
             "on": autostartEnabled(),
@@ -1083,6 +1162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         kPrefs.set(pref, forKey: kLangPrefKey)
         kPrefs.synchronize()
         applyLanguageToNativeUI()
+        usage?.recordAction("language_change")
         return jsonReply(["ok": true, "language": currentLanguage(), "preference": pref,
                           "system": systemLanguage()])
     }
@@ -1112,6 +1192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if actual != enabled {
             return jsonReply(["ok": false, "enabled": actual, "msg": tr("cs.fail")])
         }
+        usage?.recordAction("clamshell_keep_awake")
         return jsonReply(["ok": true, "enabled": actual])
     }
 
@@ -1121,12 +1202,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
         else { enabled = false }
         if let u = usage {
+            // 真开关：关闭即停止采集与发送、清空队列；开启时重新生成 install_id 并立刻入队 launch
             _ = u.setEnabled(enabled)
+            if enabled && u.isEnabled() {
+                u.launch()
+                usageSyncVisibility()
+            }
         } else {
             kPrefs.set(enabled, forKey: UsageStats.prefKey)
             kPrefs.synchronize()
         }
-        return jsonReply(["ok": true, "enabled": enabled])
+        let actual = usage?.isEnabled() ?? UsageStats.prefEnabled(kPrefs)
+        return jsonReply(["ok": true, "enabled": actual])
     }
 
     private func readShareState() -> [String: Any]? {
