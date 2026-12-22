@@ -269,6 +269,36 @@ final class UsageStats {
         return buf.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// 跨应用共享匿名设备 ID（随机 32 位 hex；只做同机多应用归并，不采集硬件信息）。
+    static func sharedDeviceId() -> String {
+        let fm = FileManager.default
+        guard let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "" }
+        let dir = appSup.appendingPathComponent("QingTengFang", isDirectory: true)
+        let file = dir.appendingPathComponent("device-id")
+        if let raw = try? String(contentsOf: file, encoding: .utf8) {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if t.count == 32 && t.allSatisfy({ $0.isHexDigit }) { return t }
+        }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var bytes = [UInt8](repeating: 0, count: 16)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            for i in 0..<16 { bytes[i] = UInt8.random(in: 0...255) }
+        }
+        let id = bytes.map { String(format: "%02x", $0) }.joined()
+        let tmp = dir.appendingPathComponent("device-id.\(ProcessInfo.processInfo.processIdentifier).tmp")
+        do {
+            try id.write(to: tmp, atomically: false, encoding: .utf8)
+            _ = try fm.replaceItemAt(file, withItemAt: tmp)
+        } catch {
+            try? id.write(to: file, atomically: true, encoding: .utf8)
+        }
+        if let raw = try? String(contentsOf: file, encoding: .utf8) {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if t.count == 32 && t.allSatisfy({ $0.isHexDigit }) { return t }
+        }
+        return id
+    }
+
     static func archName() -> String {
 #if arch(arm64)
         return "arm64"
@@ -724,6 +754,7 @@ final class UsageStats {
             "locale": localeProvider(),
             "channel": "liuguang",
             "tz_offset": TimeZone.current.secondsFromGMT() / 60,
+            "device_id": UsageStats.sharedDeviceId(),
             "events": events
         ]
     }
