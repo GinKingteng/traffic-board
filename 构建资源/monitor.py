@@ -2001,31 +2001,11 @@ def assemble():
     }
     def _blank():
         return {"down": 0, "up": 0, "hours": defaultdict(int)}
-    # 排行只认一本账：直连走 net_daily，走代理的走 proxy_daily。
-    # app_daily 里的 loopback 是同一份代理流量的另一个观测面（nettop 视角），
-    # 两个通道给同一条流量的命名不一定一致，并进来会按名字错位双计，
-    # 所以它只作诊断留数，不进排行。差额由网卡总账如实补出。
-    # 代理流量按小时拼一本账：
-    #   名字用进程级那本（app_daily 的 loopback 行，raw 列留有原始进程名），
-    #     它能把「系统后台进程」这种糊名还原成「App Store 更新」；
-    #   总量取两个通道里更完整的那本（mihomo 的连接账 / nettop 的进程账），
-    #     两个通道差的那些字节没有名字，如实归到「未识别（代理连接）」，绝不摊给别的软件。
-    GRAY_NAMES = {"系统后台进程", "系统代跑的后台传输", "其他系统服务",
-                  "未识别（代理连接）", "后台传输服务", "系统资源服务",
-                  "网络基础服务", "账号与安全", "系统推送", "iCloud 同步",
-                  "系统后台下载", "后台下载"}
-    def _precise(app, raw):
-        # 类别名 + 有原始进程名 → 还原成具体进程名；连进程名都没留下 → 真的不知道是谁，
-        # 交给调用方并入「未识别（代理连接）」，不留在笼统类别里充数。
-        if app not in GRAY_NAMES:
-            return SYS_NAME_FIX.get(app, app)
-        return _sys_proc_cn(raw, "") if raw else None
-
-    lb_name = defaultdict(lambda: defaultdict(int))   # (day, hour) -> 名字 -> 字节
-    lb_down = defaultdict(lambda: defaultdict(int))
-    lb_up = defaultdict(lambda: defaultdict(int))
-    lb_tot = defaultdict(int)
-    p_tot = defaultdict(int)
+    # 排行只认两本对外账：直连走 net_daily，走代理的走 proxy_daily。
+    # app_daily 的 via='loopback' 是应用连本机代理的环回流量（没出网卡），
+    # app_daily 的 via='net' 是改版前把本机回环也混进来的旧通道 —— 它们和
+    # net_daily / proxy_daily 的对外字节不是一本账，不能并进排行（否则同一条
+    # 流量会按名字错位双计，软件合计会超过网卡总量），只留作诊断。
     measured = defaultdict(lambda: defaultdict(_blank))
     OLD_GENERIC = {"系统后台下载", "系统代跑的后台传输", "系统后台进程"}
     for day, hour, app, d, u in cur.execute(
@@ -2037,32 +2017,11 @@ def assemble():
             name = "系统·后台下载（旧记录）"
         e = measured[day][name]
         e["down"] += d; e["up"] += u; e["hours"][hour] += d + u
-    for day, hour, app, raw, d, u in cur.execute(
-            "SELECT day,hour,app,raw,down,up FROM app_daily WHERE via='loopback'"):
-        name = _precise(app, raw)
-        if name is None:
-            name = "未识别（代理连接）"
-        lb_name[(day, hour)][name] += d + u
-        lb_down[(day, hour)][name] += d
-        lb_up[(day, hour)][name] += u
-        lb_tot[(day, hour)] += d + u
     for day, hour, app, d, u in cur.execute(
             "SELECT day,hour,app,down,up FROM proxy_daily"):
-        p_tot[(day, hour)] += d + u
-    for key in set(list(lb_tot) + list(p_tot)):
-        day, hour = key
-        use = max(lb_tot.get(key, 0), p_tot.get(key, 0))
-        rest = use - lb_tot.get(key, 0)
-        for name, v in lb_name[key].items():
-            e = measured[day][name]
-            e["down"] += lb_down[key][name]
-            e["up"] += lb_up[key][name]
-            e["hours"][hour] += v
-        if rest > 0:
-            e = measured[day]["未识别（代理连接）"]
-            e["down"] += rest
-            e["hours"][hour] += rest
-
+        name = SYS_NAME_FIX.get(app, app)
+        e = measured[day][name]
+        e["down"] += d; e["up"] += u; e["hours"][hour] += d + u
     for day in all_days:
         apps, syss = [], []
         for name, e in measured[day].items():
