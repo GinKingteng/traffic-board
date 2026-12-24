@@ -170,6 +170,29 @@ body{
 .axis{position:absolute;left:0;right:0;top:0;height:100%;pointer-events:none}
 .axis span{position:absolute;left:0;right:0;border-top:1px dashed #eef1f7;font-size:11px;color:#b9c2d0}
 .axis span i{position:absolute;right:2px;top:-7px;font-style:normal;background:#fff;padding:0 3px}
+/* 2026-12-24 每日柱图：标签斜排可读 + 横向滚动 + 最多显示天数由用户切换 */
+.seg.seg-sm{padding:3px;border-radius:10px;gap:0}
+.seg.seg-sm button{padding:4px 10px;font-size:12.5px;border-radius:8px}
+.chart-tools{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.chart-tools .ct-label{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.chart-scroll{overflow-x:auto;overflow-y:hidden;padding-bottom:2px;scrollbar-width:thin;scrollbar-color:#cdd6e8 transparent}
+.chart-scroll::-webkit-scrollbar{height:8px}
+.chart-scroll::-webkit-scrollbar-track{background:transparent}
+.chart-scroll::-webkit-scrollbar-thumb{background:#cdd6e8;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+#dayChart{width:max-content;min-width:100%;padding-right:26px}
+#dayChart .col{flex:1 0 24px;min-width:24px}
+#dayLabs{display:flex;gap:6px;width:max-content;min-width:100%;padding:16px 26px 8px 0}
+#dayLabs .xlab{position:relative;flex:1 0 24px;min-width:24px;margin-top:0;height:24px;line-height:14px;overflow:visible;max-width:none;text-align:left}
+#dayLabs .xlab span{position:absolute;left:50%;top:4px;display:block;line-height:14px;white-space:nowrap;
+  transform:translateX(-50%) rotate(-45deg);transform-origin:50% 50%}
+#dayLabs .xlab.on span{color:var(--blue);font-weight:700}
+/* 应用排行：行多时在卡片内滚动，不把整页越拉越长 */
+#bRank{max-height:440px;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;
+  scrollbar-width:thin;scrollbar-color:#cdd6e8 transparent}
+#bRank::-webkit-scrollbar{width:8px}
+#bRank::-webkit-scrollbar-track{background:transparent}
+#bRank::-webkit-scrollbar-thumb{background:#cdd6e8;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+@media(max-width:860px){#bRank{max-height:46vh}}
 
 .empty{padding:34px 10px;text-align:center;color:var(--muted);font-size:15px;line-height:1.8}
 .empty b{color:var(--ink2)}
@@ -802,11 +825,22 @@ body.noscroll{overflow:hidden}
       <div class="head"><div>
         <h2 data-i18n="k0027">每天用了多少</h2>
         <div class="desc" data-i18n="k0028">点柱子切到那天</div>
+      </div>
+      <div class="chart-tools" id="dayTools" title="只控制这张图显示多少天，不影响上面的日期范围" data-i18n-title="k0359">
+        <span class="ct-label" data-i18n="k0357">显示</span>
+        <div class="seg seg-sm" id="daySeg" role="group">
+          <button data-n="14" data-i18n="k0009">近 14 天</button>
+          <button data-n="30" data-i18n="k0010">近 30 天</button>
+          <button data-n="90" data-i18n="k0358">近 90 天</button>
+          <button data-n="0" data-i18n="k0011">全部</button>
+        </div>
       </div></div>
       <div class="chart-wrap">
         <div class="axis" id="axis"></div>
-        <div class="chart" id="dayChart"></div>
-        <div id="dayLabs" style="display:flex;gap:6px"></div>
+        <div class="chart-scroll" id="dayScroll">
+          <div class="chart" id="dayChart"></div>
+          <div id="dayLabs"></div>
+        </div>
       </div>
     </section>
 
@@ -1167,6 +1201,7 @@ function applyLanguage(lang){
 
 let range = 0;   // 0 = 全部；7/14/30 = 趋势图显示最近 N 天
 let selected = DATA.today;
+let chartDays = 30; // 每日柱图最多显示多少天：0 = 全部；默认近 30 天，可按需切换
 // 0.9.9：选中某个应用后，右侧时段图单独看它的分时；再点一次或点「看全天」取消。
 // 没选中时就是当天全部（网卡口径），两种口径在描述里分开写清。
 let selApp = null;
@@ -1258,28 +1293,64 @@ function renderRangeSum(){
   box.innerHTML = h;
 }
 
+// 2026-12-24：每日柱图显示控制 —— 只控制这张图显示多少根柱子，不改上方日期范围与可选日期
+function chartVisibleDays(){
+  const vis = visibleDays();
+  return chartDays > 0 ? vis.slice(-chartDays) : vis;
+}
+function renderDaySeg(){
+  const n = visibleDays().length, tools = $("#dayTools");
+  if(!tools) return;
+  // 数据还没超过 14 天时没得切，整块收起来；单个选项超过记录数时不摆出来
+  tools.style.display = n > 14 ? "" : "none";
+  const eff = (chartDays > 0 && n <= chartDays) ? 0 : chartDays;
+  $("#daySeg").querySelectorAll("button").forEach(b => {
+    const r = Number(b.dataset.n);
+    b.style.display = (r > 0 && n <= r) ? "none" : "";
+    b.classList.toggle("on", r === eff);
+  });
+}
+let lastDayViewKey = "";
 function renderDays(){
-  const all = visibleDays();
+  const all = chartVisibleDays();
+  const viewKey = selected + "|" + chartDays + "|" + range + "|" + DATA.days.length;
+  const viewChanged = viewKey !== lastDayViewKey;
   const max = Math.max(1, ...all.map(d => d.total));
   $("#axis").innerHTML = [1,.75,.5,.25].map(f =>
     '<span style="top:' + ((1-f)*100) + '%"><i>' + fmt(max*f) + '</i></span>').join("");
-  const chart = $("#dayChart"), labs = $("#dayLabs");
+  const chart = $("#dayChart"), labs = $("#dayLabs"), sc = $("#dayScroll");
+  const keepLeft = sc ? sc.scrollLeft : 0;
   chart.innerHTML = ""; labs.innerHTML = "";
   all.forEach(d => {
     const h = Math.max(2, d.total / max * 100);
     const col = document.createElement("div");
     col.className = "col" + (d.date === selected ? " on" : "");
-    col.innerHTML = '<div class="tip">' + d.date + t("k0124") + fmt(d.total) + '</div>' +
-        '<div class="bar" style="height:' + h + '%"></div>';
+    // 悬浮提示改用全局 #tipBox（position:fixed）：不受横向滚动容器裁剪，也不会把柱图撑出多余的滚动条
+    col.innerHTML = '<div class="bar" style="height:' + h + '%"></div>';
+    col.setAttribute("data-tip", d.date + t("k0124") + fmt(d.total));
     col.onclick = () => { selected = d.date; $("#daySel").value = d.date;
                           renderScope(); renderAll(); };
     chart.appendChild(col);
     const lab = document.createElement("div");
     lab.className = "xlab" + (d.date === selected ? " on" : "");
-    lab.style.cssText = "flex:1;min-width:0;text-align:center";
-    lab.textContent = shortDate(d.date);
+    const txt = document.createElement("span");
+    txt.textContent = shortDate(d.date);
+    lab.appendChild(txt);
     labs.appendChild(lab);
   });
+  lastDayViewKey = viewKey;
+  if(sc){
+    sc.scrollLeft = keepLeft;
+    // 日期 / 显示天数 / 范围变了才把选中的那根滚进视野；平时直播刷新保留用户自己滚到的位置
+    if(viewChanged && sc.scrollWidth > sc.clientWidth){
+      const onCol = chart.querySelector(".col.on");
+      if(onCol){
+        const l = onCol.offsetLeft, r = l + onCol.offsetWidth;
+        if(l < sc.scrollLeft) sc.scrollLeft = Math.max(0, l - 8);
+        else if(r > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = r - sc.clientWidth + 8;
+      }
+    }
+  }
 }
 
 function dotColor(name){
@@ -1418,7 +1489,7 @@ function renderStatus(){
 }
 
 function renderAll(){
-  renderMain(); renderScope(); renderRangeSum(); renderDays();
+  renderMain(); renderScope(); renderRangeSum(); renderDaySeg(); renderDays();
   renderHours(); renderHourHead(); renderHourNote(); renderGapProcs(); renderStatus(); renderResidents();
 }
 
@@ -1520,7 +1591,10 @@ function renderRank(){
       Math.max(2, restTotal / max * 100).toFixed(1) + '%"></i></div><div class="bmb">' +
       fmt(restTotal) + '</div><div class="bst"></div></div>';
   }
-  $("#bRank").innerHTML = html;
+  const box = $("#bRank");
+  const keepTop = box.scrollTop;   // 直播刷新时保留卡片内的滚动位置
+  box.innerHTML = html;
+  box.scrollTop = keepTop;
   $("#bMoreNote").textContent = "";
 }
 
@@ -1601,6 +1675,11 @@ $("#seg").onclick = e => {
   renderSelect();   // 先同步可选日期，必要时把选中日拉回范围内
   renderScope();    // 再用最终 selected 写说明，保证说明与详情一致
   renderAll();      // 卡片 / 柱状图 / 排行 / 时段全部一起刷新
+};
+$("#daySeg").onclick = e => {
+  const b = e.target.closest("button"); if(!b) return;
+  chartDays = Number(b.dataset.n);
+  renderDaySeg(); renderDays();
 };
 $("#daySel").onchange = e => { selected = e.target.value; renderScope(); renderAll(); };
 $("#rangeSum").onclick = e => {
