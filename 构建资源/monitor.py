@@ -42,6 +42,8 @@ APP_SUPPORT = os.environ.get("TRAFFICBOARD_DATA_DIR") or os.path.join(HOME, "Lib
 DATA_DIR = APP_SUPPORT
 DB = os.path.join(APP_SUPPORT, "流量记录.db")
 HTML_OUT = os.path.join(APP_SUPPORT, "看板.html")
+# 看板页局部更新用：与看板.html 同一轮写下的数据，原生每轮采样后把它喂给页面，只重跑渲染不整页重载
+DATA_JSON_OUT = os.path.join(APP_SUPPORT, "看板数据.json")
 # 日志按 macOS 规范放到 ~/Library/Logs
 LOG = os.path.join(HOME, "Library", "Logs", "流量看板.log")
 CSV_OUT = os.path.join(APP_SUPPORT, "流量明细.csv")
@@ -2197,6 +2199,14 @@ def write_report():
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(out)
     os.replace(tmp, HTML_OUT)
+    # 看板页局部更新：同一份 raw 也落一份 JSON，原生每轮采样完成后把它喂给页面（与看板.html 同批数据）
+    try:
+        tmpj = DATA_JSON_OUT + ".tmp"
+        with open(tmpj, "w", encoding="utf-8") as f:
+            f.write(raw)
+        os.replace(tmpj, DATA_JSON_OUT)
+    except Exception as e:
+        log("写看板数据失败: %s" % e)
     # 0.9.61：菜单栏和窗口必须读同一份「今天用了多少」。以前 brief 会另跑一次
     # assemble()，两次读库之间只要夹进一次采样，两个显示就会对不上。现在由生成
     # HTML 的同一次 assemble() 顺手写一份概览，brief 只读它，物理上不可能打架。

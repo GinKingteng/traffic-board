@@ -750,6 +750,7 @@ body.noscroll{overflow:hidden}
         <select id="daySel"></select>
       </div>
       <button class="ghost" id="exportBtn" data-i18n="k0013">导出 CSV 明细</button>
+      <button class="ghost" id="btnRefreshBoard" data-i18n="k0048">立即刷新</button>
     </div>
     <div class="scope-hint" id="scopeHint" style="display:none"></div>
 
@@ -1084,7 +1085,7 @@ body.noscroll{overflow:hidden}
 </div>
 
 <script>
-const DATA = __DATA_JSON__;
+let DATA = __DATA_JSON__;
 const $ = s => document.querySelector(s);
 /* ---------- i18n ---------- */
 const I18N = __I18N_JSON__;
@@ -1176,8 +1177,8 @@ function tbToday(){
   const d = new Date(), p = n => (n < 10 ? "0" + n : "" + n);
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
-const REAL_TODAY = tbToday();
-const DATA_STALE = DATA.today !== REAL_TODAY;
+let REAL_TODAY = tbToday();
+let DATA_STALE = DATA.today !== REAL_TODAY;
 
 // 范围决定「可选日期集合」，日期决定「下方详情」，两者永远一致
 function visibleDays(){ return range > 0 ? DATA.days.slice(-range) : DATA.days.slice(); }
@@ -1588,6 +1589,7 @@ function renderStamp(){
     $("#stamp").textContent = t("k0192") + DATA.generated + t("k0193");
     $("#stamp").classList.add("warn");
   }else{
+    $("#stamp").classList.remove("warn");
     $("#stamp").textContent = t("k0194") + ((DATA.runtime && DATA.runtime.version) || "0.9") +
       t("k0195") + DATA.generated;
   }
@@ -1607,6 +1609,40 @@ $("#rangeSum").onclick = e => {
   renderSelect(); renderScope(); renderAll();
 };
 $("#exportBtn").onclick = exportCsv;
+
+/* 看板局部更新：原生每轮采样完成后把同一份新数据喂进来，只重跑渲染，不整页重载。
+   滚动位置、当前查看的日期 / 时间段都留在原地（与 20 秒采样同一节奏）。 */
+window.__tbLiveUpdate = function(next){
+  try{
+    if(!next || typeof next !== "object") return;
+    DATA = next;
+    REAL_TODAY = tbToday();
+    DATA_STALE = DATA.today !== REAL_TODAY;
+    renderNotice(); renderSelect(); renderScope(); renderAll(); renderStamp();
+  }catch(e){}
+};
+/* 看板页「立即刷新」：等原生这一轮采完并喂完数据后才恢复按钮、提示结果，不提前说「已刷新」 */
+let boardRefreshTimer = null;
+function boardRefreshDone(ok){
+  if(boardRefreshTimer){ clearTimeout(boardRefreshTimer); boardRefreshTimer = null; }
+  const btn = $("#btnRefreshBoard");
+  if(!btn || !btn.disabled) return;
+  btn.disabled = false;
+  btn.textContent = t("k0048");
+  toast(ok ? t("k0294") : t("k0295"), !ok);
+}
+window.__tbRefreshDone = boardRefreshDone;
+$("#btnRefreshBoard").onclick = () => {
+  const btn = $("#btnRefreshBoard");
+  if(btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = t("k0356");
+  boardRefreshTimer = setTimeout(() => boardRefreshDone(false), 45000);
+  try{
+    tbCall("refreshNow", {}).then(r => { if(!r || !r.ok) boardRefreshDone(false); })
+      .catch(() => boardRefreshDone(false));
+  }catch(e){ boardRefreshDone(false); }
+};
 /* 0.9.2：系统进程明细已并入「今天谁在动」，不再单独展开 */
 
 applyStaticLanguage();

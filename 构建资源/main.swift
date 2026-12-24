@@ -220,6 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var currentTab = "traffic"
     // 0.9.60：停在软件监控页时攒下的重载，等离开这一页再补，别打断正在看的位置
     var pendingReload = false
+    // 用户点了看板页「立即刷新」：等这一轮采完、页面更新完，再恢复按钮并提示「已刷新」
+    var pendingUserRefresh = false
     // 0.9.64：一次采样还没跑完时，别被「窗口刚露出来」再叠一次
     var isRefreshing = false
     var refreshStartedAt = Date.distantPast
@@ -560,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // ③ 最后一层兜底：任何漏掉的信号，20 秒内一定补上
         if hasManagedItems() { releaseNow(payload: [:]) }
     }
-    @objc func refreshFromMenu() { refresh(force: true) }
+    @objc func refreshFromMenu() { pendingUserRefresh = true; refresh(force: true) }
 
     // 采样每 20 秒一次；但页面只在窗口可见时每 3 次采样（约 60 秒）重载一次，
     // 避免加密采集后网页频繁刷新，打断正在看的标签页 / 滚动位置 / 展开的明细。
@@ -647,9 +649,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func usageScreenDidUnlock() { usageScreenIsLocked = false; usageSyncVisibility() }
 
     // 只在「确实旧了」的时候补采：露一次面就采一次太费，20 秒的定时器本来也在跑。
+    // 窗口关一会再打开：数据超过一个采样周期（20 秒）就立刻补一轮，不让用户盯着旧数字等。
     private func refreshIfStale() {
         guard window.isVisible, window.occlusionState.contains(.visible),
-              !isRefreshing, htmlAge() > 90 else { return }
+              !isRefreshing, htmlAge() > 20 else { return }
         refresh(force: true)
     }
 
@@ -680,20 +683,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             // 也不会把菜单栏数字卡在几小时前的旧值上。
             let early = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async { self.applyBrief(early) }
-            _ = self.runOnce("sample", timeout: 75)
-            // sample 重写看板 HTML 的同时写下同一份概览；标题和窗口在这里一起更新，
+            let sampleOut = self.runOnce("sample", timeout: 75)
+            // sample 重写看板 HTML 的同时写下同一份概览与看板数据；标题和窗口在这里一起更新，
             // 两个显示拿到的是同一批数据。
             let brief = self.runOnce("brief", timeout: 20)
             DispatchQueue.main.async {
                 guard gen == self.workerGeneration else { return }
                 self.isRefreshing = false
                 self.tickCount += 1
+                // 看板页（traffic）不再整页重载：每轮采样完成后把新数据喂给页面，只重跑渲染，
+                // 滚动位置 / 展开的明细留在原地，更新节奏与 20 秒采样一致。
                 // 0.9.60：软件监控页是独立滚动容器，整页重载会把它拽回顶部、
                 // 还会收起展开的自启分组。停留期间只攒一笔、不重载；进程 / 自启 /
                 // 互传本来由网页每 10 秒走消息桥自己刷新，数据不会因此变旧。
                 // 离开这一页后下一次采样立刻补上重载，看板数据照样更新。
                 // 0.9.75：独立设置页（process）同样不自动重载，避免停留时被弹回标签页。
-                if force {
+                if self.window.isVisible && self.currentTab == "traffic" {
+                    self.applyLiveBoardUpdate()
+                    self.pendingReload = false
+                } else if force {
                     self.loadHTML()
                     self.pendingReload = false
                 } else if self.window.isVisible {
@@ -709,7 +717,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                         self.pendingReload = false
                     }
                 }
+                // 用户点了「立即刷新」：采完并更新完页面后才恢复按钮、提示结果，不提前说「已刷新」。
+                if self.pendingUserRefresh {
+                    self.pendingUserRefresh = false
+                    let ok = sampleOut.contains("采集完成")
+                    self.webView.evaluateJavaScript("window.__tbRefreshDone && window.__tbRefreshDone(\(ok ? "true" : "false"))") { _, _ in }
+                }
                 self.applyBrief(brief)
+            }
+        }
+    }
+
+    // 看板页局部更新：读 monitor.py 与看板.html 同一轮写下的「看板数据.json」，交给页面
+    // 只重跑渲染，不整页重载（滚动位置、展开的明细、当前选中的日期都留在原地）。
+    // 页面还没准备好或数据文件没写成时退回整页重载，保证不会停在旧数据上。
+    private func applyLiveBoardUpdate() {
+        let p = kSupport + "/看板数据.json"
+        guard let raw = try? String(contentsOfFile: p, encoding: .utf8), !raw.isEmpty else {
+            loadHTML()
+            return
+        }
+        let js = "(function(){ if(typeof window.__tbLiveUpdate !== 'function') return false; window.__tbLiveUpdate(" + raw + "); return true; })()"
+        webView.evaluateJavaScript(js) { [weak self] res, err in
+            if err != nil || !((res as? Bool) ?? false) {
+                self?.loadHTML()
             }
         }
     }
