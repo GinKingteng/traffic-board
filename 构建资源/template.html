@@ -976,6 +976,15 @@ body.noscroll{overflow:hidden}
                 <span class="toggle-knob"></span>
               </button>
             </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="bt.title">睡眠时关闭蓝牙</div>
+                <div class="set-row-desc" data-i18n="bt.desc">合盖或系统进入睡眠时自动关闭蓝牙，避免睡着的 Mac 自动连上耳机、音箱；唤醒后恢复蓝牙。原本已关闭蓝牙则保持关闭；开启「合盖继续运行」时 Mac 不会睡眠，此开关不会触发。</div>
+              </div>
+              <button class="toggle" id="btnBluetoothSleep" type="button" role="switch" aria-checked="false" aria-label="睡眠时关闭蓝牙" data-i18n-aria-label="bt.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
           </section>
         </div>
 
@@ -2266,7 +2275,7 @@ function renderShare(r){
     '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
-let appAutoOn = false, appShareOn = false, clamshellOn = false;
+let appAutoOn = false, appShareOn = false, clamshellOn = false, btSleepOn = false;
 let updatePrefOn = true;
 let usagePrefOn = true;
 // 使用统计 v2：页面只做「动作状态通知」，只允许白名单动作名，不带任何路径 / 文件名 / 内容
@@ -2280,6 +2289,15 @@ function clamshellRender(on){
   b.classList.toggle("on", clamshellOn);
   b.setAttribute("aria-checked", String(clamshellOn));
   const label = t("cs.title") + "：" + t(clamshellOn ? "cs.stateOn" : "cs.stateOff");
+  b.title = label; b.setAttribute("aria-label", label);
+}
+function btSleepRender(on){
+  btSleepOn = !!on;
+  const b = $("#btnBluetoothSleep");
+  if(!b) return;
+  b.classList.toggle("on", btSleepOn);
+  b.setAttribute("aria-checked", String(btSleepOn));
+  const label = t("bt.title") + "：" + t(btSleepOn ? "bt.stateOn" : "bt.stateOff");
   b.title = label; b.setAttribute("aria-label", label);
 }
 function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
@@ -2311,6 +2329,7 @@ function renderAppSettings(r, s, auto){
   if(shareBtn) shareBtn.disabled = !knownShare;
   renderAppSwitches();
   clamshellRender(clamshellOn);
+  btSleepRender(btSleepOn);
 }
 function loadAppSettings(){
   Promise.all([
@@ -2336,7 +2355,24 @@ function loadAppSettings(){
   }).catch(() => {});
   tbCall("getClamshellPref", {}).then(r => clamshellRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
     .catch(() => clamshellRender(false));
+  tbCall("getBluetoothSleepPref", {}).then(r => btSleepRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
+    .catch(() => btSleepRender(false));
 }
+if($("#btnBluetoothSleep")) $("#btnBluetoothSleep").onclick = () => {
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  const next = !btSleepOn;
+  const btn = $("#btnBluetoothSleep");
+  btn.disabled = true;
+  tbCall("setBluetoothSleepPref", {enabled: next}).then(r => {
+    btn.disabled = false;
+    if(!r || !r.ok){ toast((r && r.msg) || t("bt.fail"), true); return; }
+    btSleepRender(r.enabled);
+    toast(t(r.enabled ? "bt.toastOn" : "bt.toastOff"));
+  }).catch(() => {
+    btn.disabled = false;
+    toast(t("bt.fail"), true);
+  });
+};
 if($("#btnClamshell")) $("#btnClamshell").onclick = async () => {
   if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
   const next = !clamshellOn;

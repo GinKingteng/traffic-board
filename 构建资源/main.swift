@@ -5,8 +5,16 @@ import CoreImage
 import ImageIO
 import CoreGraphics
 import Security
+import IOBluetooth
 
-let kVersion = "1.1.1"
+// 0.10.x：睡眠时关闭蓝牙。这两个是 IOBluetooth 的私有偏好接口（Bluesnooze 同样如此调用），
+// 用 @_silgen_name 直接声明，避免额外改编译参数。
+@_silgen_name("IOBluetoothPreferenceGetControllerPowerState")
+private func lgBluetoothPowerGet() -> Int32
+@_silgen_name("IOBluetoothPreferenceSetControllerPowerState")
+private func lgBluetoothPowerSet(_ state: Int32)
+
+let kVersion = "1.1.2"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -29,6 +37,8 @@ let kOfficialSite = kSite + "/?c=" + kChannel
 let kUpdatePrefKey = "liuguang.updateCheckEnabled"
 let kUsagePrefKey = "liuguang.usageEnabled"
 let kLangPrefKey = "liuguang.language"
+// 睡眠时关闭蓝牙（默认关；只在系统进入睡眠时临时关闭，唤醒恢复）
+let kBluetoothSleepPrefKey = "liuguang.bluetoothOffOnSleep"
 // 0.10.0：偏好域。App 与 monitor.py 默认用 com.trafficboard.app；测试可用 LIUGUANG_PREF_SUITE 隔离
 let kPrefSuite = ProcessInfo.processInfo.environment["LIUGUANG_PREF_SUITE"] ?? "com.trafficboard.app"
 let kPrefs: UserDefaults = UserDefaults(suiteName: kPrefSuite) ?? .standard
@@ -299,6 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let wsnc = NSWorkspace.shared.notificationCenter
         wsnc.addObserver(self, selector: #selector(usageSystemWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(usageSystemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(bluetoothSleepWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        wsnc.addObserver(self, selector: #selector(bluetoothSleepDidWake), name: NSWorkspace.didWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(usageScreensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(usageScreensDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(usageSessionResigned), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
@@ -378,6 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // 极端退出路径（睡眠期间被终止）兜底：别把蓝牙留在「被我们关掉」的状态
+        if bluetoothSleepWasPoweredOff {
+            bluetoothSleepWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+        }
         // 使用统计 v2：退出前写 active_end(quit) + exit 并同步等待本次 flush（有时限，不无限阻塞）
         usage?.recordExit()
         timer?.invalidate()
@@ -832,7 +849,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // 0.10.0：语言切换与匿名使用统计开关
         "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
         // 0.9.71：合盖继续运行（pmset disablesleep）
-        "getClamshellPref", "setClamshellPref"
+        "getClamshellPref", "setClamshellPref",
+        // 睡眠时关闭蓝牙
+        "getBluetoothSleepPref", "setBluetoothSleepPref"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
@@ -845,7 +864,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "openOfficialSite", "openUpdateSite", "exportCsv",
         "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate",
         "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
-        "getClamshellPref", "setClamshellPref"
+        "getClamshellPref", "setClamshellPref",
+        "getBluetoothSleepPref", "setBluetoothSleepPref"
     ]
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -1159,6 +1179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "setUsagePref":    return setUsagePref(payload)
         case "getClamshellPref": return jsonReply(["ok": true, "enabled": clamshellKeepAwake()])
         case "setClamshellPref": return setClamshellPref(payload)
+        case "getBluetoothSleepPref": return jsonReply(["ok": true, "enabled": bluetoothSleepEnabled()])
+        case "setBluetoothSleepPref": return setBluetoothSleepPref(payload)
         default:                 return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
         }
     }
@@ -1225,6 +1247,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         usage?.recordAction("clamshell_keep_awake")
         return jsonReply(["ok": true, "enabled": actual])
+    }
+
+    // MARK: - 睡眠时关闭蓝牙（默认关；仅睡眠时动蓝牙，唤醒后只恢复自己关掉的那次）
+    private var bluetoothSleepWasPoweredOff = false
+
+    private func bluetoothSleepEnabled() -> Bool {
+        return kPrefs.bool(forKey: kBluetoothSleepPrefKey)
+    }
+
+    private func bluetoothPowerIsOn() -> Bool {
+        return lgBluetoothPowerGet() != 0
+    }
+
+    @objc func bluetoothSleepWillSleep() {
+        guard bluetoothSleepEnabled() else { return }
+        // 每次都重新判断：只有蓝牙此刻是开着的，才由我们关，并记住要恢复；
+        // 如果原本就是关的，唤醒时绝不能替用户打开。
+        bluetoothSleepWasPoweredOff = false
+        guard bluetoothPowerIsOn() else { return }
+        lgBluetoothPowerSet(0)
+        bluetoothSleepWasPoweredOff = true
+        NSLog("流光拾账：睡眠时关闭蓝牙（开关已开），唤醒后恢复")
+    }
+
+    @objc func bluetoothSleepDidWake() {
+        guard bluetoothSleepWasPoweredOff else { return }
+        bluetoothSleepWasPoweredOff = false
+        lgBluetoothPowerSet(1)
+        NSLog("流光拾账：唤醒，已恢复蓝牙")
+    }
+
+    private func setBluetoothSleepPref(_ payload: [String: Any]) -> String {
+        let enabled: Bool
+        if let b = payload["enabled"] as? Bool { enabled = b }
+        else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
+        else { return jsonReply(["ok": false, "msg": tr("bt.fail")]) }
+        kPrefs.set(enabled, forKey: kBluetoothSleepPrefKey)
+        kPrefs.synchronize()
+        // 睡眠中把开关关掉：把这次由我们关掉的蓝牙立刻恢复
+        if !enabled && bluetoothSleepWasPoweredOff {
+            bluetoothSleepWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+        }
+        usage?.recordAction("bluetooth_off_on_sleep")
+        return jsonReply(["ok": true, "enabled": enabled])
     }
 
     private func setUsagePref(_ payload: [String: Any]) -> String {

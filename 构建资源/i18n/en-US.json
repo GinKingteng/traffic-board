@@ -777,7 +777,14 @@
     "cs.confirmOk": "Turn on",
     "set.privacy.on": "Anonymous usage statistics on",
     "set.privacy.off": "Anonymous usage statistics off; the pending queue is cleared",
-    "set.privacy.fail": "Could not save the statistics switch. Please try again."
+    "set.privacy.fail": "Could not save the statistics switch. Please try again.",
+    "bt.title": "Turn off Bluetooth on sleep",
+    "bt.desc": "Turns Bluetooth off when the Mac goes to sleep (including lid-close sleep), so a sleeping Mac won’t grab Bluetooth headphones or speakers. Turns it back on after waking; stays off if it was already off. Has no effect while “Keep awake with lid closed” is on.",
+    "bt.stateOn": "On",
+    "bt.stateOff": "Off",
+    "bt.toastOn": "On: Bluetooth will turn off on sleep and back on after wake",
+    "bt.toastOff": "Off: Bluetooth stays as is on sleep",
+    "bt.fail": "Couldn’t save the setting. Please try again."
   },
   "swift": {
     "about.appName": "Liuguang Shizhang",

@@ -502,7 +502,14 @@
     "cs.confirmOk": "开启",
     "set.privacy.on": "已开启匿名使用统计",
     "set.privacy.off": "已关闭匿名使用统计，并已清空待发送队列",
-    "set.privacy.fail": "统计开关保存失败，请重试"
+    "set.privacy.fail": "统计开关保存失败，请重试",
+    "bt.title": "睡眠时关闭蓝牙",
+    "bt.desc": "合盖或系统进入睡眠时自动关闭蓝牙，避免睡着的 Mac 自动连上耳机、音箱；唤醒后恢复蓝牙。原本已关闭蓝牙则保持关闭；开启「合盖继续运行」时 Mac 不会睡眠，此开关不会触发。",
+    "bt.stateOn": "已开启",
+    "bt.stateOff": "未开启",
+    "bt.toastOn": "已开启：睡眠时关闭蓝牙，唤醒后自动恢复",
+    "bt.toastOff": "已关闭：睡眠时保持蓝牙原样",
+    "bt.fail": "没有保存成功，请重试"
   },
   "swift": {
     "about.appName": "流光拾账",
