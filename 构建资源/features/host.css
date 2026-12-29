@@ -78,6 +78,10 @@
 .tb-hk.editing .tb-hk-keys{border-color:var(--blue);color:var(--blue);font-family:inherit;font-weight:600}
 .tb-hk.inactive .tb-hk-keys{border-color:#f0b9b2;color:#b8443a;background:#fff5f3}
 .tb-hk-warn{font-size:11px;font-weight:600;color:#b8443a;white-space:nowrap}
+/* 启动台 ⌥Space 与 LaunchOS 冲突：黄色提示行（不阻塞改键；LaunchOS 未运行或改绑别键时隐藏） */
+.tb-hk-conflict{margin-top:9px;padding:6px 10px;border-radius:8px;border:1px solid #f0d58a;background:#fff8e1;color:#8a5a00;font-size:12px;line-height:1.5}
+.tb-hk-conflict[hidden]{display:none}
+.tb-hk-conflict:before{content:"⚠ ";font-weight:700}
 @media(max-width:720px){.tb-hotkeys-list{gap:6px}.tb-hk{height:34px}}
 
 /* 工具箱：一句话说明用法 + 快捷键区压紧（快捷键只是设置，不是动作按钮） */

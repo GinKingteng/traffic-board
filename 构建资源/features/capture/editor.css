@@ -192,18 +192,27 @@ button:disabled { opacity: 0.42; cursor: default; }
   position: absolute;
   z-index: 8;
   margin: 0;
-  padding: 1px 3px;
-  border: 1.5px dashed var(--ed-blue);
-  border-radius: 4px;
+  /* 所见即所得：编辑框不能有 padding/border 把文字起点挪走；字号/行高由 JS 按
+     「提交后在屏幕上实际渲染的像素」写入，和 canvas 的字体/行高一致。 */
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
   outline: none;
   resize: none;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.72);
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 0 0 1.5px var(--ed-blue), 0 0 0 4px rgba(79, 110, 247, 0.18);
   font-family: -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.32;
+  letter-spacing: 0;
   white-space: pre-wrap;
-  box-shadow: 0 4px 14px rgba(24, 39, 90, 0.18);
+  /* 与 canvas 的逐字符贪心折行（softWrapText）一致：长英文单词/CJK 都可在任意字符处折行 */
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  line-break: anywhere;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
 }
 
 /* 底栏 */
@@ -357,10 +366,10 @@ body.in-place .ed-toolbar .ed-tool { min-width: 27px; padding: 4px 4px; gap: 0; 
 body.in-place .ed-toolbar .ed-tool span { display: none; }
 body.in-place .ed-toolbar .ed-optlabel { display: none; }
 body.in-place .ed-toolbar .ed-options { gap: 4px; flex-wrap: nowrap; flex: 0 0 auto; }
-body.in-place .ed-toolbar .ed-colors { gap: 3px; }
-body.in-place .ed-toolbar .ed-swatch { width: 16px; height: 16px; }
-body.in-place .ed-toolbar #edColorPick { width: 22px; height: 20px; }
-body.in-place .ed-toolbar #edWidth { width: 56px; }
+body.in-place .ed-toolbar .ed-colors { gap: 2px; }
+body.in-place .ed-toolbar .ed-swatch { width: 24px; height: 24px; }
+body.in-place .ed-toolbar #edColorPick { width: 24px; height: 24px; }
+body.in-place .ed-toolbar #edWidth { width: 56px; height: 24px; }
 body.in-place .ed-toolbar .ed-widthval { min-width: 28px; font-size: 10px; }
 body.in-place .ed-toolbar .ed-sep { height: 22px; margin: 0 2px; }
 body.in-place .ed-toolbar .ed-hist { flex: 0 0 auto; gap: 3px; }
@@ -404,6 +413,17 @@ body:not(.in-place) .ed-ip-only { display: none !important; }
 .ed-confirm-title { font-size: 15px; font-weight: 700; }
 .ed-confirm-text { margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--ed-ink2); }
 .ed-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+/* 确认框在白色卡片里，不能用深色顶栏的白色按钮样式（否则两个次按钮白底白字看不见，用户实测只剩一颗）。
+   这里显式给确认框内按钮可见的前景色/背景色；主按钮是蓝色底白字。 */
+.ed-confirm .ed-btn {
+  flex: 0 0 auto;
+  background: #f3f5fb;
+  color: var(--ed-ink);
+  border-color: var(--ed-line);
+}
+.ed-confirm .ed-btn:hover { background: #e9eefb; }
+.ed-confirm .ed-btn.primary { background: var(--ed-blue); color: #fff; border-color: var(--ed-blue); }
+.ed-confirm .ed-btn.primary:hover { background: #3a55e0; }
 
 /* 键盘焦点统一可见 */
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #4160e8; outline-offset: 2px; }

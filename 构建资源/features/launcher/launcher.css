@@ -14,17 +14,20 @@
   -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
   user-select: none;
-  /* 参考 LaunchOS 实机：蓝青色调的桌面模糊，而不是高饱和紫色 */
+  /* 全屏浮层：背景由窗口里的原生背景层提供（真实桌面壁纸模糊+色标，见 LauncherModule.swift）。
+     这里必须保持透明——背景由原生背景层提供（真实桌面壁纸模糊 + 按参考拟合的色彩分级；不可读时回退 NSVisualEffectView），不再铺蓝渐变/径向光斑/暗角，也不用 backdrop-filter。 */
+  background: transparent;
+}
+.lp-root.lp-tab {
+  /* 主窗口「启动台」页签没有效果视图：保留一份不透明壁纸感渐变（只在页签版生效，浮层版透明）。 */
   background:
     radial-gradient(70% 62% at 80% 20%, rgba(96, 174, 230, .40) 0%, rgba(96, 174, 230, 0) 62%),
     radial-gradient(58% 52% at 16% 4%, rgba(72, 142, 200, .36) 0%, rgba(72, 142, 200, 0) 64%),
     radial-gradient(74% 60% at 56% 104%, rgba(8, 40, 68, .52) 0%, rgba(8, 40, 68, 0) 70%),
     radial-gradient(46% 44% at 96% 78%, rgba(96, 160, 200, .24) 0%, rgba(96, 160, 200, 0) 72%),
     linear-gradient(140deg, rgba(26, 74, 112, .93) 0%, rgba(35, 103, 150, .90) 30%, rgba(38, 110, 158, .88) 50%, rgba(24, 78, 118, .92) 72%, rgba(13, 44, 72, .95) 100%);
-  -webkit-backdrop-filter: blur(38px) saturate(1.25);
-  backdrop-filter: blur(38px) saturate(1.25);
 }
-.lp-root::before {
+.lp-root.lp-tab::before {
   content: "";
   position: absolute;
   inset: -14%;
@@ -36,7 +39,7 @@
     radial-gradient(42% 36% at 50% 84%, rgba(10, 50, 80, .48), transparent 72%);
   filter: blur(46px);
 }
-.lp-root::after {
+.lp-root.lp-tab::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -70,17 +73,16 @@
   width: clamp(210px, 28vw, 300px);
   height: 34px;
   border-radius: 17px;
-  background: rgba(255, 255, 255, .14);
+  /* 参考 LaunchOS 实机：深色半透明胶囊（不是亮白玻璃）；浮层背景已由 NSVisualEffectView 虚化，内部不再嵌套 blur。 */
+  background: rgba(0, 88, 148, .38);
   border: 1px solid rgba(255, 255, 255, .16);
-  box-shadow: 0 10px 28px rgba(8, 16, 60, .22), inset 0 1px 0 rgba(255, 255, 255, .14);
-  -webkit-backdrop-filter: blur(26px) saturate(1.5);
-  backdrop-filter: blur(26px) saturate(1.5);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .18), inset 0 1px 0 rgba(255, 255, 255, .12);
   transition: background .18s ease, border-color .18s ease, box-shadow .18s ease;
 }
 .lp-searchbar:focus-within {
-  background: rgba(255, 255, 255, .22);
-  border-color: rgba(255, 255, 255, .36);
-  box-shadow: 0 10px 28px rgba(8, 16, 60, .26), 0 0 0 3px rgba(255, 255, 255, .10), inset 0 1px 0 rgba(255, 255, 255, .2);
+  background: rgba(0, 78, 136, .50);
+  border-color: rgba(255, 255, 255, .30);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22), 0 0 0 3px rgba(255, 255, 255, .10), inset 0 1px 0 rgba(255, 255, 255, .16);
 }
 .lp-search-ico {
   position: absolute;
@@ -89,7 +91,7 @@
   width: 15px;
   height: 15px;
   margin-top: -7.5px;
-  color: rgba(255, 255, 255, .72);
+  color: rgba(255, 255, 255, .88);
   pointer-events: none;
   display: block;
 }
@@ -100,12 +102,12 @@
   outline: 0;
   background: transparent;
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   padding: 0 32px 0 35px;
   -webkit-appearance: none;
   appearance: none;
 }
-.lp-search::placeholder { color: rgba(255, 255, 255, .62); }
+.lp-search::placeholder { color: rgba(255, 255, 255, .82); }
 .lp-search::-webkit-search-cancel-button,
 .lp-search::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
 .lp-search-clear {
@@ -135,18 +137,16 @@
   height: 34px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, .16);
-  background: rgba(255, 255, 255, .14);
-  color: rgba(255, 255, 255, .86);
+  border: 1px solid rgba(255, 255, 255, .15);
+  background: rgba(6, 20, 40, .30);
+  color: rgba(255, 255, 255, .88);
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 10px 28px rgba(8, 16, 60, .22), inset 0 1px 0 rgba(255, 255, 255, .14);
-  -webkit-backdrop-filter: blur(26px) saturate(1.5);
-  backdrop-filter: blur(26px) saturate(1.5);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .18), inset 0 1px 0 rgba(255, 255, 255, .12);
   transition: background .16s ease, color .16s ease, transform .12s ease;
 }
-.lp-glass-btn:hover { background: rgba(255, 255, 255, .24); color: #fff; }
+.lp-glass-btn:hover { background: rgba(6, 20, 40, .42); color: #fff; }
 .lp-glass-btn:active { transform: scale(.94); }
 .lp-glass-btn svg { width: 16px; height: 16px; display: block; }
 
@@ -162,7 +162,7 @@
   display: flex;
   width: 100%;
   height: 100%;
-  transition: transform .4s cubic-bezier(.22, .68, .26, 1);
+  transition: transform .36s cubic-bezier(.22, .78, .2, 1);
   will-change: transform;
 }
 .lp-page {
@@ -233,10 +233,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 10px 16px rgba(5, 10, 45, .32));
-  transition: transform .18s cubic-bezier(.2, .7, .3, 1.2);
+  filter: drop-shadow(0 8px 14px rgba(4, 8, 30, .30));
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
 }
-.lp-cell:hover .lp-icon-box { transform: scale(1.05); }
+.lp-cell:hover .lp-icon-box { transform: scale(1.08); will-change: transform; }
 .lp-icon {
   width: 100%;
   height: 100%;
@@ -280,7 +280,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .38);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
 }
 
 /* 文件夹缩略图（九宫格） */
@@ -295,11 +295,10 @@
   align-content: center;
   justify-content: center;
   border-radius: 25%;
-  background: rgba(255, 255, 255, .17);
-  border: 1px solid rgba(255, 255, 255, .20);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 8px 22px rgba(4, 8, 40, .22);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  backdrop-filter: blur(18px) saturate(1.3);
+  /* 参考 LaunchOS：文件夹是深色半透明圆角块（不是亮白玻璃），内部不再嵌套 blur */
+  background: rgba(10, 28, 52, .40);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 6px 18px rgba(0, 0, 0, .22);
 }
 .lp-folder-tile--empty { display: flex; align-items: center; justify-content: center; }
 .lp-folder-mini {
@@ -333,7 +332,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 11px;
+  gap: 0;
   height: 46px;
   padding-bottom: 12px;
 }
@@ -341,6 +340,8 @@
   position: relative;
   width: 24px;
   height: 24px;
+  /* 命中区仍保持 24×24（可访问性），负外边距让视觉间距接近参考（3 点约 60px 宽） */
+  margin: 0 -4px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -356,8 +357,8 @@
   height: 8px;
   margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, .36);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+  background: rgba(255, 255, 255, .38);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .20);
   transition: transform .18s ease, background .18s ease;
 }
 .lp-dot:hover::before { background: rgba(255, 255, 255, .68); }
@@ -430,9 +431,7 @@
 .lp-folder-mask {
   position: absolute;
   inset: 0;
-  background: rgba(10, 14, 52, .24);
-  -webkit-backdrop-filter: blur(26px) saturate(1.2);
-  backdrop-filter: blur(26px) saturate(1.2);
+  background: rgba(8, 14, 30, .42);
   transition: background .18s ease;
 }
 .lp-folder-layer.is-drag-out .lp-folder-mask::after {
@@ -449,7 +448,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.lp-folder-layer.is-drop .lp-folder-mask { background: rgba(10, 14, 52, .42); }
+.lp-folder-layer.is-drop .lp-folder-mask { background: rgba(8, 14, 30, .56); }
 .lp-folder-panel {
   position: relative;
   z-index: 1;
@@ -464,11 +463,15 @@
   background: rgba(24, 32, 54, .95);
   border: 1px solid rgba(255, 255, 255, .16);
   box-shadow: 0 30px 80px rgba(4, 8, 40, .38), inset 0 1px 0 rgba(255, 255, 255, .12);
-  animation: lpFolderIn .22s cubic-bezier(.2, .8, .3, 1);
+  animation: lpFolderIn .14s cubic-bezier(.2, .8, .2, 1);
 }
 @keyframes lpFolderIn {
-  from { opacity: 0; transform: translateY(12px) scale(.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes lpPopIn {
+  from { opacity: 0; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
 }
 .lp-folder-grid {
   display: grid;
@@ -513,6 +516,8 @@
   box-shadow: 0 18px 50px rgba(0, 0, 0, .45);
   color: #fff;
   font-size: 13px;
+  animation: lpPopIn .14s cubic-bezier(.2, .8, .2, 1);
+  transform-origin: top left;
 }
 .lp-ctx::-webkit-scrollbar { width: 8px; }
 .lp-ctx::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border-radius: 4px; }
@@ -556,9 +561,7 @@
 .lp-modal-mask {
   position: absolute;
   inset: 0;
-  background: rgba(5, 8, 24, .5);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: rgba(4, 9, 22, .46);
 }
 .lp-modal-box {
   position: relative;
@@ -570,6 +573,8 @@
   border: 1px solid rgba(255, 255, 255, .16);
   box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
   color: #fff;
+  animation: lpPopIn .14s cubic-bezier(.2, .8, .2, 1);
+  transform-origin: center;
 }
 .lp-modal-title { font-size: 16px; font-weight: 600; line-height: 22px; }
 .lp-modal-desc {
@@ -675,3 +680,19 @@
 
 .lp-cell.lp-spacer { visibility: hidden; pointer-events: none; }
 .lp-cell.lp-spacer::before { display: none; }
+
+/* ===== 动效（参考 LaunchOS：淡入 + 微缩放入场、翻页平滑、悬浮放大；只动 transform/opacity，避免重排） ===== */
+.lo-root.lp-root {
+  opacity: 0;
+  transform: scale(1.04);
+  transform-origin: center;
+  transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .18s cubic-bezier(.2, .8, .2, 1);
+}
+.lo-root.lp-root.is-open { opacity: 1; transform: scale(1); }
+@media (prefers-reduced-motion: reduce) {
+  .lo-root.lp-root { transition: none; transform: none; opacity: 1; }
+  .lp-track, .lp-icon-box, .lp-cell::before, .lp-dot::before, .lp-searchbar, .lp-glass-btn,
+  .lp-folder-panel, .lp-folder-mask, .lp-ctx, .lp-modal-box, .lp-modal-mask, .lp-btn {
+    transition: none !important; animation: none !important;
+  }
+}

@@ -99,6 +99,7 @@
       '<span class="tb-hotkeys-gap"></span>' +
       '<button type="button" class="tb-hotkeys-reset" id="tbHotkeysReset">恢复默认</button></div>' +
       '<div class="tb-hotkeys-list" id="tbHotkeysList"></div>' +
+      '<div class="tb-hk-conflict" id="tbHotkeysConflict" role="status" hidden></div>' +
       '</div>' +
       '</section></div>';
     insertBeforeToast(toolboxPage);
@@ -566,13 +567,26 @@
   }
 
   // ---------- 工具箱：快捷键（显示 / 点击录制 / 保存 / 恢复默认） ----------
-  const hkState = { items: [], editing: "", loaded: false, busy: false, timer: 0, outside: null };
+  const hkState = { items: [], editing: "", loaded: false, busy: false, timer: 0, outside: null, launchOSConflict: false };
 
   function hotkeyCall(action, params){
     return api.call(action, params || {}).catch(function(e){
       return (e && typeof e === "object") ? e : { ok: false, msg: String(e || "") };
     });
   }
+
+  // 启动台 ⌥Space 与 LaunchOS 冲突的黄色提示：只有「启动台绑定 ⌥Space」且「LaunchOS 在运行」才显示。
+  // 原生只报 launchOSConflict（runningApps 检测 + 当前绑定）；本函数再校一次绑定，便于离屏断言两种分支。
+  function hotkeyConflictHint(items, conflict, en){
+    if(!conflict) return "";
+    const it = (items || []).filter(function(x){ return x.id === "launcher"; })[0];
+    if(!it) return "";
+    if(!(it.keyCode === 49 && it.modifiers === 2048)) return "";
+    return en
+      ? "⌥Space may be taken by LaunchOS. If the Launcher won't open, quit LaunchOS or change the shortcut here."
+      : "⌥Space 可能被 LaunchOS 占用；若打不开启动台，请退出 LaunchOS 或在此改键";
+  }
+  try { window.__tbHotkeyConflictHint = hotkeyConflictHint; } catch(e) {}
 
   function paintHotkeyBar(){
     const list = document.getElementById("tbHotkeysList");
@@ -581,12 +595,20 @@
     const titleEl = document.getElementById("tbHotkeysTitle");
     const noteEl = document.getElementById("tbHotkeysNote");
     const reset = document.getElementById("tbHotkeysReset");
+    const conflictEl = document.getElementById("tbHotkeysConflict");
     if(titleEl) titleEl.textContent = en ? "Shortcut settings" : "快捷键设置";
     if(noteEl) noteEl.textContent = en ? "Click a keycap to change it · edits keys only, never runs the tool" : "点键帽修改 · 只改键，不触发功能";
+    // 单键字符热键靠「不拦截」的系统按键监听实现：未授予辅助功能时只在本应用内生效，且不会吞字。
+    if(noteEl && hkState.items.some(function(it){ return it.needsAccessibility; }) && hkState.axTrusted === false){
+      noteEl.textContent = en
+        ? "Single-key shortcuts (other than F1–F20) need Accessibility to work in other apps; without it typing and editing keys are never swallowed (they still work in this app)."
+        : "单键热键（F1–F20 除外）需要开启「辅助功能」才能在其他应用触发；未开启时不会吞字或吞编辑键，在本应用内仍可触发。";
+    }
     if(reset) reset.textContent = en ? "Restore defaults" : "恢复默认";
     if(!hkState.items.length){
       list.innerHTML = '<span class="tb-hotkeys-note">' + (en ? "Loading shortcuts…" : "正在读取快捷键…") + '</span>';
       if(reset) reset.disabled = true;
+      if(conflictEl) conflictEl.hidden = true;
       return;
     }
     list.innerHTML = "";
@@ -617,6 +639,11 @@
       list.appendChild(b);
     });
     if(reset) reset.disabled = hkState.items.every(function(it){ return it.isDefault; });
+    if(conflictEl){
+      const hint = hotkeyConflictHint(hkState.items, hkState.launchOSConflict, en);
+      conflictEl.textContent = hint;
+      conflictEl.hidden = !hint;
+    }
   }
 
   async function refreshHotkeys(){
@@ -625,6 +652,8 @@
     const r = await hotkeyCall("hotkeys.get");
     if(r && r.ok && Array.isArray(r.items)){
       hkState.items = r.items;
+      hkState.axTrusted = r.axTrusted !== false;
+      hkState.launchOSConflict = r.launchOSConflict === true;
       hkState.loaded = true;
       paintHotkeyBar();
     }
@@ -712,7 +741,7 @@
       await refreshHotkeys();
       scheduleResumeHotkeys();
       if(typeof toast === "function"){
-        if(r && r.ok) toast(currentLangCode === "en" ? "Shortcut saved" : "快捷键已保存", false);
+        if(r && r.ok) toast((r && r.notice) || (currentLangCode === "en" ? "Shortcut saved" : "快捷键已保存"), false);
         else toast((r && r.msg) || (currentLangCode === "en" ? "Could not set shortcut" : "快捷键未生效"), true);
       }
     } finally { hkState.busy = false; }

@@ -54,7 +54,7 @@
     "py.share.fileRemoved": "这个文件已从共享列表移除",
     "py.share.interrupted": "传输中断，请重传",
     "py.share.notFound": "地址不存在",
-    "py.share.portBusy": "端口 8765-8776 都被占用",
+    "py.share.portBusy": "端口 8765–8776 均被占用；请关闭占用这些端口的程序后重试",
     "py.share.removedMany": "已从共享列表移除 {0} 个文件，文件都还在共享文件夹",
     "py.share.removedOne": "已从共享列表移除，文件仍原样留在共享文件夹",
     "py.share.tooBig": "文件为空或超过 2 GB",
@@ -394,8 +394,8 @@
     "k0317": "已移除",
     "k0318": "恢复失败",
     "k0319": "已恢复显示",
-    "k0320": "<div class=\"empty\">正在扫描 /Applications…</div>",
-    "k0321": "扫描失败",
+    "k0320": "正在启动文件互传…",
+    "k0321": "未连接局域网 / Wi‑Fi，没有可用的局域网地址",
     "k0322": " 个）",
     "k0323": "没有匹配的应用",
     "k0324": "没扫到第三方应用",
@@ -569,7 +569,20 @@
     "bt.modeNever": "不关闭",
     "bt.toast.lid": "已设为：合盖时关闭蓝牙",
     "bt.toast.sleep": "已设为：睡眠时关闭蓝牙",
-    "bt.toast.never": "已设为：不自动关闭蓝牙"
+    "bt.toast.never": "已设为：不自动关闭蓝牙",
+    "set.capture.title": "截图",
+    "set.capture.saveDir.title": "截图保存文件夹",
+    "set.capture.saveDir.desc": "点编辑器里的「保存」或「完成时同时保存」会把图片放到这里；自动命名，同名自动加序号。",
+    "set.capture.saveDir.pick": "选择文件夹…",
+    "set.capture.saveDir.reset": "恢复默认",
+    "set.capture.saveDir.resetDone": "已恢复默认保存目录",
+    "set.capture.saveDir.chosen": "保存目录已更新",
+    "set.capture.saveDir.cancelled": "已取消，保存目录未改",
+    "set.capture.ask.title": "每次保存都询问位置",
+    "set.capture.ask.desc": "关闭（默认）：保存直接写到上面的文件夹，不弹选择框。",
+    "set.capture.done.title": "完成时同时保存一份文件",
+    "set.capture.done.desc": "关闭（默认）：「完成」只复制到剪贴板并关闭编辑器；开启后同时保存一份 PNG 到上面的文件夹。",
+    "set.capture.saveFail": "设置保存失败"
   },
   "swift": {
     "about.appName": "流光拾账",
@@ -639,6 +652,9 @@
     "update.netFail": "联网检查失败：",
     "update.noRelease": "官网清单里没有流光拾账的发布信息",
     "update.noVersion": "官网清单缺少版本号",
-    "window.title": "流光拾账"
+    "window.title": "流光拾账",
+    "share.starting": "正在启动文件互传…",
+    "share.startTimeout": "文件互传启动超时，请重试；若仍失败，请检查端口 8765–8776 是否被其他程序占用。",
+    "share.warnNoLan": "未连接局域网 / Wi‑Fi（或没有可用的局域网地址），手机现在无法连接。请先连接 Wi‑Fi，再点「重新开启」。"
   }
 }

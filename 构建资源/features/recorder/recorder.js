@@ -107,6 +107,7 @@
       deleteOk: '移到废纸篓',
       deleteMsgPrefix: '将把这段录屏移到废纸篓：\n',
       savedToast: '录制已保存',
+      settingsSaveFail: '设置保存失败，已恢复为上次保存的值',
       openFailed: '操作没有成功，请稍后重试。',
       unsupportedOs: '当前 macOS 版本低于 12.3，无法使用屏幕录制。请升级系统后再试。',
       footNote: '能力说明：屏幕录制需要 macOS 12.3 及以上；系统声音需要 macOS 13 及以上；MP4 内含 H.264 视频与 AAC 音频（48 kHz 双声道）。',
@@ -217,6 +218,7 @@
       deleteOk: 'Move to Trash',
       deleteMsgPrefix: 'Move this recording to the Trash?\n',
       savedToast: 'Recording saved',
+      settingsSaveFail: 'Could not save settings; reverted to the last saved values',
       openFailed: 'The action did not succeed. Please try again.',
       unsupportedOs: 'Screen recording requires macOS 12.3 or later. Please update macOS and try again.',
       footNote: 'Capabilities: screen recording needs macOS 12.3+; system audio needs macOS 13+; the MP4 holds H.264 video and AAC audio (48 kHz stereo).',
@@ -398,6 +400,7 @@
     entries: [],
     dir: '',
     settingsLoaded: false,
+    savedOptions: null,
     options: { mode: 'full', systemAudio: false, microphone: false, quality: 'high', countdown: 3, showCursor: true },
     screenId: null,
     screensSig: '',
@@ -665,6 +668,7 @@
     state.options.countdown = normCountdown(s.countdown != null ? s.countdown : 3);
     var st = state.status || {};
     if (st.systemAudioSupported === false) state.options.systemAudio = false;
+    state.savedOptions = optionsSnapshot();
     renderAll();
   }
 
@@ -1027,9 +1031,8 @@
 
   // ---------- 设置同步 ----------
 
-  function persistSettings() {
-    if (!state.api) return;
-    var p = {
+  function optionsSnapshot() {
+    return {
       mode: state.options.mode,
       systemAudio: !!state.options.systemAudio,
       microphone: !!state.options.microphone,
@@ -1037,9 +1040,40 @@
       countdown: state.options.countdown,
       showCursor: !!state.options.showCursor
     };
+  }
+
+  function rollbackOptions() {
+    var s = state.savedOptions;
+    if (!s) return;
+    state.options.mode = s.mode;
+    state.options.systemAudio = !!s.systemAudio;
+    state.options.microphone = !!s.microphone;
+    state.options.quality = s.quality;
+    state.options.showCursor = s.showCursor !== false;
+    state.options.countdown = normCountdown(s.countdown);
+    renderAll();
+  }
+
+  function persistSettings() {
+    if (!state.api) return;
+    var p = optionsSnapshot();
+    // 保存失败要有提示并回滚界面（以前 fire-and-forget 丢弃结果，界面显示"已记住"但下次启动回旧值）。
+    function onFail(r) {
+      rollbackOptions();
+      if (state.api && typeof state.api.toast === 'function') {
+        state.api.toast((r && r.msg) || t('settingsSaveFail'), true);
+      }
+    }
     try {
       var pr = state.api.call('recorder.updateSettings', p);
-      if (pr && typeof pr.catch === 'function') pr.catch(function () {});
+      if (pr && typeof pr.then === 'function') {
+        pr.then(function (r) {
+          if (r && r.ok !== false) state.savedOptions = optionsSnapshot();
+          else onFail(r);
+        }, function (e) {
+          onFail({ msg: (e && e.msg) || t('settingsSaveFail') });
+        });
+      }
     } catch (e) { /* ignore */ }
   }
 

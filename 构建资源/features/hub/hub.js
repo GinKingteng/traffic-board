@@ -156,4 +156,34 @@
   });
 
   window.addEventListener('load', function () { activate(initial); });
+
+  // 输入焦点上报：面板里的搜索/翻译/日程输入框聚焦时，原生热键不触发（独立 WKWebView，需自己上报）。
+  (function () {
+    function isTextControl(t) {
+      if (!t || !t.tagName) return false;
+      const tag = t.tagName.toLowerCase();
+      if (tag === 'textarea') return true;
+      if (tag === 'input') {
+        const ty = (t.getAttribute('type') || 'text').toLowerCase();
+        return ['text', 'search', 'email', 'number', 'password', 'url', 'tel'].indexOf(ty) >= 0;
+      }
+      return !!t.isContentEditable;
+    }
+    let last = null;
+    function report(on) {
+      if (on === last) return;
+      last = on;
+      try {
+        const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hubBridge;
+        if (h) h.postMessage({ action: 'setTextInputFocus', focused: on });
+      } catch (e) { /* ignore */ }
+    }
+    document.addEventListener('focusin', function (e) { report(isTextControl(e.target)); }, true);
+    document.addEventListener('focusout', function () {
+      setTimeout(function () { report(isTextControl(document.activeElement)); }, 0);
+    }, true);
+    window.addEventListener('focus', function () { report(isTextControl(document.activeElement)); });
+    window.addEventListener('blur', function () { report(false); });
+    window.addEventListener('pagehide', function () { report(false); });
+  })();
 })();

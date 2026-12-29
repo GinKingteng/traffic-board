@@ -52,7 +52,7 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # ---------- 界面语言与词典 ----------
 # 与 Swift (menu/alert) 和 template.html 共用 构建资源/i18n/*.json。

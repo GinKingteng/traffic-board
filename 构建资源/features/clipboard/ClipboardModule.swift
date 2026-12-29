@@ -190,6 +190,36 @@ final class ClipboardModule: FeatureModule {
 
     func reopenFromDock() {}
 
+    // MARK: - 应用内自检辅助（仅 LIUGUANG_SELFTEST 使用）
+
+    /// 移除自检期间新增的剪贴板条目（createdAt >= since 且 id 不在 keep 中），连同 image 文件一起删，
+    /// 不跑 prune（不碰用户旧条目），并立即写回磁盘；返回被删 id。
+    /// 自检写入剪贴板的测试图必须在退出前从模块内存里也删掉，否则下次 shutdown 的 persistNow 会把
+    /// 悬空记录（image 文件已删）再次写回 history.json。
+    func selfTestRemoveNewItems(since: Date, keep: Set<String>) -> [String] {
+        var removed: [String] = []
+        let work = { [weak self] in
+            guard let self = self else { return }
+            self.ensureLoaded()
+            let ts = since.timeIntervalSince1970
+            var kept: [ClipItem] = []
+            for it in self.store.items {
+                if !keep.contains(it.id) && it.createdAt >= ts {
+                    self.removeImageFiles(for: it)
+                    removed.append(it.id)
+                } else {
+                    kept.append(it)
+                }
+            }
+            if !removed.isEmpty {
+                self.store.items = kept
+                self.persistNow()
+            }
+        }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+        return removed
+    }
+
     func handle(action: String, params: [String: Any], reply: @escaping ([String: Any]) -> Void) -> Bool {
         guard action.hasPrefix("clipboard.") else { return false }
         let name = String(action.dropFirst("clipboard.".count))

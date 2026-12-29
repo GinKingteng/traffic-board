@@ -601,7 +601,7 @@
         badge = h('span', {
           class: 'cal-badge ' + (isOff ? 'cal-badge-off' : 'cal-badge-work'),
           title: isOff ? L('法定放假（休）', 'Day off') : L('调休上班（班）', 'Make-up workday')
-        }, isOff ? '休' : '班');
+        }, isOff ? L('休', 'Off') : L('班', 'Work'));
       }
       var classes = ['cal-cell', 'cal-day'];
       if (d.weekday === 0 || d.weekday === 6) classes.push('is-weekend');
@@ -610,7 +610,22 @@
       if (isOff) classes.push('is-off');
       if (isMakeup) classes.push('is-makeup');
       if (evs.length) classes.push('has-events');
-      var aria = d.date + ' ' + WD_ZH[d.weekday] + ' ' + (d.lunar ? (d.lunar.monthName + d.lunar.dayName) : '') + (d.holiday ? ' ' + d.holiday.name + (isOff ? ' 休' : ' 班') : '') + (evs.length ? ' ' + L(evs.length + ' 条日程', evs.length + ' events') : '');
+      // 英文界面下 aria-label / title 也必须全英文：周几、农历、节日、休/班都不能残留中文。
+      var enNow = langNow() === 'en';
+      var wdAria = enNow ? WD_EN[d.weekday] : WD_ZH[d.weekday];
+      var lunarAria = '';
+      if (d.lunar) {
+        lunarAria = enNow
+          ? ((d.lunar.isLeap ? 'Leap ' : '') + 'Lunar ' + (d.lunar.month || '') + '/' + (d.lunar.day || '') + ' ')
+          : (d.lunar.monthName + d.lunar.dayName);
+      }
+      var holAria = '';
+      if (d.holiday) {
+        holAria = enNow
+          ? ' ' + (d.holiday.nameEn || d.holiday.name) + (isOff ? ' (Day off)' : ' (Make-up workday)')
+          : ' ' + d.holiday.name + (isOff ? ' 休' : ' 班');
+      }
+      var aria = d.date + ' ' + wdAria + ' ' + lunarAria + holAria + (evs.length ? ' ' + L(evs.length + ' 条日程', evs.length + ' events') : '');
       grid.appendChild(h('button', {
         class: classes.join(' '),
         type: 'button',
@@ -634,8 +649,8 @@
     for (var j = 0; j < trailing; j++) grid.appendChild(h('div', { class: 'cal-cell cal-blank', 'aria-hidden': 'true' }));
 
     var legend = h('div', { class: 'cal-legend' }, [
-      h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-badge cal-badge-off' }, '休'), L(' 法定放假', ' Day off')]),
-      h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-badge cal-badge-work' }, '班'), L(' 调休上班', ' Make-up workday')]),
+      h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-badge cal-badge-off' }, L('休', 'Off')), L(' 法定放假', ' Day off')]),
+      h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-badge cal-badge-work' }, L('班', 'Work')), L(' 调休上班', ' Make-up workday')]),
       h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-dot cal-dot-static' }), L(' 有日程', ' Has events')]),
       h('span', { class: 'cal-legend-item' }, [h('span', { class: 'cal-legend-today' }), L(' 今天', ' Today')])
     ]);
@@ -659,7 +674,7 @@
     var lunar = d.lunar || {};
     if (d.holiday) {
       if (d.holiday.isOffDay) return { key: 'off', zh: '法定放假（休）', en: 'Public holiday (day off)' };
-      return { key: 'makeup', zh: '调休上班（班）', en: 'Make-up workday (班)' };
+      return { key: 'makeup', zh: '调休上班（班）', en: 'Make-up workday' };
     }
     if (d.weekday === 0 || d.weekday === 6) return { key: 'weekend', zh: '周末休息', en: 'Weekend' };
     return { key: 'work', zh: '工作日', en: 'Workday' };

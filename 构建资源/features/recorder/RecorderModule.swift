@@ -243,6 +243,16 @@ private final class RecorderOverlayView: NSView {
         }
     }
 
+    /// 自检专用：不走真实鼠标事件，直接以拖拽收尾的同一结果回调选区。
+    func selfTestSelect(_ r: NSRect) {
+        let clamped = r.intersection(bounds)
+        guard clamped.width >= 24, clamped.height >= 24 else { return }
+        dragStart = NSPoint(x: clamped.minX, y: clamped.minY)
+        selection = clamped
+        tooSmall = false
+        onSelected?(displayID, clamped)
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
             onCancelled?()
@@ -367,6 +377,16 @@ private final class RecorderAreaSelector {
 
     func cancel() {
         finish(.cancelled, notify: false)
+    }
+
+    /// 自检专用：在当前选区浮层上直接完成一次选区（坐标为该浮层视图坐标，左上原点）。
+    func selfTestSelect(rect: CGRect) {
+        for win in windows {
+            if let v = win.contentView as? RecorderOverlayView {
+                v.selfTestSelect(NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height))
+                return
+            }
+        }
     }
 
     private func finish(_ result: RecorderSelectionResult, notify: Bool = true) {
@@ -1078,8 +1098,9 @@ final class RecorderModule: FeatureModule {
     private func hotkeyToggle() {
         switch phase {
         case .idle:
-            // 若当前设置是「区域」，handleStart 会进入选区；全屏则直接倒计时开始。
-            handleStart(params: [:]) { [weak self] r in
+            // 全局热键和录屏页走同一份已保存设置：区域/全屏、画质、麦克风、系统声音、倒计时都按用户选的来。
+            // （以前传空参数，parseOptions 会退回默认值，还会把已保存设置覆盖成全屏/无声/无麦克风。）
+            handleStart(params: savedSettings()) { [weak self] r in
                 if (r["ok"] as? Bool) == false { DispatchQueue.main.async { self?.hotkeyFailure(r) } }
             }
         case .recording, .paused:
@@ -1093,6 +1114,11 @@ final class RecorderModule: FeatureModule {
         }
     }
     private func hotkeyFailure(_ r: [String: Any]) {
+        // 应用内自检运行时不要弹模态框（会卡住自检）；把原因记下来写进报告。
+        if SelfTest.isActive {
+            SelfTest.lastHotkeyFailure = (r["msg"] as? String) ?? (r["code"] as? String) ?? "unknown"
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = recL("录屏没有开始或未能保存", "Recording did not start or save")
@@ -1262,7 +1288,8 @@ final class RecorderModule: FeatureModule {
                      "width": Double(r.width), "height": Double(r.height),
                      "displayID": Int(did)]
         let cd = recParamInt(p, "countdown") ?? 3
-        p["countdown"] = max(1, min(10, cd))
+        // 按保存值来：保存的是 0 秒（不倒数）就立即开始，不再强行钳成 1 秒。
+        p["countdown"] = max(0, min(10, cd))
         handleStart(params: p) { [weak self] res in
             if (res["ok"] as? Bool) == false { DispatchQueue.main.async { self?.hotkeyFailure(res) } }
             reply(res)
@@ -2148,9 +2175,15 @@ final class RecorderModule: FeatureModule {
         if params["microphone"] != nil { current["microphone"] = recParamBool(params, "microphone", fallback: false) }
         if params["showCursor"] != nil { current["showCursor"] = recParamBool(params, "showCursor", fallback: true) }
         if let cd = recParamInt(params, "countdown") { current["countdown"] = max(0, min(10, cd)) }
-        settingsCache = current
         let (entries, _) = readHistoryFile()
-        writeHistoryFile(entries: entries, settings: current)
+        // 写盘失败要明确告诉界面（之前恒返回成功，用户以为设置记住了，下次启动却回到旧值）。
+        guard writeHistoryFile(entries: entries, settings: current) else {
+            return failure(code: "settings.save",
+                           msg: recL("设置保存失败：无法写入录屏数据目录（请检查磁盘空间与权限）",
+                                     "Could not save settings: failed to write the recording data folder (check disk space and permissions)."),
+                           extra: ["settings": savedSettings()])
+        }
+        settingsCache = current
         return success(["settings": current, "msg": recL("已保存设置", "Settings saved")])
     }
 
@@ -2260,7 +2293,8 @@ final class RecorderModule: FeatureModule {
         return (entries, settings)
     }
 
-    private func writeHistoryFile(entries: [[String: Any]], settings: [String: Any]) {
+    @discardableResult
+    private func writeHistoryFile(entries: [[String: Any]], settings: [String: Any]) -> Bool {
         let payload: [String: Any] = [
             "version": 1,
             "updatedAt": Date().timeIntervalSince1970,
@@ -2269,11 +2303,16 @@ final class RecorderModule: FeatureModule {
         ]
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
-            return
+            return false
         }
         let url = historyFileURL()
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func upsertHistory(_ entry: [String: Any]) {
@@ -2397,6 +2436,25 @@ final class RecorderModule: FeatureModule {
         var d: [String: Any] = ["ok": false, "code": code, "msg": msg, "error": msg]
         for (k, v) in extra { d[k] = v }
         return d
+    }
+
+    // MARK: - 应用内自检辅助（仅 LIUGUANG_SELFTEST 使用）
+
+    var selfTestPhaseName: String { phase.name }
+    var selfTestHasAreaSelector: Bool { selector != nil }
+    var selfTestLastSavedResult: [String: Any] { lastSavedResult }
+    func selfTestHotkeyToggle() {
+        if Thread.isMainThread { hotkeyToggle() } else { DispatchQueue.main.async { self.hotkeyToggle() } }
+    }
+    /// 程序驱动区域选区（与真实拖拽走到同一个 onSelected 收尾）。
+    @discardableResult
+    func selfTestSelectArea(_ rect: CGRect) -> Bool {
+        guard let sel = selector else { return false }
+        sel.selfTestSelect(rect: rect)
+        return true
+    }
+    func selfTestCancelSelector() {
+        selector?.cancel()
     }
 }
 

@@ -38,6 +38,7 @@
   var toastTimer = null;
   var resizeTimer = null;
   var wheelAcc = 0;
+  var searchRenderTimer = null;
   var wheelLock = false;
   var wheelIdle = null;
   var lastKeyEscapeAt = 0;
@@ -478,7 +479,7 @@
   function appCell(app, scope, gid) {
     var box = h('div', { class: 'lp-icon-box' });
     if (app.icon) {
-      var img = h('img', { class: 'lp-icon', alt: '', draggable: 'false' });
+      var img = h('img', { class: 'lp-icon', alt: '', draggable: 'false', decoding: 'async' });
       img.src = app.icon;
       box.appendChild(img);
     } else {
@@ -509,7 +510,7 @@
       apps.slice(0, 9).forEach(function (a) {
         var mini = h('div', { class: 'lp-folder-mini' });
         if (a.icon) {
-          var im = h('img', { alt: '', draggable: 'false' });
+          var im = h('img', { alt: '', draggable: 'false', decoding: 'async' });
           im.src = a.icon;
           mini.appendChild(im);
         } else {
@@ -1482,7 +1483,9 @@
     model.search = refs.search.value || '';
     model.page = 0;
     closeCtx();
-    render();
+    // 输入防抖：每敲一个字都重建全部页的 DOM 会让搜索发涩；120ms 合并后再渲染
+    if (searchRenderTimer) clearTimeout(searchRenderTimer);
+    searchRenderTimer = setTimeout(function () { searchRenderTimer = null; render(); }, 120);
   }
 
   function onDocMouseDown(e) {
@@ -2056,14 +2059,21 @@
     closeCtx();
     if (modalState) cancelModal();
     cleanupDrag();
+    var hadSearch = !!(model.search || (refs.search && refs.search.value));
+    var hadFolder = !!model.folderId;
     model.search = '';
     if (refs.search) refs.search.value = '';
     model.page = 0;
     model.folderId = null;
     measureLayout();
-    render();
+    // 已加载过且没有搜索/文件夹要清：不要每次打开都重建全部页的 DOM（几百张图标同时解码是打开卡顿主因）
+    if (!model.loaded || hadSearch || hadFolder) render();
+    else { applyPageTransform(); renderFolder(); applyRovingFocus(); }
     focusSearchSoon();
-    if (bridgeAvailable()) fetchList({ full: true, silent: model.loaded });
+    // 每次打开都全量取列表 + 全部图标 base64 是卡顿主因之一；30 秒内再次打开直接用内存结果
+    if (bridgeAvailable() && (!model.loaded || Date.now() - model.lastLoadedAt > 30000)) {
+      fetchList({ full: true, silent: model.loaded });
+    }
   };
 
   // Esc：先让网页处理（弹窗/菜单/文件夹/搜索），网页没处理时原生兜底关闭。
@@ -2094,7 +2104,7 @@
     lang = String((api && api.lang) || 'zh').toLowerCase().indexOf('en') === 0 ? 'en' : 'zh';
     mounted = true;
     visible = true;
-    var canvas = h('div', { class: 'lch-page lp-root' });
+    var canvas = h('div', { class: 'lch-page lp-root lp-tab' });
     rootEl.replaceChildren(canvas);
     bootRoot(canvas, api);
     bindGlobalEvents();
@@ -2109,7 +2119,7 @@
     focusSearchSoon();
     if (!model.loaded) {
       if (!model.loading) fetchList({ full: true });
-    } else if (Date.now() - model.lastLoadedAt > 1200) {
+    } else if (Date.now() - model.lastLoadedAt > 30000) {
       fetchList({ full: true, silent: true });
     }
     startPoll();

@@ -6,8 +6,8 @@
     appTitle: ['截图标注', 'Annotate Screenshot'],
     ocr: ['提取文字', 'Extract Text'],
     pin: ['钉在桌面', 'Pin to Desktop'],
-    copy: ['复制', 'Copy'],
-    save: ['保存 PNG', 'Save PNG'],
+    done: ['完成', 'Done'],
+    save: ['保存', 'Save'],
     close: ['关闭', 'Close'],
     crop: ['裁剪', 'Crop'],
     long: ['长截图', 'Long capture'],
@@ -48,14 +48,14 @@
     busyTrans: ['正在翻译…', 'Translating…'],
     copyTransDone: ['已复制译文', 'Translation copied'],
     pinTip: ['钉在桌面：钉在截图原来的位置，一直置顶，可拖动', 'Pin in place on top of the desktop; drag to move'],
-    copyTip: ['复制当前画面到剪贴板（PNG）· ⌘C；回车 = 复制并关闭', 'Copy the current image to the clipboard (PNG) · Cmd/Ctrl+C; Return = copy & close'],
-    saveTip: ['保存为 PNG 文件（⌘/Ctrl+S）', 'Save as PNG file (Cmd/Ctrl+S)'],
-    closeTip: ['关闭编辑器', 'Close the editor'],
-    unsavedTitle: ['还有标注没有保存', 'Unsaved annotations'],
-    unsavedText: ['关闭后这些标注会丢失。要先保存吗？', 'These annotations will be lost if you close. Save first?'],
-    saveClose: ['保存并关闭', 'Save & Close'],
-    discardClose: ['不保存关闭', 'Discard & Close'],
+    doneTip: ['完成：复制到剪贴板并关闭（回车；⌘/Ctrl+C 仅复制不关闭）', 'Done: copy to the clipboard and close (Return; Cmd/Ctrl+C copies without closing)'],
+    saveTip: ['保存到保存目录（可在截图工具页设置；⌘/Ctrl+S）', 'Save to the save folder (configurable in Toolbox › Screenshot; Cmd/Ctrl+S)'],
+    closeTip: ['关闭（取消，不保存）', 'Close (cancel, nothing saved)'],
     keepEditing: ['继续编辑', 'Keep Editing'],
+    replaceTitle: ['还有标注没有保存', 'Unsaved annotations'],
+    replaceText: ['打开新截图前，这些标注会丢失。要先保存吗？', 'These annotations will be lost if you open another screenshot. Save first?'],
+    replaceSave: ['保存并替换', 'Save & Replace'],
+    replaceDiscard: ['不保存并替换', 'Discard & Replace'],
     undoTip: ['撤销（⌘/Ctrl+Z）', 'Undo (Cmd/Ctrl+Z)'],
     redoTip: ['重做（⇧⌘/Ctrl+Shift+Z）', 'Redo (Shift+Cmd/Ctrl+Z)'],
     customColor: ['自定义颜色', 'Custom color'],
@@ -134,7 +134,10 @@
     busyCount: 0,
     textBusy: false,
     showSource: false,
-    inPlaceRect: null
+    inPlaceRect: null,
+    replaceChoice: null,
+    lastEditMetrics: null,
+    lastCommitMetrics: null
   };
 
   function L(zh, en) { return lang === 'en' ? en : zh; }
@@ -300,6 +303,57 @@
     return Math.max(1, Math.min(6, 1 / d));
   }
 
+  // 文字标注的字体：编辑框（textarea）与画布（canvas）必须使用同一字体/字重。
+  function textFont(px) {
+    return '600 ' + px + 'px -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif';
+  }
+
+  // 与 CSS line-height 行盒一致的首行基线偏移：半行距 + 字体 ascent。
+  // fontBoundingBox* 与 CSS 使用的字体度量一致（WebKit 支持；拿不到时退回经验值）。
+  function textBaselineOffset(ctx, px, lh) {
+    var asc = (typeof ctx.fontBoundingBoxAscent === 'number' && isFinite(ctx.fontBoundingBoxAscent)) ? ctx.fontBoundingBoxAscent : px * 0.8;
+    var desc = (typeof ctx.fontBoundingBoxDescent === 'number' && isFinite(ctx.fontBoundingBoxDescent)) ? ctx.fontBoundingBoxDescent : px * 0.2;
+    return (lh - (asc + desc)) / 2 + asc;
+  }
+
+  // 「提交后写进图像的字号/行高」与「提交后在屏幕上显示的字号/行高」。
+  // 编辑框 textarea 的 CSS font-size/line-height 必须用这里的 screen 值（而不是旧代码的 size*displayScale）：
+  // 大图被缩小显示（displayScale<1，含 Retina 就地编辑 0.5）时，画布文字按 annK() 放大后再被舞台缩放，
+  // 屏幕上的字号始终是逻辑 size；旧代码把编辑框也乘了 displayScale，打的字看起来小一半/更多。
+  function textScreenMetrics(size) {
+    var k = annK();
+    var d = state.displayScale || 1;
+    var imageFontPx = (size || 28) * k;
+    var imageLh = Math.round(imageFontPx * 1.32);
+    return { imageFontPx: imageFontPx, imageLineHeightPx: imageLh,
+             screenFontPx: imageFontPx * d, screenLineHeightPx: imageLh * d };
+  }
+
+  // 软换行：按 wrapWidth（图像像素）在当前字体下贪心折行；硬换行 \n 保留。
+  // 编辑框（textarea）的宽度按显示缩放换算成图像像素后就是 wrapWidth；textarea 用
+  // word-break:break-all / line-break:anywhere（见 editor.css），与这里的逐字符折行一致。
+  function softWrapText(ctx, text, fontPx, wrapWidth) {
+    ctx.save();
+    ctx.font = textFont(fontPx);
+    var hard = String(text == null ? '' : text).split('\n');
+    var out = [];
+    var W = Number(wrapWidth) || 0;
+    for (var h = 0; h < hard.length; h++) {
+      var line = hard[h];
+      if (!W || ctx.measureText(line).width <= W) { out.push(line); continue; }
+      var chars = Array.from(line);
+      var cur = '';
+      for (var i = 0; i < chars.length; i++) {
+        var next = cur + chars[i];
+        if (cur && ctx.measureText(next).width > W) { out.push(cur); cur = chars[i]; }
+        else cur = next;
+      }
+      out.push(cur);
+    }
+    ctx.restore();
+    return out;
+  }
+
   function drawShape(ctx, s) {
     var W = ctx.canvas.width, H = ctx.canvas.height;
     ctx.save();
@@ -384,16 +438,19 @@
         }
         case 'text': {
           var size = (s.size || 28) * annK();
-          var lines = String(s.text || '').split('\n');
           var lh = Math.round(size * 1.32);
           ctx.fillStyle = s.color;
-          ctx.font = '600 ' + size + 'px -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif';
+          ctx.font = textFont(size);
           ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
+          ctx.textBaseline = 'alphabetic';
           ctx.shadowColor = L('rgba(0,0,0,0.42)', 'rgba(0,0,0,0.42)');
           ctx.shadowBlur = Math.max(2, size * 0.12);
           ctx.shadowOffsetY = 1;
-          for (var k = 0; k < lines.length; k++) ctx.fillText(lines[k], s.x, s.y + k * lh);
+          var baseOff = textBaselineOffset(ctx, size, lh);
+          // 提交时记录的 wrap（图像像素）= 编辑框当前屏幕宽度按显示缩放换算；超出就软换行，
+          // 与 textarea 里的折行一致；没有 wrap（旧形状/程序构造）按硬换行画。
+          var lines = softWrapText(ctx, s.text, size, s.wrap || 0);
+          for (var k = 0; k < lines.length; k++) ctx.fillText(lines[k], s.x, s.y + k * lh + baseOff);
           break;
         }
         case 'highlight': {
@@ -532,14 +589,17 @@
       return { x: s.x - rr, y: s.y - rr, w: rr * 2, h: rr * 2 };
     }
     if (s.type === 'text') {
-      var size = (s.size || 28) * k, lines = String(s.text || '').split('\n');
-      var wmax = 0, ctx = els.canvas ? els.canvas.getContext('2d') : null;
+      var size = (s.size || 28) * k;
+      var ctx = els.canvas ? els.canvas.getContext('2d') : null;
+      var lines = ctx ? softWrapText(ctx, s.text, size, s.wrap || 0) : String(s.text || '').split('\n');
+      var wmax = 0;
       if (ctx) {
-        ctx.save(); ctx.font = '600 ' + size + 'px -apple-system, "PingFang SC", "Helvetica Neue", sans-serif';
+        ctx.save(); ctx.font = textFont(size);
         for (var k = 0; k < lines.length; k++) wmax = Math.max(wmax, ctx.measureText(lines[k]).width);
         ctx.restore();
       } else wmax = size * (lines[0] || '').length;
-      return { x: s.x - 3, y: s.y - size * 1.05, w: wmax + 6, h: lines.length * size * 1.35 + 6 };
+      var lhT = Math.round(size * 1.32);
+      return { x: s.x - 3, y: s.y - 4, w: wmax + 6, h: lines.length * lhT + 8 };
     }
     var r = normRect(s.x1, s.y1, s.x2, s.y2);
     return { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
@@ -872,14 +932,20 @@
     var stageH = els.stage.clientHeight || 1;
     var left = p.x / W * stageW;
     var top = p.y / state.crop.h * stageH;
-    var fontPx = Math.max(11, size * dispScale);
-    ta.style.fontSize = fontPx + 'px';
+    // WYSIWYG：编辑框字号/行高 = 提交后画布文字在屏幕上实际渲染的像素（见 textScreenMetrics）。
+    var sm = textScreenMetrics(size);
+    ta.style.fontSize = sm.screenFontPx + 'px';
+    ta.style.lineHeight = sm.screenLineHeightPx + 'px';
     ta.style.left = Math.max(0, Math.min(stageW - 60, left)) + 'px';
     ta.style.top = Math.max(0, Math.min(stageH - 20, top)) + 'px';
     ta.style.width = Math.max(140, Math.min(420, stageW - left - 8)) + 'px';
-    ta.style.height = Math.max(30, Math.round(fontPx * 1.5)) + 'px';
+    ta.style.height = sm.screenLineHeightPx + 'px';
     ta.hidden = false;
-    state.textEdit = { x: p.x, y: p.y, size: size, color: state.color };
+    // 编辑框当前内容宽度（屏幕 px）换算成图像像素：与绘制时同一坐标系（crop 坐标）。
+    var wrapImg = stageW > 0 ? ta.clientWidth * W / stageW : 0;
+    state.textEdit = { x: p.x, y: p.y, size: size, color: state.color, wrap: wrapImg };
+    autoGrowTextarea();
+    state.lastEditMetrics = readTextareaMetrics();
     setTimeout(function () { try { ta.focus(); } catch (e) { /* ignore */ } }, 0);
   }
 
@@ -899,17 +965,110 @@
     ta.value = '';
     if (text) {
       pushUndo();
-      state.shapes.push({ type: 'text', x: te.x, y: te.y, text: text, color: te.color, size: te.size });
+      var shape = { type: 'text', x: te.x, y: te.y, text: text, color: te.color, size: te.size, wrap: te.wrap || 0 };
+      state.shapes.push(shape);
+      var sm = textScreenMetrics(te.size);
+      var cctx = els.canvas.getContext('2d');
+      var wrapped = softWrapText(cctx, text, sm.imageFontPx, shape.wrap);
+      // F6：softWrapText 内部 save()/restore() 会把 ctx.font 恢复成默认（10px）；量宽度前必须重设字体
+      cctx.font = textFont(sm.imageFontPx);
+      var maxW = 0;
+      for (var wi = 0; wi < wrapped.length; wi++) maxW = Math.max(maxW, cctx.measureText(wrapped[wi]).width);
+      state.lastCommitMetrics = { logicalSize: te.size, displayScale: (state.displayScale || 1), annK: annK(),
+        imageFontPx: sm.imageFontPx, imageLineHeightPx: sm.imageLineHeightPx,
+        screenFontPx: sm.screenFontPx, screenLineHeightPx: sm.screenLineHeightPx,
+        lines: wrapped.length, wrap: shape.wrap,
+        maxLineWidthImagePx: maxW, maxLineWidthScreenPx: maxW * (state.displayScale || 1),
+        heightScreenPx: wrapped.length * sm.screenLineHeightPx };
       render();
     }
   }
 
   function autoGrowTextarea() {
     var ta = els.textInput;
-    var minH = Math.max(30, Math.round(parseFloat(ta.style.fontSize || '14') * 1.5));
+    var lh = parseFloat(ta.style.lineHeight || '18') || 18;
     ta.style.height = 'auto';
-    ta.style.height = Math.max(minH, Math.min(240, ta.scrollHeight + 4)) + 'px';
+    ta.style.height = Math.max(lh, Math.min(12 * lh, ta.scrollHeight || lh)) + 'px';
   }
+
+  // 自检/离屏断言用：编辑框计算样式 vs 提交后画布文字在屏幕上应渲染的字号/行高/位置。
+  function readTextareaMetrics() {
+    var ta = els.textInput;
+    var cs = window.getComputedStyle(ta);
+    var num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
+    var te = state.textEdit;
+    var sm = te ? textScreenMetrics(te.size) : null;
+    var out = {
+      editing: !!te,
+      displayScale: state.displayScale || 1,
+      annK: annK(),
+      logicalSize: te ? te.size : 0,
+      renderFontImagePx: sm ? sm.imageFontPx : 0,
+      renderFontScreenPx: sm ? sm.screenFontPx : 0,
+      renderLineHeightScreenPx: sm ? sm.screenLineHeightPx : 0,
+      textareaFontPx: num(cs.fontSize),
+      textareaLineHeightPx: num(cs.lineHeight),
+      textareaPaddingLeft: num(cs.paddingLeft),
+      textareaPaddingTop: num(cs.paddingTop),
+      textareaBorderLeft: num(cs.borderLeftWidth),
+      textareaBorderTop: num(cs.borderTopWidth),
+      textareaLeft: num(cs.left),
+      textareaTop: num(cs.top),
+      expectedLeft: te ? te.x / state.crop.w * (els.stage.clientWidth || 1) : 0,
+      expectedTop: te ? te.y / state.crop.h * (els.stage.clientHeight || 1) : 0,
+      textareaWidthScreen: te ? ta.clientWidth : 0,
+      wrapImagePx: te ? (te.wrap || 0) : 0,
+      softLines: 0,
+      visualLines: 0,
+      maxSoftLineWidthImagePx: 0,
+      maxSoftLineWidthScreen: 0,
+      contentHeightPx: te ? (ta.scrollHeight || 0) : 0
+    };
+    if (te) {
+      var mc = els.canvas.getContext('2d');
+      var wr = softWrapText(mc, ta.value, te.size * annK(), te.wrap || 0);
+      mc.font = textFont(te.size * annK());
+      var mw = 0;
+      for (var mi = 0; mi < wr.length; mi++) mw = Math.max(mw, mc.measureText(wr[mi]).width);
+      out.softLines = wr.length;
+      out.maxSoftLineWidthImagePx = mw;
+      out.maxSoftLineWidthScreen = mw * (state.displayScale || 1);
+      out.visualLines = Math.round((ta.scrollHeight || 0) / Math.max(1, num(cs.lineHeight)));
+    }
+    return out;
+  }
+
+  // 自检/离屏：最近一条文字形状的 size / wrap / 折行行数与屏幕外接尺寸（提交、重绘后都能读）。
+  function lastTextShapeSummary() {
+    for (var i = state.shapes.length - 1; i >= 0; i--) {
+      var sh = state.shapes[i];
+      if (sh.type !== 'text') continue;
+      var c = els.canvas.getContext('2d');
+      var px = (sh.size || 28) * annK();
+      var d = state.displayScale || 1;
+      var wrapped = softWrapText(c, sh.text, px, sh.wrap || 0);
+      c.font = textFont(px);
+      var mw = 0;
+      for (var j = 0; j < wrapped.length; j++) mw = Math.max(mw, c.measureText(wrapped[j]).width);
+      return { size: sh.size, wrap: sh.wrap || 0, lines: wrapped.length,
+               maxLineWidthImagePx: mw, maxLineWidthScreenPx: mw * d,
+               displayScale: d, screenFontPx: px * d,
+               screenLineHeightPx: Math.round(px * 1.32) * d,
+               heightScreenPx: wrapped.length * Math.round(px * 1.32) * d };
+    }
+    return null;
+  }
+
+  window.__captureTextWysiwyg = function () {
+    return JSON.stringify({
+      edit: state.lastEditMetrics || null,
+      commit: state.lastCommitMetrics || null,
+      editingNow: state.textEdit ? readTextareaMetrics() : null,
+      displayScale: state.displayScale || 1,
+      annK: annK(),
+      shape: lastTextShapeSummary()
+    });
+  };
 
   /* ---------- 忙 / 提示 ---------- */
 
@@ -942,6 +1101,7 @@
 
   function toast(msg, bad) {
     var t = els.toast;
+    window.__lastToast = { text: String(msg || ''), bad: !!bad };
     t.textContent = msg || '';
     t.className = 'ed-toast' + (bad ? ' bad' : '');
     t.hidden = false;
@@ -955,6 +1115,8 @@
     try { document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'; } catch (e) { /* ignore */ }
     var all = els.app.querySelectorAll('[data-t]');
     for (var i = 0; i < all.length; i++) all[i].textContent = T(all[i].getAttribute('data-t'));
+    // 确认框若正开着（替换新图的三选一），按当前模式重刷文案，避免被通用 data-t 覆盖回关闭模式。
+    if (els.confirm && els.confirm.hidden === false) applyReplaceLabels();
     var titled = els.app.querySelectorAll('[data-t-title]');
     for (var j = 0; j < titled.length; j++) titled[j].title = T(titled[j].getAttribute('data-t-title'));
     var sw = els.colors.querySelectorAll('.ed-swatch');
@@ -1122,18 +1284,34 @@
     });
   }
 
-  // 回车 = 最常用的一步：复制到剪贴板并结束编辑（截完 → 标注 → 回车 → 粘贴）。
-  function copyAndClose() {
+  // 完成（主操作）：合成 → 写剪贴板 PNG → 关闭编辑器。不弹确认、不弹 NSSavePanel。
+  // 设置「完成时同时保存一份文件」开启时，原生同时自动保存到保存目录（自动命名、不弹面板）。
+  function doDone() {
     if (!state.img || state.busyCount > 0) return;
     var dataURL = composeOrWarn();
     if (!dataURL) return;
+    var params = { dataURL: dataURL, name: state.name || '', source: 'edit' };
+    if (state.id) params.id = state.id;
     showBusy(T('busyCopy'));
-    bridgeCall('capture.copyImage', { dataURL: dataURL }).then(function (res) {
+    bridgeCall('capture.doneImage', params).then(function (res) {
       hideBusy();
       if (res && res.ok) {
+        var msg;
+        if (res.saveError) {
+          // 「完成时同时保存」失败：剪贴板已复制，但文件没存成 → 不关闭编辑器，显示可见的错误提示，
+          // 让用户重试「完成/保存」或主动关闭（以前 320ms 后就关窗，错误 toast 看不到）。
+          state.modified = true;
+          msg = L('已复制到剪贴板，但保存文件失败：', 'Copied to clipboard, but saving the file failed: ') + res.saveError + L('。可重试或直接关闭。', '. Retry or close.');
+          window.__lastDoneToast = msg;
+          toast(msg, true);
+          return;
+        }
         state.modified = false;
-        toast(L('已复制到剪贴板', 'Copied to clipboard'));
-        setTimeout(function () { doClose(true); }, 260);
+        if (res.savedPath) msg = L('已复制（已保存到 ', 'Copied (saved to ') + res.savedPath + L('）', ')');
+        else msg = L('已复制到剪贴板', 'Copied to clipboard');
+        window.__lastDoneToast = msg;
+        toast(msg);
+        setTimeout(function () { doClose(); }, 320);
       } else {
         toast((res && res.msg) || T('toastFail'), true);
       }
@@ -1180,7 +1358,7 @@
       hideBusy();
       if (res && res.ok) {
         // 就地编辑：点一下「钉在桌面」= 钉在截图原位并置顶，编辑界面随即收起。
-        if (state.inPlace) { state.modified = false; doClose(true); return; }
+        if (state.inPlace) { state.modified = false; doClose(); return; }
         toast(L('已钉在桌面（拖动移动，右键更多操作）', 'Pinned on top (drag to move; right-click for more)'));
       } else {
         toast((res && res.msg) || T('toastFail'), true);
@@ -1383,28 +1561,61 @@
   }
 
   function hideCloseConfirm() {
+    if (state.replaceChoice) {
+      // 直接收起确认框（Esc / 点空白）等同「继续编辑」：替换请求得到取消结果。
+      var r = state.replaceChoice;
+      state.replaceChoice = null;
+      r('cancel');
+    }
     if (els.confirm) els.confirm.hidden = true;
   }
 
-  function doClose(force) {
-    if (state.textEdit) commitTextEdit();
-    // 有未保存的标注时不能点外面/按 Esc 就直接销毁；先问清楚。
-    if (force !== true && state.modified) {
-      if (els.confirm) {
-        els.confirm.hidden = false;
-        if (els.confirmCancel) { try { els.confirmCancel.focus(); } catch (e) { /* ignore */ } }
-      }
-      return;
-    }
-    hideCloseConfirm();
-    closeEditorNow();
+  // 替换确认文案（只有这一种确认；关闭/红叉/⌘W/Esc/点选区外都直接丢弃关闭）。
+  function applyReplaceLabels() {
+    var title = $('edConfirmTitle');
+    var text = els.confirm ? els.confirm.querySelector('.ed-confirm-text') : null;
+    if (title) title.textContent = T('replaceTitle');
+    if (text) text.textContent = T('replaceText');
+    if (els.confirmSave) els.confirmSave.textContent = T('replaceSave');
+    if (els.confirmDiscard) els.confirmDiscard.textContent = T('replaceDiscard');
+    if (els.confirmCancel) els.confirmCancel.textContent = T('keepEditing');
   }
 
-  function saveAndClose() {
-    hideCloseConfirm();
-    doSave().then(function (res) {
-      if (res && res.ok) doClose(true);
+  function showReplaceConfirm() {
+    if (!els.confirm) return;
+    applyReplaceLabels();
+    els.confirm.hidden = false;
+    if (els.confirmCancel) { try { els.confirmCancel.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  function resolveReplace(choice) {
+    var r = state.replaceChoice;
+    if (!r) return false;
+    state.replaceChoice = null;
+    r(choice);
+    return true;
+  }
+
+  // 原生在「再次截图 / 历史打开」前查询这两个入口。
+  function isDirty() {
+    return !!(state.modified || state.textEdit);
+  }
+  window.__captureIsDirty = isDirty;
+  // 替换确认（三选一），Promise 返回 save / discard / cancel。
+  window.__captureConfirmReplace = function () {
+    return new Promise(function (resolve) {
+      if (state.textEdit) commitTextEdit();
+      if (!els.confirm) { resolve('cancel'); return; }
+      state.replaceChoice = resolve;
+      showReplaceConfirm();
     });
+  };
+
+  // 关闭 = 取消/丢弃：直接关闭，不弹确认、不保存、不写文件（未保存标注丢弃）。
+  function doClose() {
+    if (state.textEdit) abortTextEdit();
+    hideCloseConfirm();
+    closeEditorNow();
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -1433,11 +1644,11 @@
       updateInfo();
     });
     els.saveBtn.addEventListener('click', doSave);
-    els.copyBtn.addEventListener('click', doCopy);
+    els.copyBtn.addEventListener('click', doDone);
     els.pinBtn.addEventListener('click', doPin);
     els.ocrBtn.addEventListener('click', doOcr);
     if (els.transBtn) els.transBtn.addEventListener('click', doTranslate);
-    els.closeBtn.addEventListener('click', function () { doClose(false); });
+    els.closeBtn.addEventListener('click', function () { doClose(); });
     if (els.cropBtn) els.cropBtn.addEventListener('click', function () {
       if (state.busyCount > 0) return;
       setTool('crop');
@@ -1453,8 +1664,19 @@
       doClose();
     }, true);
     if (els.confirmCancel) els.confirmCancel.addEventListener('click', hideCloseConfirm);
-    if (els.confirmDiscard) els.confirmDiscard.addEventListener('click', function () { hideCloseConfirm(); state.modified = false; doClose(true); });
-    if (els.confirmSave) els.confirmSave.addEventListener('click', saveAndClose);
+    if (els.confirmDiscard) els.confirmDiscard.addEventListener('click', function () {
+      // 不保存并替换（原生收到 discard 后自己替换/开新窗）。
+      if (state.replaceChoice) { resolveReplace('discard'); hideCloseConfirm(); state.modified = false; return; }
+      hideCloseConfirm();
+    });
+    if (els.confirmSave) els.confirmSave.addEventListener('click', function () {
+      // 保存并替换：先保存到保存目录（设置「每次保存都询问位置」开时才弹面板），成功后原生继续替换。
+      els.confirm.hidden = true;
+      doSave().then(function (res) {
+        if (res && res.ok) resolveReplace('save');
+        else resolveReplace('cancel');
+      });
+    });
     if (els.transLang) els.transLang.addEventListener('change', function () {
       var to = els.transLang.value;
       if (!state.ocrText || state.busyCount > 0 || state.textBusy) return;
@@ -1503,14 +1725,24 @@
 
     document.addEventListener('keydown', function (e) {
       var ae = document.activeElement;
-      var typing = ae === els.textInput || ae === els.ocrText || ae === els.colorPick || ae === els.width || (ae && ae.tagName === 'INPUT');
+      var aetag = (ae && ae.tagName ? ae.tagName.toLowerCase() : '');
+      // 焦点在任何可交互控件（按钮/链接/下拉/输入框/可编辑区）上时，回车必须留给控件自己的动作：
+      // 保存、钉图、翻译、关闭等；不能在这里吞掉回车去做「完成」。
+      var inControl = !!ae && ae !== document.body && (
+        aetag === 'button' || aetag === 'a' || aetag === 'input' || aetag === 'select' || aetag === 'textarea' ||
+        ae.isContentEditable === true ||
+        (ae.closest && !!ae.closest('[role="button"],[role="tab"],[role="link"],button,a[href],[contenteditable="true"]'))
+      );
+      var typing = ae === els.textInput || ae === els.ocrText || ae === els.colorPick || ae === els.width || (ae && ae.tagName === 'INPUT') || inControl;
       if (e.key === 'Escape') {
         if (els.confirm && !els.confirm.hidden) { e.preventDefault(); hideCloseConfirm(); return; }
         if (state.textEdit) return;
         if (state.dragging || state.draft || state.cropDraft) { cancelDraft(); return; }
         if (state.selected >= 0) { state.selected = -1; state.move = null; drawOverlay(); return; }
         if (!els.ocrPanel.hidden) { hideOcrPanel(); return; }
-        if (state.inPlace) { e.preventDefault(); doClose(); }
+        // 普通编辑器与就地编辑器一样：Esc 在最后一层取消并直接关闭（不确认、不保存）。
+        e.preventDefault();
+        doClose();
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !state.textEdit && state.selected >= 0 && state.selected < state.shapes.length) {
@@ -1522,11 +1754,11 @@
         return;
       }
       if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-        if (typing || state.textEdit || state.dragging || state.draft || state.cropDraft) return;
+        if (typing || inControl || state.textEdit || state.dragging || state.draft || state.cropDraft) return;
         if (els.confirm && !els.confirm.hidden) return;
         if (els.ocrPanel && !els.ocrPanel.hidden) return;  // OCR 结果面板开着时，回车留给面板里的控件/多行文本框
         e.preventDefault();
-        copyAndClose();
+        doDone();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
@@ -1603,4 +1835,31 @@
   } else {
     init();
   }
+
+  // 输入焦点上报：在文字标注/OCR 文本框里打字时，原生不再触发全局热键（编辑器是独立 WKWebView）。
+  (function () {
+    function isTextControl(t) {
+      if (!t || !t.tagName) return false;
+      var tag = t.tagName.toLowerCase();
+      if (tag === 'textarea') return true;
+      if (tag === 'input') {
+        var ty = (t.getAttribute('type') || 'text').toLowerCase();
+        return ['text', 'search', 'email', 'number', 'password', 'url', 'tel'].indexOf(ty) >= 0;
+      }
+      return !!t.isContentEditable;
+    }
+    var last = null;
+    function report(on) {
+      if (on === last) return;
+      last = on;
+      try { bridgeCall('capture.setTextInputFocus', { focused: on }).catch(function () {}); } catch (e) { /* ignore */ }
+    }
+    document.addEventListener('focusin', function (e) { report(isTextControl(e.target)); }, true);
+    document.addEventListener('focusout', function () {
+      setTimeout(function () { report(isTextControl(document.activeElement)); }, 0);
+    }, true);
+    window.addEventListener('focus', function () { report(isTextControl(document.activeElement)); });
+    window.addEventListener('blur', function () { report(false); });
+    window.addEventListener('pagehide', function () { report(false); });
+  })();
 })();

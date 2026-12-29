@@ -21,6 +21,7 @@
   var refs = {};
   var dragInfo = null, suppressClick = false;
   var visible = false;
+  var overlayEntranceShown = false; // 浮层本次显示是否已播放入场（同一轮显示里重复 __launcherShow 不重播，避免闪一下）
   var mounted = false;
   var listenersBound = false;
   var pollTimer = null;
@@ -38,6 +39,7 @@
   var toastTimer = null;
   var resizeTimer = null;
   var wheelAcc = 0;
+  var searchRenderTimer = null;
   var wheelLock = false;
   var wheelIdle = null;
   var lastKeyEscapeAt = 0;
@@ -478,7 +480,7 @@
   function appCell(app, scope, gid) {
     var box = h('div', { class: 'lp-icon-box' });
     if (app.icon) {
-      var img = h('img', { class: 'lp-icon', alt: '', draggable: 'false' });
+      var img = h('img', { class: 'lp-icon', alt: '', draggable: 'false', decoding: 'async' });
       img.src = app.icon;
       box.appendChild(img);
     } else {
@@ -509,7 +511,7 @@
       apps.slice(0, 9).forEach(function (a) {
         var mini = h('div', { class: 'lp-folder-mini' });
         if (a.icon) {
-          var im = h('img', { alt: '', draggable: 'false' });
+          var im = h('img', { alt: '', draggable: 'false', decoding: 'async' });
           im.src = a.icon;
           mini.appendChild(im);
         } else {
@@ -688,7 +690,8 @@
     if (!IS_TAB) {
       // 全屏启动台：对齐 LaunchOS 实测布局（1920×1243 屏幕为 7 列 × 5 行，图标框 108px）。
       // 图标已裁掉系统留白并撑满框，108px 框的可见约 104px，与 LaunchOS 的图标一致。
-      var sidePad = Math.max(24, Math.round(w * 0.075));
+      // 参考 1920 宽实测：列距 240px（左右各留 120px），7 列总宽 1680
+      var sidePad = Math.max(24, Math.round(w * 0.0625));
       var availW = Math.max(160, w - sidePad * 2);
       cols = w >= 1500 ? 7 : Math.max(4, Math.min(8, Math.floor(w / 170)));
       cols = Math.max(1, cols);
@@ -782,6 +785,8 @@
       setTimeout(function () {
         try {
           if (opts.mode === 'prompt') { refs.modalInput.focus(); refs.modalInput.select(); }
+          // 危险操作（卸载应用、删除文件夹等）默认焦点落在「取消」：回车不会误确认。
+          else if (opts.danger || opts.focusCancel) refs.modalCancel.focus();
           else refs.modalOk.focus();
         } catch (e) { /* ignore */ }
       }, 20);
@@ -1475,7 +1480,9 @@
     model.search = refs.search.value || '';
     model.page = 0;
     closeCtx();
-    render();
+    // 输入防抖：每敲一个字都重建全部页的 DOM 会让搜索发涩；120ms 合并后再渲染
+    if (searchRenderTimer) clearTimeout(searchRenderTimer);
+    searchRenderTimer = setTimeout(function () { searchRenderTimer = null; render(); }, 120);
   }
 
   function onDocMouseDown(e) {
@@ -2046,17 +2053,39 @@
   window.__launcherShow = function () {
     if (IS_TAB || !root) return;
     visible = true;
+    // 入场：先移除 is-open 让内容回到 opacity:0 / scale(1.04)，再把 is-open 加上触发 .18s 过渡
+    // （原生窗口同时做 alpha 0→1）。先强制一次样式计算，确保连续打开/关闭也能重新播放。
+    if (!overlayEntranceShown) {
+      overlayEntranceShown = true;
+      root.classList.remove('is-open');
+      void root.offsetWidth;
+      requestAnimationFrame(function () { if (root) root.classList.add('is-open'); });
+    }
     closeCtx();
     if (modalState) cancelModal();
     cleanupDrag();
+    var hadSearch = !!(model.search || (refs.search && refs.search.value));
+    var hadFolder = !!model.folderId;
     model.search = '';
     if (refs.search) refs.search.value = '';
     model.page = 0;
     model.folderId = null;
     measureLayout();
-    render();
+    // 已加载过且没有搜索/文件夹要清：不要每次打开都重建全部页的 DOM（几百张图标同时解码是打开卡顿主因）
+    if (!model.loaded || hadSearch || hadFolder) render();
+    else { applyPageTransform(); renderFolder(); applyRovingFocus(); }
     focusSearchSoon();
-    if (bridgeAvailable()) fetchList({ full: true, silent: model.loaded });
+    // 每次打开都全量取列表 + 全部图标 base64 是卡顿主因之一；30 秒内再次打开直接用内存结果
+    if (bridgeAvailable() && (!model.loaded || Date.now() - model.lastLoadedAt > 30000)) {
+      fetchList({ full: true, silent: model.loaded });
+    }
+  };
+
+  // 关闭：原生在开始窗口淡出（~0.11s）前调用，让内容同步淡出
+  window.__launcherHide = function () {
+    if (IS_TAB || !root) return;
+    overlayEntranceShown = false;
+    root.classList.remove('is-open');
   };
 
   // Esc：先让网页处理（弹窗/菜单/文件夹/搜索），网页没处理时原生兜底关闭。
@@ -2102,7 +2131,7 @@
     focusSearchSoon();
     if (!model.loaded) {
       if (!model.loading) fetchList({ full: true });
-    } else if (Date.now() - model.lastLoadedAt > 1200) {
+    } else if (Date.now() - model.lastLoadedAt > 30000) {
       fetchList({ full: true, silent: true });
     }
     startPoll();
@@ -2203,4 +2232,34 @@
   } else {
     initOverlay();
   }
+
+  // 启动台搜索框的输入焦点上报（独立浮层）：聚焦时原生热键不再触发，字符正常输入。
+  if (!IS_TAB) (function () {
+    function isTextControl(t) {
+      if (!t || !t.tagName) return false;
+      var tag = t.tagName.toLowerCase();
+      if (tag === 'textarea') return true;
+      if (tag === 'input') {
+        var ty = (t.getAttribute('type') || 'text').toLowerCase();
+        return ['text', 'search', 'email', 'number', 'password', 'url', 'tel'].indexOf(ty) >= 0;
+      }
+      return !!t.isContentEditable;
+    }
+    var last = null;
+    function report(on) {
+      if (on === last) return;
+      last = on;
+      try {
+        var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.launcherBridge;
+        if (h) h.postMessage({ action: 'setTextInputFocus', focused: on });
+      } catch (e) { /* ignore */ }
+    }
+    document.addEventListener('focusin', function (e) { report(isTextControl(e.target)); }, true);
+    document.addEventListener('focusout', function () {
+      setTimeout(function () { report(isTextControl(document.activeElement)); }, 0);
+    }, true);
+    window.addEventListener('focus', function () { report(isTextControl(document.activeElement)); });
+    window.addEventListener('blur', function () { report(false); });
+    window.addEventListener('pagehide', function () { report(false); });
+  })();
 })();

@@ -42,8 +42,39 @@ final class HotkeyCenter {
     private var retryTimer: Timer?
     private var pauseTimer: Timer?
     private var failed: Set<String> = []
-    /// 网页输入框/文本域/contenteditable 是否聚焦（由主窗口桥上报）。
-    private var webTextInputFocused = false
+    /// 网页输入框/文本域/contenteditable 是否聚焦（由各承载页面桥上报）。
+    /// 每个承载面用自己的 source 分开记：关掉编辑器/面板时只清自己的那一份，
+    /// 不会把别处仍聚焦的输入框状态一起抹掉。
+    private var webTextFocusSources: Set<String> = []
+    private var webTextInputFocused: Bool { return !webTextFocusSources.isEmpty }
+    /// 用「只监听、不拦截」的 NSEvent 监听器处理的低修饰键绑定（无 ⌘/⌥/⌃、非纯功能键）。
+    private var localMonitors: [String: Any] = [:]
+    private var globalMonitors: [String: Any] = [:]
+    /// F1–F20 纯功能键：作为单键时仍可走 Carbon（不产生字符、也不是编辑键，不会吞字）。
+    private static let functionKeyCodes: Set<UInt32> = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90
+    ]
+
+    /// 是否必须走「被动监听、不吞键」：所有无 ⌘/⌥/⌃ 的绑定（含无修饰单键与仅 Shift 组合），
+    /// 除 F1–F20 纯功能键外。
+    /// 覆盖字母/数字/标点/Tab/Esc/退格/删除/方向键/Home/End/PageUp/PageDown/空格/回车等：
+    /// 这些键走 Carbon 会在全局吞掉编辑键（例如 Tab 不能切换焦点、退格删不了字）。
+    /// 未授予辅助功能时全局被动监听无法安装，此时不退回 Carbon（宁可不全局触发，也不吞键）。
+    private func isPassiveBinding(_ b: Binding) -> Bool {
+        let strong = UInt32(cmdKey | optionKey | controlKey)
+        if (b.modifiers & strong) != 0 { return false }
+        if HotkeyCenter.functionKeyCodes.contains(b.keyCode) { return false }
+        return true
+    }
+
+    private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if flags.contains(.command) { m |= UInt32(cmdKey) }
+        if flags.contains(.shift) { m |= UInt32(shiftKey) }
+        if flags.contains(.option) { m |= UInt32(optionKey) }
+        if flags.contains(.control) { m |= UInt32(controlKey) }
+        return m
+    }
 
     private var settingsPath: String { kSupport + "/feature_data/hotkeys.json" }
 
@@ -111,6 +142,10 @@ final class HotkeyCenter {
         if let ref = refs[id] { UnregisterEventHotKey(ref) }
         refs[id] = nil
         if let eid = eventIDs[id] { eventMap[eid] = nil; eventIDs[id] = nil }
+        if let m = localMonitors[id] { NSEvent.removeMonitor(m) }
+        localMonitors[id] = nil
+        if let m = globalMonitors[id] { NSEvent.removeMonitor(m) }
+        globalMonitors[id] = nil
     }
 
     @discardableResult
@@ -119,6 +154,39 @@ final class HotkeyCenter {
         guard !paused else { return false }
         unregisterOne(id)
         guard let b = current[id] else { return false }
+        // 无 ⌘/⌥/⌃ 的非功能键（单键/仅 Shift）：Carbon 会把按键从当前应用拿走，
+        // 文本框中就打不出字、编辑键也会失灵。改用本地/全局 NSEvent 被动监听：
+        // 只在「非输入焦点」时触发，事件本身照常送到原应用。
+        if isPassiveBinding(b) {
+            let handler: (NSEvent) -> Bool = { [weak self] ev in
+                guard let self = self, !self.paused else { return false }
+                guard ev.keyCode == UInt16(b.keyCode),
+                      self.carbonModifiers(from: ev.modifierFlags) == b.modifiers else { return false }
+                // 输入框/文本域聚焦（网页上报 + 系统可访问性兜底）：不拦截、不触发，字符照常输入。
+                if self.webTextInputFocused || self.systemTextInputFocused() { return false }
+                if ev.isARepeat { return true }
+                if let h = self.handlers[id] { DispatchQueue.main.async { h() } }
+                return true
+            }
+            if let lm = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { ev in
+                return handler(ev) ? nil : ev
+            }) {
+                localMonitors[id] = lm
+            }
+            // 全局监听器不会收到本应用自己的事件；未授予辅助功能时系统不会安装全局监听，
+            // 此时至少保证不吞字（本应用内由本地监听器正常触发）。
+            // 未授予辅助功能时明确不注册全局被动监听（也不退回 Carbon 吞键）：只保留应用内本地监听。
+            if AXIsProcessTrusted() {
+                if let gm = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { ev in
+                    _ = handler(ev)
+                }) {
+                    globalMonitors[id] = gm
+                }
+            }
+            failed.remove(id)
+            if failed.isEmpty { retryTimer?.invalidate(); retryTimer = nil }
+            return true
+        }
         installIfNeeded()
         let eid = nextEventID
         nextEventID += 1
@@ -154,9 +222,14 @@ final class HotkeyCenter {
         retryTimer = t
     }
 
-    /// 主窗口 web 页面通过 tbBridge 上报的输入焦点。
-    func setWebTextInputFocused(_ focused: Bool) {
-        webTextInputFocused = focused
+    /// 各承载页面通过自己的桥上报的输入焦点（主窗口 main / 编辑器 capture / 快捷面板 hub / 启动台 launcher）。
+    func setWebTextInputFocused(_ focused: Bool, source: String = "main") {
+        let apply = { [weak self] in
+            guard let self = self else { return }
+            if focused { self.webTextFocusSources.insert(source) }
+            else { self.webTextFocusSources.remove(source) }
+        }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 
     /// 用系统可访问性判断当前焦点是否在文本框/可编辑区域（其他应用与原生输入框）。
@@ -201,9 +274,21 @@ final class HotkeyCenter {
                 "defaultLabel": comboLabel(keyCode: d.keyCode, modifiers: d.modifiers),
                 "keyCode": Int(b.keyCode),
                 "modifiers": Int(b.modifiers),
-                "active": refs[d.id] != nil,
+                "active": refs[d.id] != nil || localMonitors[d.id] != nil,
+                "needsAccessibility": isPassiveBinding(b),
                 "isDefault": b.keyCode == d.keyCode && b.modifiers == d.modifiers
             ]
+        }
+    }
+
+    /// 启动台绑定 ⌥Space 且 LaunchOS 正在运行时为 true（只用于工具箱快捷键面板的黄色提示；
+    /// 不改默认键、不杀别的应用）。LaunchOS 未运行或启动台改绑了别的键 → false。
+    func launchOSConflict() -> Bool {
+        ensureLoaded()
+        let b = current["launcher"] ?? Binding(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
+        guard b.keyCode == UInt32(kVK_Space), b.modifiers == UInt32(optionKey) else { return false }
+        return NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier == "app.remixdesign.LaunchOS" && !$0.isTerminated
         }
     }
 
@@ -265,7 +350,12 @@ final class HotkeyCenter {
         }
         if wasPaused { paused = true }
         save()
-        return ["ok": true]
+        var out: [String: Any] = ["ok": true]
+        if isPassiveBinding(Binding(keyCode: keyCode, modifiers: mods)) && !AXIsProcessTrusted() {
+            out["notice"] = msg("单键热键已保存：需要开启「辅助功能」才能在其他应用里触发；未开启时不会吞字或吞编辑键（本应用内仍可触发）。",
+                                "Single-key shortcut saved. Accessibility permission is needed to trigger it in other apps; without it, typing and editing keys are never swallowed (it still works inside this app).")
+        }
+        return out
     }
 
     func resetAll() -> [String: Any] {
@@ -278,7 +368,10 @@ final class HotkeyCenter {
             current[d.id] = Binding(keyCode: d.keyCode, modifiers: d.modifiers)
             if handlers[d.id] != nil, !registerOne(d.id) { bad.append(name(of: d)) }
         }
-        if wasPaused { paused = true } else { save() }
+        // 暂停只是运行时状态（录制新键期间不触发）；恢复默认值必须无条件落盘，
+        // 否则暂停态下 reset 后重启又会读回旧的自定义键。
+        if wasPaused { paused = true }
+        save()
         return ["ok": true, "failed": bad]
     }
 
@@ -390,6 +483,30 @@ final class HotkeyCenter {
         default: return "Key\(code)"
         }
     }
+
+    // MARK: - 应用内自检辅助（仅 LIUGUANG_SELFTEST 使用）
+
+    func selfTestIsPassive(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        return isPassiveBinding(Binding(keyCode: keyCode, modifiers: modifiers))
+    }
+    /// 当前内存中的绑定与注册方式：carbonRegistered / localMonitor / globalMonitor。
+    func selfTestRegistration(id: String) -> [String: Any] {
+        ensureLoaded()
+        let b = current[id]
+        return ["keyCode": b.map { Int($0.keyCode) } ?? -1,
+                "modifiers": b.map { Int($0.modifiers) } ?? -1,
+                "carbonRegistered": refs[id] != nil,
+                "localMonitor": localMonitors[id] != nil,
+                "globalMonitor": globalMonitors[id] != nil,
+                "paused": paused]
+    }
+    /// 与监听器相同的触发判定（不含事件键码匹配）：用于验证输入焦点时不触发。
+    func selfTestWouldTrigger(id: String) -> Bool {
+        ensureLoaded()
+        guard !paused, current[id] != nil, handlers[id] != nil else { return false }
+        return !(webTextInputFocused || systemTextInputFocused())
+    }
+    var selfTestTextFocusSources: [String] { return Array(webTextFocusSources).sorted() }
 }
 
 /// 工具箱「快捷键」板块的原生桥：hotkeys.get / hotkeys.set / hotkeys.reset / hotkeys.pause / hotkeys.resume
@@ -399,7 +516,9 @@ final class HotkeyModule: FeatureModule {
     func handle(action: String, params: [String: Any], reply: @escaping ([String: Any]) -> Void) -> Bool {
         switch action {
         case "hotkeys.get":
-            reply(["ok": true, "items": HotkeyCenter.shared.snapshot()])
+            reply(["ok": true, "items": HotkeyCenter.shared.snapshot(),
+                   "axTrusted": AXIsProcessTrusted(),
+                   "launchOSConflict": HotkeyCenter.shared.launchOSConflict()])
         case "hotkeys.set":
             guard let key = params["id"] as? String,
                   let kc = (params["keyCode"] as? NSNumber)?.uint32Value,

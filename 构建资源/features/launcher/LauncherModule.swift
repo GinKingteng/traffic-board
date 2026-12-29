@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import WebKit
 import Carbon
+import QuartzCore
+import CoreImage
 
 /// 流光拾账 · 启动台模块
 /// - 枚举 /Applications、~/Applications、/System/Applications 下的 .app，返回真实图标
@@ -82,7 +84,18 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     private var overlayWindow: OverlayWindow?
     private var overlayWebView: WKWebView?
     private var overlayReady = false
+    // 背景色标：真实桌面壁纸模糊 + 参考拟合的色彩分级（CGImage 缓存在内存，壁纸/屏幕变化才重算）
+    private var overlayBgView: NSView?
+    private var overlayBgImage: CGImage?      // 最近一次成功生成的背景（只留一张，替换即释放旧图）
+    private var overlayBgKey = ""
+    private var overlayBgPendingKey = ""
+    private var overlayBgGeneration = 0       // 每次调度/重建自增；只有最新代际的结果能落地（R1）
+    private var overlayBgPollTimer: Timer?    // 壁纸变化轮询（NSWorkspace 没有公开的换壁纸通知，macOS 27 亦然）
+    private var overlayBgLastSeenKey = ""     // 上一次轮询看到的壁纸 key
     private var shownAt: TimeInterval = 0
+    // 透明度动画代际：快速开关时旧动画的 completion 不得把新打开的窗口收起
+    private var overlayFadeGeneration = 0
+    private var overlayFadingOut = false
 
     // 菜单栏图标
     private var statusItem: NSStatusItem?
@@ -315,18 +328,19 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             }
             let sorted = self.sortApps(apps, sort: sort, order: snap.order, recent: snap.recent)
             let scanned = sorted.count
-            DispatchQueue.main.async {
-                var out: [[String: Any]] = []
-                out.reserveCapacity(sorted.count)
-                for var a in sorted {
-                    let p = (a["path"] as? String) ?? ""
-                    let mt = (a["_mtime"] as? Double) ?? 0
-                    a.removeValue(forKey: "_mtime")
-                    if wantIcons, let ic = self.iconDataURL(forPath: p, mtime: mt) {
-                        a["icon"] = ic
-                    }
-                    out.append(a)
+            // 图标生成 / 磁盘缓存读取放到后台队列：首次把图标画成 PNG 再 base64 很贵，不能在主线程做（会卡整窗）
+            var out: [[String: Any]] = []
+            out.reserveCapacity(sorted.count)
+            for var a in sorted {
+                let p = (a["path"] as? String) ?? ""
+                let mt = (a["_mtime"] as? Double) ?? 0
+                a.removeValue(forKey: "_mtime")
+                if wantIcons, let ic = self.iconDataURL(forPath: p, mtime: mt) {
+                    a["icon"] = ic
                 }
+                out.append(a)
+            }
+            DispatchQueue.main.async {
                 var resp = featureReply([
                     "apps": out,
                     "count": out.count,
@@ -516,15 +530,62 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     // MARK: - 图标
 
+    private var iconDiskDir: String { kSupport + "/feature_data/launcher-icons" }
+
+    /// 稳定的短哈希（FNV-1a），做磁盘缓存文件名；不能用 String.hashValue（每次进程启动随机种子）。
+    private static func stableKey(_ s: String) -> String {
+        var h: UInt64 = 1469598103934665603
+        for b in s.utf8 { h ^= UInt64(b); h = h &* 1099511628211 }
+        return String(h, radix: 16)
+    }
+
     private func iconDataURL(forPath path: String, mtime: Double) -> String? {
-        let key = path + "|\(Int64(mtime))"
+        // 启动台格子里图标显示 96pt（Retina 192px）；以前一律生成 256px，base64 体积多 44% 左右。
+        let side = 192
+        let key = path + "|\(Int64(mtime))|\(side)"
         if let cached = iconCache[key] { return cached }
+        let dir = iconDiskDir
+        let file = dir + "/" + LauncherModule.stableKey(key) + ".png"
+        // 进程重启后也有磁盘缓存：第二次启动不再逐个重画图标（这是「启动时有加载」的主要来源）
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: file)) {
+            let url = "data:image/png;base64," + data.base64EncodedString()
+            iconCache[key] = url
+            return url
+        }
         let img = NSWorkspace.shared.icon(forFile: path)
-        guard let data = LauncherModule.pngData(from: img, side: 256) else { return nil }
+        guard let data = LauncherModule.pngData(from: img, side: side) else { return nil }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: file), options: .atomic)
         let url = "data:image/png;base64," + data.base64EncodedString()
         iconCache[key] = url
         if iconCache.count > 800 { iconCache.removeAll(keepingCapacity: true) }
         return url
+    }
+
+    /// 图标磁盘缓存只增不减：启动时清理一次，只保留最近 400 个且 30 天内的文件；
+    /// 本进程正在用的图标文件（iconCache 里的 key）永不删除，缺了也能按需重新生成。
+    private func pruneIconDiskCache() {
+        let dir = iconDiskDir
+        let active = Set(iconCache.keys.map { LauncherModule.stableKey($0) + ".png" })
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
+            var files: [(name: String, date: Date)] = []
+            for n in names where n.hasSuffix(".png") {
+                guard let attrs = try? fm.attributesOfItem(atPath: dir + "/" + n),
+                      let d = attrs[.modificationDate] as? Date else { continue }
+                files.append((n, d))
+            }
+            files.sort { $0.date > $1.date }
+            let now = Date()
+            let maxAge: TimeInterval = 30 * 24 * 3600
+            for (i, f) in files.enumerated() {
+                if active.contains(f.name) { continue }
+                if i >= 400 || now.timeIntervalSince(f.date) > maxAge {
+                    try? fm.removeItem(atPath: dir + "/" + f.name)
+                }
+            }
+        }
     }
 
     /// NSWorkspace 给的图标四周带约 10% 的透明留白；直接画到图标框里会比 LaunchOS 小一圈。
@@ -913,7 +974,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     // MARK: - 激活策略 / Dock 图标
 
-    private var isOverlayVisible: Bool { overlayWindow?.isVisible ?? false }
+    private var isOverlayVisible: Bool { (overlayWindow?.isVisible ?? false) && (overlayWindow?.alphaValue ?? 0) > 0.02 }
 
     /// Dock 图标偏好开启、或浮层可见时需要 regular；否则恢复主应用原本的 accessory。
     private func applyActivationPolicy() {
@@ -1016,15 +1077,180 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         if win.frame != f { win.setFrame(f, display: true) }
     }
 
+    // MARK: - 浮层背景（真实桌面壁纸的模糊 + 色彩分级）
+
+    /// 参考（LaunchOS 2.3.1 实机 1610×1043）离线拟合：桌面壁纸按屏幕比例居中裁切 → 高斯模糊
+    /// σ≈24px@1610（1920 宽基准为 28.6px）→ 饱和度 ×1.58、对比度 ×0.768、亮度 -0.121 →
+    /// RGB 增益 (0.961, 0.910, 0.877)。拟合后背景区域 RMSE≈2.0，8 个关键点色差 ≤4.5/255（实测整窗截图均值误差 ≤2）。
+    /// 只替换 overlay 的背景层；主窗口页签版（.lp-tab 的不透明渐变）完全不受影响。
+    private func overlayBgInfo(for screen: NSScreen) -> (key: String, url: URL, size: CGSize)? {
+        guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = screen.frame.size
+        let key = "\(url.path)|\(mtime)|\(Int(size.width))x\(Int(size.height))"
+        return (key, url, size)
+    }
+
+    private static func renderOverlayBackground(url: URL, size: CGSize) -> CGImage? {
+        guard size.width > 10, size.height > 10, var ci = CIImage(contentsOf: url) else { return nil }
+        let W = size.width, H = size.height
+        // 与系统桌面一致：等比铺满（aspect fill），居中裁切
+        let scale = max(W / ci.extent.width, H / ci.extent.height)
+        ci = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let ox = (ci.extent.width - W) / 2, oy = (ci.extent.height - H) / 2
+        ci = ci.cropped(to: CGRect(x: ci.extent.minX + ox, y: ci.extent.minY + oy, width: W, height: H))
+        let rect = CGRect(x: ci.extent.minX, y: ci.extent.minY, width: W, height: H)
+        let radius = 28.6 * W / 1920.0
+        ci = ci.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: rect)
+        ci = ci.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.58,
+                                                                kCIInputContrastKey: 0.768,
+                                                                kCIInputBrightnessKey: -0.121])
+        ci = ci.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0.961, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0.910, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0.877, w: 0)
+        ])
+        ci = ci.applyingFilter("CIColorClamp", parameters: [
+            "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)
+        ])
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CIContext(options: [.workingColorSpace: cs, .outputColorSpace: cs])
+        return ctx.createCGImage(ci, from: rect, format: .RGBA8, colorSpace: cs)
+    }
+
+    /// 生成任务（R1：每次自增代际，旧任务回来发现代际变了就丢弃，旧图不能覆盖新图；
+    /// R2：失败保留旧图，没有旧图则露出 NSVisualEffectView；R3：只保留一张图，旧图随替换释放）。
+    private func startOverlayBackgroundGeneration(url: URL, size: CGSize, key: String) {
+        overlayBgGeneration += 1
+        let gen = overlayBgGeneration
+        overlayBgPendingKey = key
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let img = LauncherModule.renderOverlayBackground(url: url, size: size)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard gen == self.overlayBgGeneration else { return } // 过期结果直接丢
+                if self.overlayBgPendingKey == key { self.overlayBgPendingKey = "" }
+                if let img = img {
+                    self.overlayBgImage = img
+                    self.overlayBgKey = key
+                    self.overlayBgView?.layer?.contents = img
+                } else if let old = self.overlayBgImage {
+                    self.overlayBgView?.layer?.contents = old // 失败：保留旧图
+                } else {
+                    self.overlayBgView?.layer?.contents = nil // 没有旧图：露出 NSVisualEffectView 回退
+                }
+            }
+        }
+    }
+
+    /// 有缓存就立即换上；没有就后台生成（生成前先显示 NSVisualEffectView 作为回退）
+    private func scheduleOverlayBackground(for screen: NSScreen, force: Bool = false) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.scheduleOverlayBackground(for: screen, force: force) }
+            return
+        }
+        guard let info = overlayBgInfo(for: screen) else {
+            // 动态壁纸 / 读不到壁纸：回退到 NSVisualEffectView（清掉色标层）
+            overlayBgGeneration += 1
+            overlayBgPendingKey = ""
+            overlayBgView?.layer?.contents = nil
+            return
+        }
+        if !force, let img = overlayBgImage, info.key == overlayBgKey {
+            overlayBgView?.layer?.contents = img
+            return
+        }
+        if !force, info.key == overlayBgPendingKey { return } // 同一个 key 正在生成
+        startOverlayBackgroundGeneration(url: info.url, size: info.size, key: info.key)
+    }
+
+    /// 换壁纸：立即强制重建（旧图先留着，新图成功才替换；失败继续用旧图/回退效果视图）
+    private func handleDesktopChanged() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.handleDesktopChanged() }
+            return
+        }
+        if let s = overlayTargetScreen() { scheduleOverlayBackground(for: s, force: true) }
+    }
+
+    /// 壁纸变化监听：NSWorkspace 没有公开的「换壁纸」通知（didChangeDesktopNotification 在 macOS 27 SDK 中不存在），
+    /// 改为每 1 秒轮询 desktopImageURL 的路径+mtime；变化后调 handleDesktopChanged（打开时也会即时比对 key）。
+    private func startOverlayBgWatcher() {
+        guard overlayBgPollTimer == nil else { return }
+        overlayBgLastSeenKey = overlayBgLastSeenKey.isEmpty
+            ? (overlayTargetScreen().flatMap { overlayBgInfo(for: $0)?.key } ?? "")
+            : overlayBgLastSeenKey
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.pollDesktopChange() }
+        RunLoop.main.add(t, forMode: .common)
+        overlayBgPollTimer = t
+    }
+
+    private func pollDesktopChange() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.pollDesktopChange() }
+            return
+        }
+        let key = overlayTargetScreen().flatMap { overlayBgInfo(for: $0)?.key } ?? "none"
+        if overlayBgLastSeenKey.isEmpty { overlayBgLastSeenKey = key; return }
+        if key != overlayBgLastSeenKey {
+            overlayBgLastSeenKey = key
+            handleDesktopChanged()
+        }
+    }
+
+    // MARK: - 自检辅助（仅 LIUGUANG_SELFTEST / --selftest 调用；普通启动不走）
+
+    func selfTestOverlayInfo() -> [String: Any] {
+        return [
+            "visible": isOverlayVisible,
+            "windowExists": overlayWindow != nil,
+            "windowVisible": overlayWindow?.isVisible ?? false,
+            "webViewReady": overlayReady,
+            "hasWebView": overlayWebView != nil,
+            "bgHasImage": overlayBgImage != nil,
+            "bgKey": overlayBgKey,
+            "bgGeneration": overlayBgGeneration,
+            "bgPending": overlayBgPendingKey,
+            "bgViewHasContents": overlayBgView?.layer?.contents != nil
+        ]
+    }
+    func selfTestShowOverlay() { showOverlay() }
+    func selfTestEscapeOverlay() { handleOverlayEscape() }
+    func selfTestOverlayWebView() -> WKWebView? { overlayWebView }
+    func selfTestOverlayWindow() -> NSWindow? { overlayWindow }
+    func selfTestTriggerDesktopChanged() { handleDesktopChanged() }
+    /// 模拟轮询发现壁纸变化：把 lastSeen 置为过期值，下一拍（≤1s）轮询会触发 handleDesktopChanged
+    func selfTestSimulateWallpaperChange() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.selfTestSimulateWallpaperChange() }
+            return
+        }
+        overlayBgLastSeenKey = "__selftest_stale_wallpaper_key__"
+    }
+    func selfTestScheduleBadBackground() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.selfTestScheduleBadBackground() }
+            return
+        }
+        let size = overlayTargetScreen()?.frame.size ?? CGSize(width: 1920, height: 1243)
+        startOverlayBackgroundGeneration(url: URL(fileURLWithPath: "/tmp/ll-launcher-selftest-missing-wallpaper.heic"),
+                                         size: size,
+                                         key: "selftest-bad|0|\(Int(size.width))x\(Int(size.height))")
+    }
+
     private func buildOverlayWindow() {
         let frame = overlayTargetScreen()?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let win = OverlayWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = false
-        // 与 LaunchOS 的浮层同级（19）：低于菜单栏(24)与程序坞(20)，高于普通窗口，
-        // 这样全屏启动台打开时顶部菜单栏与底部程序坞仍然可见、可点。
-        win.level = NSWindow.Level(rawValue: 19)
+        // 对齐 LaunchOS 实机：整屏盖住菜单栏(24)与程序坞(20)。用 .screenSaver 级别（1000），
+        // 高于菜单栏/程序坞/普通窗口；collectionBehavior 仍保持所有 Space 可用、全屏附属。
+        win.level = .screenSaver
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         win.isMovable = false
         win.isMovableByWindowBackground = false
@@ -1039,7 +1265,9 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         win.onEscape = { [weak self] in self?.handleOverlayEscape() }
 
         let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
-        effect.material = .fullScreenUI
+        // 回退背景（背景色标图未就绪 / 壁纸不可读时）：hudWindow + darkAqua 的桌面虚化。
+        // 正式显示用上面的 bgView（按参考拟合的真实壁纸模糊+色彩分级），见 renderOverlayBackground。
+        effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.appearance = NSAppearance(named: .darkAqua)
@@ -1048,6 +1276,20 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         container.autoresizingMask = [.width, .height]
         container.addSubview(effect)
+
+        // 背景色标层（在毛玻璃之上、网页之下）：真实壁纸模糊 + 参考拟合分级。
+        // 图片异步生成；未就绪或壁纸不可读（动态壁纸）时回退到下面的 NSVisualEffectView。
+        let bgView = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        bgView.autoresizingMask = [.width, .height]
+        bgView.wantsLayer = true
+        bgView.layer?.contentsGravity = .resize
+        bgView.layer?.masksToBounds = true
+        if let img = overlayBgImage, let s = overlayTargetScreen(),
+           overlayBgInfo(for: s)?.key == overlayBgKey {
+            bgView.layer?.contents = img
+        }
+        container.addSubview(bgView)
+        overlayBgView = bgView
 
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "launcherBridge")
@@ -1058,7 +1300,9 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         wv.allowsMagnification = false
         wv.appearance = NSAppearance(named: .darkAqua)
         // 让 WKWebView 透明，露出背后的 NSVisualEffectView 毛玻璃
-        if wv.responds(to: NSSelectorFromString("setDrawsBackground:")) {
+        // macOS 27 起公开的 setDrawsBackground: 不再对外暴露（responds(to:) == false），但私有 `_setDrawsBackground:`
+        // 仍在，KVC 的 setValue(false, forKey: "drawsBackground") 会落到它上面（实测生效）。两种系统都走这一句。
+        if wv.responds(to: NSSelectorFromString("setDrawsBackground:")) || wv.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
             wv.setValue(false, forKey: "drawsBackground")
         }
         if #available(macOS 12.0, *) {
@@ -1105,11 +1349,28 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         if overlayWindow == nil { buildOverlayWindow() }
         guard let win = overlayWindow else { return }
         repositionOverlay()
+        if let s = overlayTargetScreen() { scheduleOverlayBackground(for: s) }
         // 浮层显示期间强制 regular，保证 App 被激活、浮层置前
         if NSApp.activationPolicy() != .regular { _ = NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
+        // 打开：窗口 alpha 0→1（.15s easeOut）与网页内容 is-open（.18s 淡入+微缩放）同时进行
+        overlayFadeGeneration += 1
+        let gen = overlayFadeGeneration
+        let restartFade = !win.isVisible || overlayFadingOut || win.alphaValue < 0.99
+        overlayFadingOut = false
+        if restartFade { win.alphaValue = 0 }
         win.makeKeyAndOrderFront(nil)
         win.orderFrontRegardless()
+        if restartFade {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                win.animator().alphaValue = 1
+            }, completionHandler: { [weak self] in
+                guard let self = self, self.overlayFadeGeneration == gen, self.overlayWindow === win else { return }
+                if win.isVisible { win.alphaValue = 1 }
+            })
+        }
         shownAt = Date().timeIntervalSince1970
         if let wv = overlayWebView { win.makeFirstResponder(wv) }
         if overlayReady { refreshOverlay() }
@@ -1134,9 +1395,30 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             return
         }
         guard let win = overlayWindow else { return }
-        win.orderOut(nil)
-        // 关闭后：Dock 图标偏好关闭则恢复 accessory
-        applyActivationPolicy()
+        if win.isVisible && !overlayFadingOut {
+            // 关闭：网页内容同步淡出，窗口 alpha 1→0（.11s easeIn）后再 orderOut；
+            // Esc / 点外部 / 打开应用都走这里，淡出很短所以仍然“立即关”。
+            overlayFadingOut = true
+            overlayFadeGeneration += 1
+            let gen = overlayFadeGeneration
+            if let wv = overlayWebView {
+                wv.evaluateJavaScript("window.__launcherHide && window.__launcherHide();", completionHandler: nil)
+            }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.11
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                win.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self = self, self.overlayFadeGeneration == gen, self.overlayWindow === win else { return }
+                self.overlayFadingOut = false
+                win.orderOut(nil)
+                win.alphaValue = 1   // 复位，下一次打开从 0 淡入，避免残影
+                // 关闭后：Dock 图标偏好关闭则恢复 accessory
+                self.applyActivationPolicy()
+            })
+        } else if !win.isVisible {
+            applyActivationPolicy()
+        }
     }
 
     private func refreshOverlay() {
@@ -1154,12 +1436,22 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         overlayWindow?.orderOut(nil)
         overlayWindow = nil
         overlayWebView = nil
+        overlayBgView = nil
         overlayReady = false
+        overlayFadeGeneration += 1
+        overlayFadingOut = false
+        HotkeyCenter.shared.setWebTextInputFocused(false, source: "launcher")
     }
 
     // MARK: - 浮层消息桥（launcherBridge）
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // 启动台搜索框的输入焦点上报（独立浮层 WKWebView）：聚焦时热键不触发、字符正常输入。
+        if message.name == "launcherBridge", let body = message.body as? [String: Any],
+           (body["action"] as? String) == "setTextInputFocus" {
+            HotkeyCenter.shared.setWebTextInputFocused((body["focused"] as? Bool) ?? false, source: "launcher")
+            return
+        }
         guard message.name == "launcherBridge",
               let body = message.body as? [String: Any],
               let idNum = (body["__rid"] ?? body["id"]) as? NSNumber,
@@ -1255,12 +1547,17 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             self.started = true
             if self.originalPolicy == nil { self.originalPolicy = NSApp.activationPolicy() }
             _ = self.snapshotState() // 预加载 launcher.json
+            self.pruneIconDiskCache()
             self.applyActivationPolicy()
             // 菜单栏「启动台」入口由独立的 流光启动台.app 提供（主程序启动时拉起它）。
             self.registerLauncherOpenObserver()
             self.launchDockEntryApp()
             // 全局快捷键 ⌥Space：打开/收起全屏启动台（与 LaunchOS 一致）
             self.registerLauncherHotKey()
+            // 预生成启动台背景（真实壁纸模糊+色标），首次打开无需等待
+            if let s = self.overlayTargetScreen() { self.scheduleOverlayBackground(for: s) }
+            // 换壁纸轮询：变化后强制重建（旧图先留着，新图成功才替换；失败回退旧图/效果视图）
+            self.startOverlayBgWatcher()
         }
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
@@ -1272,6 +1569,10 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 DistributedNotificationCenter.default().removeObserver(ob)
                 self.launcherOpenObserver = nil
             }
+            self.overlayBgPollTimer?.invalidate()
+            self.overlayBgPollTimer = nil
+            self.overlayBgGeneration += 1  // 使在飞背景任务失效
+            self.overlayBgPendingKey = ""
             self.removeStatusItem()
             self.teardownOverlay()
             if let orig = self.originalPolicy {

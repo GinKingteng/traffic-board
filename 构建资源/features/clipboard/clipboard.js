@@ -752,12 +752,21 @@
     clearTimeout(prefsTimer);
     prefsTimer = setTimeout(function () { prefsTimer = null; savePrefs(); }, 600);
   }
+  // 非法/保存失败时把输入框回滚到上一次真正生效的值，别让界面显示一个没保存成的数字。
+  function rollbackPrefs() {
+    S.prefsDirty = false;
+    var p = S.prefs || {};
+    if (el.maxItems && typeof p.maxItems === 'number') el.maxItems.value = String(p.maxItems);
+    if (el.keepDays && typeof p.keepDays === 'number') el.keepDays.value = String(p.keepDays);
+    renderPrefs();
+  }
   async function savePrefs() {
     if (!el.maxItems || !el.keepDays) return;
     if (prefsSaving) { S.prefsDirty = true; return; }
     var rawMi = String(el.maxItems.value == null ? '' : el.maxItems.value).trim();
     var rawKd = String(el.keepDays.value == null ? '' : el.keepDays.value).trim();
     if (!/^\d+$/.test(rawMi) || !/^\d+$/.test(rawKd)) {
+      rollbackPrefs();
       toast(t('prefsInvalid'), true);
       return;
     }
@@ -767,6 +776,7 @@
     var miR = Array.isArray(rg.maxItems) ? rg.maxItems : [20, 5000];
     var kdR = Array.isArray(rg.keepDays) ? rg.keepDays : [0, 365];
     if (mi < miR[0] || mi > miR[1] || kd < kdR[0] || kd > kdR[1]) {
+      rollbackPrefs();
       toast(t('prefsInvalid'), true);
       return;
     }
@@ -781,6 +791,7 @@
       toast((r && r.msg) || t('saved'), false);
       await load({ reset: true, silent: true });
     } catch (e) {
+      rollbackPrefs();
       toast(t('saveFail') + errMsg(e), true);
     } finally {
       prefsSaving = false;

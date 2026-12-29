@@ -8,7 +8,17 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
 
     private var popover: NSPopover?
     private var webView: WKWebView?
-    private var currentTab = "calendar"
+    /// 上次打开的页签：⌥F（无指定页）重开时回到上次的页签；显式菜单入口仍按指定页。
+    private var currentTab: String {
+        get {
+            let t = UserDefaults.standard.string(forKey: "liuguang.hub.lastTab") ?? "calendar"
+            return ["calendar", "clipboard", "translate"].contains(t) ? t : "calendar"
+        }
+        set {
+            let t = ["calendar", "clipboard", "translate"].contains(newValue) ? newValue : "calendar"
+            UserDefaults.standard.set(t, forKey: "liuguang.hub.lastTab")
+        }
+    }
     private var fallbackWindow: NSWindow?
     private var escMonitor: Any?
     private var globalEscMonitor: Any?
@@ -69,7 +79,8 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
             DispatchQueue.main.async { [weak self] in self?.show(tab: tab, anchor: anchor) }
             return
         }
-        let wanted = ["calendar", "clipboard", "translate"].contains(tab) ? tab : "calendar"
+        let requested = (tab.isEmpty || tab == "last") ? currentTab : tab
+        let wanted = ["calendar", "clipboard", "translate"].contains(requested) ? requested : "calendar"
         if !buildIfNeeded() {
             let a = NSAlert(); a.messageText = "找不到快捷面板页面"; a.informativeText = "请重新安装应用，features/hub/hub.html 缺失。"; a.runModal()
             return
@@ -163,6 +174,12 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // 输入焦点上报：面板里的搜索/翻译/日历输入框聚焦时，原生热键不再触发。
+        if message.name == "hubBridge", let body = message.body as? [String: Any],
+           (body["action"] as? String) == "setTextInputFocus" {
+            HotkeyCenter.shared.setWebTextInputFocused((body["focused"] as? Bool) ?? false, source: "hub")
+            return
+        }
         guard message.name == "hubBridge",
               let body = message.body as? [String: Any],
               let idNum = (body["__rid"] ?? body["id"]) as? NSNumber,
@@ -200,6 +217,7 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
     func popoverDidClose(_ notification: Notification) {
         if let m = escMonitor { NSEvent.removeMonitor(m); escMonitor = nil }
         if let m = globalEscMonitor { NSEvent.removeMonitor(m); globalEscMonitor = nil }
+        HotkeyCenter.shared.setWebTextInputFocused(false, source: "hub")
         webView?.evaluateJavaScript("window.__hubHide && window.__hubHide()", completionHandler: nil)
     }
 
@@ -210,9 +228,11 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message
-        alert.addButton(withTitle: en ? "OK" : "确定")
+        // 危险操作的确认（清空剪贴板 / 删除日程）：默认按钮永远是「取消」，
+        // 回车不执行不可恢复的操作；要执行必须明确点第二个按钮。
         alert.addButton(withTitle: en ? "Cancel" : "取消")
-        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+        alert.addButton(withTitle: en ? "OK" : "确定")
+        completionHandler(alert.runModal() == .alertSecondButtonReturn)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {

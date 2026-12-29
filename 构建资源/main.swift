@@ -16,7 +16,7 @@ func lgBluetoothPowerGet() -> Int32
 @_silgen_name("IOBluetoothPreferenceSetControllerPowerState")
 func lgBluetoothPowerSet(_ state: Int32)
 
-let kVersion = "1.2.0"
+let kVersion = "1.2.1"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -208,13 +208,22 @@ private func makeShareThumb(name: String, fullPath: String,
 final class BoardWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         menu.removeAllItems()
+        let isEN = currentLanguage().hasPrefix("en")
+        // 输入框的右键菜单要有剪切/复制/粘贴/全选；以前只有复制/全选，右键没法粘贴。
+        // 这些走 responder chain（target = nil）送到 WKWebView 内部文本视图执行。
+        let cutItem = NSMenuItem(title: isEN ? "Cut" : "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "")
+        cutItem.target = nil
         let copyItem = NSMenuItem(title: tr("context.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "")
         copyItem.target = nil
+        let pasteItem = NSMenuItem(title: isEN ? "Paste" : "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+        pasteItem.target = nil
         let allItem = NSMenuItem(title: tr("context.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "")
         allItem.target = nil
         let reloadItem = NSMenuItem(title: tr("context.reload"), action: #selector(BoardWebView.boardReload), keyEquivalent: "")
         reloadItem.target = self
+        menu.addItem(cutItem)
         menu.addItem(copyItem)
+        menu.addItem(pasteItem)
         menu.addItem(allItem)
         menu.addItem(.separator())
         menu.addItem(reloadItem)
@@ -278,6 +287,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var shareURL = ""
     var shareToken = ""
     var sharePort = 0
+    // 互传启动改为异步：点击后立刻返回「正在启动」，前端每 300ms 轮询；子进程的 stdout/stderr
+    // 读回来解析真实失败原因（例如端口全被占用），不再只给一句「服务尚未就绪」。
+    var shareStarting = false
+    var shareStartAt: Date?
+    var shareLastError = ""
+    var shareOutBuf = ""
+    var shareOutPipe: Pipe?
     // 0.9.67：可重建。采样队列若真的卡住，看门狗换一条新队列继续跑，不再依赖重启。
     var worker = DispatchQueue(label: "com.liuliangkanban.worker", qos: .background)
     var workerGeneration = 0
@@ -379,6 +395,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             self?.usage.launch()
         }
+        // 仅测试用：LIUGUANG_SELFTEST=/abs/report.json（或 --selftest <path>）才在启动后跑应用内自检；
+        // 普通启动（无此环境变量/参数）零变化。
+        SelfTest.shared.scheduleStartIfRequested()
         // 启动只驻留菜单栏，不自动弹窗口；点菜单栏图标才打开
     }
 
@@ -460,7 +479,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         _ = runAction("restoreManaged", payload: [:])
     }
 
-    // 退出入口在「设置」页或菜单栏右键；系统关机、卸载脚本发的终止事件仍正常放行
+    // 退出入口在「设置」页或菜单栏右键；系统关机、卸载脚本发的终止事件仍正常放行。
+    // 关闭/退出 = 取消丢弃：编辑器里未保存的标注不再阻挡退出，也不弹任何确认或保存面板。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         return .terminateNow
     }
@@ -484,6 +504,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // 顶层「启动台」菜单：菜单栏空间被系统菜单项占满时，状态栏图标可能被系统隐藏，
         // 这个菜单在流光拾账处于前台时始终可见，保证菜单栏里一定找得到启动台入口。
         let isEN = currentLanguage().hasPrefix("en")
+        // 编辑菜单：WKWebView 的 ⌘X/⌘C/⌘V/⌘A/⌘Z 需要主菜单里的标准编辑项才能可靠路由到第一响应者。
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let editMenu = NSMenu(title: isEN ? "Edit" : "编辑")
+        func addEditItem(_ title: String, _ sel: Selector, _ key: String,
+                         _ mods: NSEvent.ModifierFlags = [.command]) {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            it.keyEquivalentModifierMask = mods
+            it.target = nil
+            editMenu.addItem(it)
+        }
+        addEditItem(isEN ? "Undo" : "撤销", Selector(("undo:")), "z")
+        addEditItem(isEN ? "Redo" : "重做", Selector(("redo:")), "z", [.command, .shift])
+        editMenu.addItem(.separator())
+        addEditItem(isEN ? "Cut" : "剪切", Selector(("cut:")), "x")
+        addEditItem(isEN ? "Copy" : "复制", Selector(("copy:")), "c")
+        addEditItem(isEN ? "Paste" : "粘贴", Selector(("paste:")), "v")
+        addEditItem(isEN ? "Select All" : "全选", Selector(("selectAll:")), "a")
+        editItem.submenu = editMenu
+
         let launcherItem = NSMenuItem()
         main.addItem(launcherItem)
         let launcherMenu = NSMenu(title: isEN ? "Launcher" : "启动台")
@@ -642,7 +682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // 快捷面板快捷键统一由 HotkeyCenter 管理（可在工具箱里改，被占用时自动重试接管）。
         HotkeyCenter.shared.setHandler(id: "quickpanel") { [weak self] in
             guard let self = self else { return }
-            MenuBarHub.shared.toggle(tab: "calendar", anchor: self.hubAnchor())
+            // ⌥F 不指定页签：回到上次停留的页签（菜单里的日历/剪贴板/翻译入口仍按指定页打开）。
+            MenuBarHub.shared.toggle(tab: "", anchor: self.hubAnchor())
         }
     }
 
@@ -1863,6 +1904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     private func startShare() -> String {
         if shareProc?.isRunning == true && !shareURL.isEmpty { return shareStatus() }
+        if shareStarting, shareProc?.isRunning == true { return shareStatus() }
         reapOrphanShare()
         stopShare()
         try? FileManager.default.createDirectory(atPath: kShareDir,
@@ -1880,39 +1922,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         var env = ProcessInfo.processInfo.environment
         env = childEnv()
         p.environment = env
-        p.standardOutput = Pipe()
-        p.standardError = Pipe()
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        shareOutPipe = pipe
         do {
             try p.run()
         } catch {
             return jsonReply(["ok": false, "msg": tr("share.startFail") + error.localizedDescription])
         }
         shareProc = p
-        p.terminationHandler = { _ in
+        shareStarting = true
+        shareStartAt = Date()
+        shareLastError = ""
+        shareOutBuf = ""
+        // 把子进程 stdout/stderr 读出来（不阻塞主线程）：端口全被占用时 Python 会打印
+        // {"ok":false,"msg":"..."} 后退出，之前这些字留在没读的管道里，用户看不到原因。
+        let fh = pipe.fileHandleForReading
+        fh.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            if let s = String(data: data, encoding: .utf8) {
+                DispatchQueue.main.async { self?.handleShareOutput(s) }
+            }
+        }
+        p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
-                if self.shareProc === p { self.clearShare() }
+                guard let self = self, self.shareProc === proc else { return }
+                self.shareProc = nil
+                self.shareStarting = false
+                self.shareStartAt = nil
+                if self.shareURL.isEmpty && self.shareLastError.isEmpty {
+                    self.shareLastError = tr("share.notReady")
+                }
+                self.clearShare()
             }
         }
-        // 服务端把实际 IP / 端口写进状态文件（端口被占用时会自动顺延）
-        for _ in 0..<20 {
-            if let st = readShareState(), let u = st["url"] as? String {
-                shareURL = u
-                sharePort = st["port"] as? Int ?? 0
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        if shareURL.isEmpty {
-            stopShare()
-            return jsonReply(["ok": false, "msg": tr("share.notReady")])
-        }
-        return shareStatus()
+        // 服务端把实际 IP / 端口写进状态文件（端口被占用时会自动顺延）；前端轮询 shareStatus 取。
+        return jsonReply(["ok": true, "starting": true, "msg": tr("share.starting")])
     }
 
     private func stopShare() {
         if let p = shareProc, p.isRunning { p.terminate() }
         shareProc = nil
+        shareStarting = false
+        shareStartAt = nil
+        shareLastError = ""
+        shareOutBuf = ""
         clearShare()
+        shareOutPipe = nil
+    }
+
+    /// 解析互传子进程输出：真实错误（端口全占用等）与就绪状态 JSON 都在这里。
+    private func handleShareOutput(_ chunk: String) {
+        shareOutBuf += chunk
+        while let nl = shareOutBuf.firstIndex(of: "\n") {
+            let line = String(shareOutBuf[shareOutBuf.startIndex..<nl])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            shareOutBuf = String(shareOutBuf[shareOutBuf.index(after: nl)...])
+            guard let d = line.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+            if (obj["ok"] as? Bool) == false, let m = obj["msg"] as? String, !m.isEmpty {
+                shareLastError = m
+            }
+            if let u = obj["url"] as? String {
+                shareURL = u
+                sharePort = obj["port"] as? Int ?? 0
+                shareStarting = false
+            }
+        }
+        if shareOutBuf.count > 4000 { shareOutBuf = String(shareOutBuf.suffix(1000)) }
     }
 
     private func qrBase64(_ text: String) -> String? {
@@ -2042,6 +2121,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func shareStatus() -> String {
+        // 子进程把 IP / 端口写进状态文件；前端轮询这里，就绪后立刻能拿到二维码。
+        if shareURL.isEmpty, shareProc?.isRunning == true,
+           let st = readShareState(), let u = st["url"] as? String {
+            shareURL = u
+            sharePort = st["port"] as? Int ?? 0
+            shareStarting = false
+        }
+        // 启动超过 12 秒仍没就绪：停止显示「正在启动」，给出可操作的超时原因（进程保留继续等）。
+        if shareStarting, let t0 = shareStartAt, Date().timeIntervalSince(t0) > 12 {
+            shareStarting = false
+            if shareLastError.isEmpty { shareLastError = tr("share.startTimeout") }
+        }
         let running = shareProc?.isRunning == true && !shareURL.isEmpty
         var files: [[String: Any]] = []
         var total: Int64 = 0
@@ -2081,15 +2172,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                                   "hidden": hidden.map {
                                       ["name": $0.name, "size": $0.size] },
                                   "hiddenCount": hidden.count]
-        if running, let q = qrBase64(shareURL) { out["qr"] = q }
+        if shareStarting { out["starting"] = true }
+        if !shareLastError.isEmpty { out["error"] = shareLastError }
+        var loopback = false
         if running {
             let st = readShareState()
             let oldIP = st?["ip"] as? String ?? ""
             let curIP = currentLanIP()
-            if !curIP.isEmpty && !oldIP.isEmpty && curIP != oldIP {
+            // 只有回环地址 = 没有可用的局域网 / Wi‑Fi：手机扫了也连不上，不能给可用二维码。
+            loopback = oldIP.isEmpty || oldIP.hasPrefix("127.") || oldIP == "::1" || oldIP == "localhost"
+            if loopback {
+                out["loopback"] = true
+                out["warning"] = tr("share.warnNoLan")
+            } else if let q = qrBase64(shareURL) {
+                out["qr"] = q
+            }
+            if !loopback && !curIP.isEmpty && !oldIP.isEmpty && curIP != oldIP {
                 out["stale"] = true
                 out["warning"] = tr("share.warnWifi")
-            } else if st?["tun"] as? Bool == true {
+            } else if !loopback && st?["tun"] as? Bool == true {
                 out["warning"] = tr("share.warnTun")
             }
         }
@@ -2236,9 +2337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func quitApp() {
-        timer?.invalidate()
-        // 退出前把为归因临时打开的 mihomo 进程识别开关还原，别给用户留后台改动
-        _ = runOnce("stop")
+        // 真正的退出副作用（停定时器 / 还原代理开关 / 停互传）统一放在 applicationWillTerminate，
+        // 这样 applicationShouldTerminate 里用户选「继续编辑」取消退出时，App 状态完全不受影响。
         NSApp.terminate(nil)
     }
 }

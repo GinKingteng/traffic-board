@@ -329,7 +329,7 @@
     "py.share.fileRemoved": "This file was removed from the shared list",
     "py.share.interrupted": "Transfer interrupted. Please upload again",
     "py.share.notFound": "Address not found",
-    "py.share.portBusy": "Ports 8765-8776 are all in use",
+    "py.share.portBusy": "Ports 8765–8776 are all in use. Close the apps using them and try again.",
     "py.share.removedMany": "Removed {0} files from the shared list; the files are still in the shared folder",
     "py.share.removedOne": "Removed from the shared list; the file is still in the shared folder",
     "py.share.tooBig": "The file is empty or larger than 2 GB",
@@ -669,8 +669,8 @@
     "k0317": "Removed",
     "k0318": "Restore failed",
     "k0319": "Shown again",
-    "k0320": "<div class=\"empty\">Scanning /Applications…</div>",
-    "k0321": "Scan failed",
+    "k0320": "Starting file transfer…",
+    "k0321": "Not connected to a LAN / Wi‑Fi — no LAN address available",
     "k0322": ")",
     "k0323": "No matching apps",
     "k0324": "No third-party apps found",
@@ -844,7 +844,20 @@
     "bt.modeNever": "Never",
     "bt.toast.lid": "Set: turn off Bluetooth on lid close",
     "bt.toast.sleep": "Set: turn off Bluetooth on sleep",
-    "bt.toast.never": "Set: never turn off Bluetooth automatically"
+    "bt.toast.never": "Set: never turn off Bluetooth automatically",
+    "set.capture.title": "Screenshots",
+    "set.capture.saveDir.title": "Screenshot save folder",
+    "set.capture.saveDir.desc": "Save in the editor (and Save on Done) writes images here; names are automatic and duplicates get a suffix.",
+    "set.capture.saveDir.pick": "Choose Folder…",
+    "set.capture.saveDir.reset": "Reset to Default",
+    "set.capture.saveDir.resetDone": "Save folder reset to default",
+    "set.capture.saveDir.chosen": "Save folder updated",
+    "set.capture.saveDir.cancelled": "Canceled; the save folder is unchanged",
+    "set.capture.ask.title": "Ask for location on every save",
+    "set.capture.ask.desc": "Off (default): Save writes straight into the folder above with no dialog.",
+    "set.capture.done.title": "Also save a file when Done",
+    "set.capture.done.desc": "Off (default): Done only copies to the clipboard and closes the editor; on: Done also saves a PNG into the folder above.",
+    "set.capture.saveFail": "Could not save settings"
   },
   "swift": {
     "about.appName": "Liuguang Shizhang",
@@ -914,6 +927,9 @@
     "update.netFail": "Update check failed: ",
     "update.noRelease": "The website manifest has no release information for Liuguang Shizhang",
     "update.noVersion": "The website manifest is missing a version number",
-    "window.title": "Liuguang Shizhang"
+    "window.title": "Liuguang Shizhang",
+    "share.starting": "Starting file transfer…",
+    "share.startTimeout": "File transfer did not start in time. Try again; if it keeps failing, check whether ports 8765–8776 are in use by another app.",
+    "share.warnNoLan": "Not connected to a LAN / Wi‑Fi (or no LAN address is available), so your phone cannot connect. Connect to Wi‑Fi, then click Restart."
   }
 }

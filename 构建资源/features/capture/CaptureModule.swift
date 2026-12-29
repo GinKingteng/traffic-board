@@ -640,12 +640,15 @@ final class CapturePinView: NSView {
 
 final class CaptureLongBarPanel: NSPanel {
     var onFinish: (() -> Void)?
+    var onCancel: (() -> Void)?
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return false }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onFinish?() } else { super.keyDown(with: event) }
+        // Esc 永远是取消、不保存（与全局/本地监听器和「取消」按钮一致）；
+        // 以前这里绑的是 onFinish（保存），一旦监听器没装上就会与提示相反。
+        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
     }
-    override func cancelOperation(_ sender: Any?) { onFinish?() }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
 }
 
 /// 就地编辑器的底图：先铺「选区外压暗 + 选区里的截图」。
@@ -754,7 +757,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
 
     var id: String { return "capture" }
 
-    private let maxHistory = 60
+    // 截图历史不设条数上限：绝不自动删除旧截图（用户明确要求不擅自设限制）。
     private let maxFrames = 40
     private let maxLength = 12000
 
@@ -766,6 +769,10 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     private var editorInPlace = false
     private var editorWebView: WKWebView?
     private var editorBridge: CaptureBridgeHandler?
+    // 关闭确认相关：页面自己走完确认后调 closeEditor 时置为 true 直接放行；
+    // 红叉 / ⌘W / 退出 / 换图在未确认前不能绕过。
+    private var editorCloseApproved = false
+    private var editorClosePending = false
 
     private var longSession: CaptureLongSession?
     private var longBarPanel: CaptureLongBarPanel?
@@ -780,6 +787,75 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     private var shotsDir: String { return dataDir + "/shots" }
     private var thumbsDir: String { return dataDir + "/thumbs" }
     private var historyFile: String { return dataDir + "/history.json" }
+
+    // MARK: 截图保存设置（UserDefaults；保存目录 / 每次保存询问 / 完成时同时保存）
+    private let prefSaveDir = "liuguang.capture.saveDir"
+    private let prefAskSaveDir = "liuguang.capture.askSaveDir"
+    private let prefSaveOnDone = "liuguang.capture.saveOnDone"
+
+    private func defaultSaveDirPath() -> String {
+        return NSHomeDirectory() + "/Pictures/流光拾账截图"
+    }
+    private func saveDirPath() -> String {
+        let v = (UserDefaults.standard.string(forKey: prefSaveDir) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty ? defaultSaveDirPath() : v
+    }
+    private func askSaveDirPref() -> Bool { return UserDefaults.standard.bool(forKey: prefAskSaveDir) }
+    private func saveOnDonePref() -> Bool { return UserDefaults.standard.bool(forKey: prefSaveOnDone) }
+
+    private func capturePrefsPayload() -> [String: Any] {
+        let dir = saveDirPath()
+        let def = defaultSaveDirPath()
+        return ["ok": true, "saveDir": dir, "defaultSaveDir": def,
+                "isDefaultDir": dir == def,
+                "askSaveDir": askSaveDirPref(), "saveOnDone": saveOnDonePref()]
+    }
+
+    private func capturePrefsSetAction(_ params: [String: Any]) -> [String: Any] {
+        let d = UserDefaults.standard
+        if let raw = params["saveDir"] as? String {
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.hasPrefix("~") { s = (s as NSString).expandingTildeInPath }
+            if s.isEmpty || !s.hasPrefix("/") {
+                return ["ok": false, "msg": captureL("保存目录必须是绝对路径", "The save folder must be an absolute path")]
+            }
+            d.set(s, forKey: prefSaveDir)
+        } else if (params["resetSaveDir"] as? Bool) == true {
+            d.removeObject(forKey: prefSaveDir)
+        }
+        if let v = params["askSaveDir"] as? NSNumber { d.set(v.boolValue, forKey: prefAskSaveDir) }
+        if let v = params["saveOnDone"] as? NSNumber { d.set(v.boolValue, forKey: prefSaveOnDone) }
+        return capturePrefsPayload()
+    }
+
+    /// 截图工具页「选择文件夹…」：NSOpenPanel 只选目录；取消不改设置。
+    private func chooseSaveDirAction(reply: @escaping ([String: Any]) -> Void) {
+        onMain {
+            NSApp.activate(ignoringOtherApps: true)
+            let panel = NSOpenPanel()
+            panel.title = captureL("选择截图保存文件夹", "Choose the screenshot save folder")
+            panel.message = captureL("截图「保存」和「完成时同时保存」都会放进这个文件夹",
+                                     "Screenshots saved with Save (or Save on Done) go into this folder")
+            panel.prompt = captureL("选择", "Choose")
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.directoryURL = URL(fileURLWithPath: self.saveDirPath())
+            let resp = panel.runModal()
+            guard resp == .OK, let url = panel.url else {
+                var out = self.capturePrefsPayload()
+                out["cancelled"] = true
+                reply(out)
+                return
+            }
+            UserDefaults.standard.set(url.path, forKey: self.prefSaveDir)
+            var out = self.capturePrefsPayload()
+            out["chosen"] = url.path
+            reply(out)
+        }
+    }
 
     // MARK: FeatureModule
 
@@ -829,6 +905,11 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     }
 
     private func hotkeyFailure(_ r: [String: Any]) {
+        // 应用内自检运行时不要弹模态框（会卡住自检）；把原因记下来写进报告。
+        if SelfTest.isActive {
+            SelfTest.lastHotkeyFailure = (r["msg"] as? String) ?? (r["code"] as? String) ?? "unknown"
+            return
+        }
         // 上一次截图还没走完时的重复触发：安静忽略，不要弹「截图没有开始」打断用户。
         if (r["code"] as? String) == "busy" { return }
         let alert = NSAlert()
@@ -856,8 +937,13 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             self.teardownLongUI()
             for p in self.pinPanels { p.close() }
             self.pinPanels = []
+            self.editorCloseApproved = true
             self.editorWindow?.close()
             self.editorWindow = nil
+            self.editorWebView = nil
+            self.editorBridge = nil
+            self.editorInPlace = false
+            HotkeyCenter.shared.setWebTextInputFocused(false, source: "capture")
         }
     }
     func reopenFromDock() {}
@@ -908,13 +994,29 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 d.set(max(1, min(16, n.intValue)), forKey: "liuguang.capture.editorWidth")
             }
             reply(["ok": true])
+        case "prefsGet":
+            onMain { reply(self.capturePrefsPayload()) }
+        case "prefsSet":
+            onMain { reply(self.capturePrefsSetAction(params)) }
+        case "chooseSaveDir":
+            self.chooseSaveDirAction(reply: reply)
         case "closeEditor":
             onMain {
+                // 页面（关闭/完成/替换确认后的保存）已经走完自己的流程，这里直接放行。
+                self.editorCloseApproved = true
                 self.editorWindow?.close()
+                reply(["ok": true])
+            }
+        case "setTextInputFocus":
+            onMain {
+                HotkeyCenter.shared.setWebTextInputFocused((params["focused"] as? Bool) ?? false,
+                                                            source: "capture")
                 reply(["ok": true])
             }
         case "saveImage":
             self.saveImageAction(params, reply: reply)
+        case "doneImage":
+            self.doneImageAction(params, reply: reply)
         case "saveTemp":
             self.saveTempAction(params, reply: reply)
         case "copyImage":
@@ -1004,12 +1106,16 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         return "\(ms)-\(Int.random(in: 1000...9999))"
     }
 
-    private func defaultExportName() -> String {
+    /// 自动保存文件名：随界面语言（中文「截图-」，英文 "Screenshot-"）。
+    private func exportName(zh: Bool) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss"
-        return "截图-" + f.string(from: Date()) + ".png"
+        return (zh ? "截图-" : "Screenshot-") + f.string(from: Date()) + ".png"
     }
+    private func defaultExportName() -> String { return exportName(zh: captureIsZH()) }
+    /// 自检辅助：不改全局语言，直接验证同一命名函数的两种语言前缀。
+    func selfTestExportName(zh: Bool) -> String { return exportName(zh: zh) }
 
     private func defaultExportDir() -> String {
         let desktop = NSHomeDirectory() + "/Desktop"
@@ -1259,10 +1365,6 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         }
         // 按时间倒序（保留稳定的 createdAt）
         items.sort { (($0["createdAt"] as? NSNumber)?.doubleValue ?? 0) > (($1["createdAt"] as? NSNumber)?.doubleValue ?? 0) }
-        if items.count > maxHistory {
-            for old in items[maxHistory...] { deleteOwnedFiles(old) }
-            items = Array(items.prefix(maxHistory))
-        }
         writeHistory(items)
         return (id, path, name, png, image.width, image.height)
     }
@@ -1431,6 +1533,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             let scope = (params["scope"] as? String ?? "current").lowercased()
             let refs = CaptureUtil.screenRefs()
             if refs.isEmpty {
+                self.screenCaptureBusy = false
                 reply(["ok": false, "msg": captureL("没有可用的屏幕", "No display available")])
                 return
             }
@@ -1578,21 +1681,47 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 reply(["ok": false, "msg": captureL("图片数据序列化失败", "Failed to serialize image data")])
                 return
             }
-            if inPlaceGeometry != nil || self.editorInPlace {
-                // 就地与普通编辑器不能相互复用：先关掉旧的那个，避免小窗套大图或位置错乱。
-                if let old = self.editorWindow {
-                    old.delegate = nil
-                    old.close()
-                    self.editorWindow = nil
-                    self.editorWebView = nil
-                    self.editorBridge = nil
+            // 有未保存标注时，先走与「关闭」按钮相同的三选一确认；用户取消则保留当前编辑器与标注，
+            // 新图不打开。确认后（保存 / 不保存）才继续替换或新开窗口。
+            let newW = cg.width, newH = cg.height
+            let newImage = cg
+            self.confirmEditorDirtyChoice { [weak self] proceed in
+                guard let self = self else { return }
+                guard proceed else {
+                    if self.editorWindow == nil { self.restoreAppWindows() }
+                    reply(["ok": false, "cancelled": true,
+                           "msg": captureL("已取消：保留当前标注", "Canceled; current annotations kept")])
+                    return
                 }
+                self.openEditorActionNow(initJSON: initJSON, inPlaceGeometry: inPlaceGeometry,
+                                         width: newW, height: newH, image: newImage, reply: reply)
             }
+        }
+    }
+
+    private func openEditorActionNow(initJSON: String, inPlaceGeometry: [String: Any]?,
+                                     width: Int, height: Int, image cg: CGImage,
+                                     reply: @escaping ([String: Any]) -> Void) {
+        // 就地与普通编辑器不能相互复用：先关掉旧的那个，避免小窗套大图或位置错乱。
+        // 关之前已经在 confirmEditorDirtyChoice 里处理过未保存确认。
+        if inPlaceGeometry != nil || self.editorInPlace {
+            if let old = self.editorWindow {
+                old.delegate = nil
+                old.close()
+                self.editorWindow = nil
+                self.editorWebView = nil
+                self.editorBridge = nil
+                self.editorInPlace = false
+                HotkeyCenter.shared.setWebTextInputFocused(false, source: "capture")
+            }
+        }
             if inPlaceGeometry == nil, !self.editorInPlace, let win = self.editorWindow, let wv = self.editorWebView {
                 NSApp.activate(ignoringOtherApps: true)
                 win.makeKeyAndOrderFront(nil)
+                // 换图会重置标注与文字输入状态，先清掉旧页面可能残留的输入焦点标记。
+                HotkeyCenter.shared.setWebTextInputFocused(false, source: "capture")
                 wv.evaluateJavaScript("window.__captureSetImage && window.__captureSetImage(\(initJSON))") { _, _ in }
-                reply(["ok": true, "reused": true, "width": cg.width, "height": cg.height])
+                reply(["ok": true, "reused": true, "width": width, "height": height])
                 return
             }
             guard let html = self.findEditorHTML() else {
@@ -1685,8 +1814,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 win.makeFirstResponder(wv)
             }
             wv.loadFileURL(URL(fileURLWithPath: html), allowingReadAccessTo: dir)
-            reply(["ok": true, "reused": false, "width": cg.width, "height": cg.height])
-        }
+            reply(["ok": true, "reused": false, "width": width, "height": height])
     }
 
     private func openEditorInternal(dataURL: String, path: String, id: String, name: String) {
@@ -1704,6 +1832,81 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
 
     // MARK: 保存 / 复制 / 贴图
 
+    // 自动命名 + 同名自动追加 -2 / -3（不覆盖已有文件）。
+    private func uniqueSaveURL(in dir: String, name: String) -> URL {
+        let fm = FileManager.default
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var candidate = dir + "/" + name
+        var i = 2
+        while fm.fileExists(atPath: candidate) {
+            candidate = dir + "/" + base + "-\(i)" + (ext.isEmpty ? "" : "." + ext)
+            i += 1
+        }
+        return URL(fileURLWithPath: candidate)
+    }
+
+    /// 自动保存到设置里的保存目录：不弹面板、不覆盖同名（追加 -2/-3），同时更新截图历史。
+    private func saveImageToSaveDir(_ image: CGImage, png: Data, id: String?, source: String,
+                                    reply: @escaping ([String: Any]) -> Void) {
+        let dir = saveDirPath()
+        do {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        } catch {
+            reply(["ok": false, "msg": captureL("无法创建保存目录：\(dir)（\(error.localizedDescription)）",
+                                               "Could not create the save folder: \(dir) (\(error.localizedDescription))")])
+            return
+        }
+        let url = uniqueSaveURL(in: dir, name: defaultExportName())
+        do {
+            try png.write(to: url, options: .atomic)
+        } catch {
+            reply(["ok": false, "msg": captureL("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)")])
+            return
+        }
+        let stored = persistShot(image, id: id, source: source, exportPath: url.path)
+        var out: [String: Any] = ["ok": true, "path": url.path, "savedPath": url.path,
+                                  "name": url.lastPathComponent, "auto": true]
+        if let s = stored {
+            out["id"] = s.id
+            out["historyPath"] = s.path
+        }
+        reply(out)
+    }
+
+    /// 「完成」：写剪贴板 PNG（主操作），按设置同时自动保存到保存目录；不弹任何面板。
+    private func doneImageAction(_ params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+        guard let image = decodeImageParams(params) else {
+            reply(["ok": false, "msg": captureL("缺少可完成的图片数据", "No image data to finish")])
+            return
+        }
+        guard let png = CaptureUtil.pngData(from: image) else {
+            reply(["ok": false, "msg": captureL("图片编码失败", "Failed to encode image")])
+            return
+        }
+        guard writePNGToPasteboard(png) else {
+            reply(["ok": false, "msg": captureL("复制到剪贴板失败", "Failed to copy to the clipboard")])
+            return
+        }
+        var out: [String: Any] = ["ok": true]
+        if saveOnDonePref() {
+            saveImageToSaveDir(image, png: png, id: params["id"] as? String,
+                               source: params["source"] as? String ?? "edit") { saved in
+                if (saved["ok"] as? Bool) == true, let p = saved["savedPath"] as? String {
+                    out["savedPath"] = p
+                    out["name"] = saved["name"] ?? ""
+                    if let id = saved["id"] { out["id"] = id }
+                    if let hp = saved["historyPath"] { out["historyPath"] = hp }
+                } else {
+                    out["saveError"] = (saved["msg"] as? String) ?? "save failed"
+                }
+                reply(out)
+            }
+        } else {
+            reply(out)
+        }
+    }
+
     private func saveImageAction(_ params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
         guard let image = decodeImageParams(params) else {
             reply(["ok": false, "msg": captureL("缺少可保存的图片数据", "No image data to save")])
@@ -1717,6 +1920,12 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         let source = params["source"] as? String ?? "edit"
         var name = params["name"] as? String
         if name?.isEmpty == true { name = nil }
+        // 「每次保存都询问位置」默认关闭：直接存到设置里的保存目录（自动命名、不弹面板）。
+        if !askSaveDirPref() {
+            saveImageToSaveDir(image, png: png, id: id, source: source, reply: reply)
+            return
+        }
+        // 开启「每次保存都询问位置」才弹 NSSavePanel，默认目录 = 设置里的保存目录。
         let panel = NSSavePanel()
         panel.title = captureL("保存截图", "Save Screenshot")
         panel.prompt = captureL("保存", "Save")
@@ -1724,7 +1933,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.directoryURL = URL(fileURLWithPath: self.defaultExportDir())
+        let dir0 = self.saveDirPath()
+        try? FileManager.default.createDirectory(atPath: dir0, withIntermediateDirectories: true)
+        panel.directoryURL = URL(fileURLWithPath: dir0)
 
         let complete: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard let self = self else { return }
@@ -2179,7 +2390,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         }
         s.manual = true
         s.status = "capturing"
-        s.message = captureL("未授权辅助功能，已改为手动滚动：请自行滚动，完成后点「完成」或按回车", "Accessibility not granted; using manual scroll: scroll yourself, then click Done or press Return")
+        s.message = captureL("未授权辅助功能，已改为手动滚动：请自行滚动，完成后点「完成」保存（本 App 前台按回车）；Esc 取消、不保存", "Accessibility not granted; using manual scroll: scroll yourself, then click Done to save (or press Return while this app is frontmost); Esc cancels without saving")
         self.startLongBar(s)
         self.startLongKeyMonitors(s)
         self.startLongLoop(s)
@@ -2201,6 +2412,67 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         editorWebView = nil
         editorBridge = nil
         editorInPlace = false
+        editorCloseApproved = false
+        editorClosePending = false
+        HotkeyCenter.shared.setWebTextInputFocused(false, source: "capture")
+    }
+
+    // MARK: 替换前确认（再次截图 / 历史打开；唯一一种确认）
+
+    /// 查询编辑器是否有未保存标注；有则让页面弹出替换确认，等用户选完再回调。
+    /// completion(true) 表示可以继续替换，false 表示用户要保留当前标注。
+    /// 替换前确认（唯一一种确认）：有未保存标注时，再次截图 / 历史打开前弹出
+    /// 「继续编辑（默认）/ 不保存并替换 / 保存并替换」。关闭 / 红叉 / ⌘W / Esc / 退出都不再询问。
+    private func confirmEditorDirtyChoice(_ completion: @escaping (Bool) -> Void) {
+        onMain {
+            guard let v = self.editorWebView, let win = self.editorWindow else {
+                completion(true)
+                return
+            }
+            win.makeKeyAndOrderFront(nil)
+            v.evaluateJavaScript("!!(window.__captureIsDirty && window.__captureIsDirty())") { [weak self] value, _ in
+                DispatchQueue.main.async {
+                    var dirty = false
+                    if let b = value as? Bool { dirty = b }
+                    else if let n = value as? NSNumber { dirty = n.boolValue }
+                    guard dirty else { completion(true); return }
+                    guard let self = self, let wv = self.editorWebView else {
+                        completion(true)
+                        return
+                    }
+                    // 页面里的确认框按场景显示关闭或替换文案，返回值：
+                    // save / discard / cancel。页面没有这个函数时退回原生二选一（默认取消）。
+                    let body = "return await (window.__captureConfirmReplace ? window.__captureConfirmReplace() : 'missing');"
+                    wv.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
+                        DispatchQueue.main.async {
+                            switch result {
+                            case .success(let v):
+                                let choice = (v as? String) ?? "cancel"
+                                if choice == "missing" {
+                                    self.nativeDiscardAlert(window: win, completion: completion)
+                                } else {
+                                    completion(choice == "save" || choice == "discard")
+                                }
+                            case .failure:
+                                self.nativeDiscardAlert(window: win, completion: completion)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 页面确认不可用时的原生兜底：默认「取消」，回车不会丢标注。
+    private func nativeDiscardAlert(window: NSWindow?, completion: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = captureL("还有标注没有保存", "Unsaved annotations")
+        alert.informativeText = captureL("继续会丢失当前编辑器里的标注。", "Continuing will lose the annotations in the current editor.")
+        alert.addButton(withTitle: captureL("取消", "Cancel"))
+        alert.addButton(withTitle: captureL("丢弃并继续", "Discard and Continue"))
+        let ok = alert.runModal() == .alertSecondButtonReturn
+        DispatchQueue.main.async { completion(ok) }
     }
 
     /// 就地编辑器里点「长截图」：不再重新框选，直接就地滚动当前页面并拼接成长图。
@@ -2311,7 +2583,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.checks = 0
             s.rechecks = 0
             s.message = s.manual
-                ? captureL("滚动页面自动拼接，完成后点「完成」或按 Esc", "Scroll the page to stitch; click Done or press Esc when finished.")
+                ? captureL("滚动页面自动拼接；完成后点「完成」保存（本 App 前台按回车），Esc 取消、不保存", "Scroll the page to stitch; click Done to save (or press Return while this app is frontmost). Esc cancels without saving.")
                 : captureL("已拼接 1 帧，开始滚动…", "1 frame captured, scrolling…")
             self.updateLongBar(s)
             self.scheduleLongStep(s, delay: 0.25)
@@ -2411,7 +2683,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.frames += 1
             s.totalLength += vertical ? st.height : st.width
             s.message = s.manual
-                ? captureL("已拼接 \(s.frames) 帧 · 继续滚动，完成 / Esc 结束", "\(s.frames) frames stitched · keep scrolling; Done / Esc to finish")
+                ? captureL("已拼接 \(s.frames) 帧 · 继续滚动；点「完成」保存（本 App 前台按回车），Esc 取消、不保存", "\(s.frames) frames stitched · keep scrolling; click Done to save (or press Return while this app is frontmost). Esc cancels without saving.")
                 : captureL("已拼接 \(s.frames) 帧", "\(s.frames) frames stitched")
             updateLongBar(s)
             if s.frames >= maxFrames || s.totalLength >= maxLength || s.frames * image.width * image.height > 90_000_000 {
@@ -2428,7 +2700,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.checks += 1
             if s.manual {
                 // 手动模式：用户可能还没滚动，继续等待
-                s.message = captureL("等待滚动… 已拼接 \(s.frames) 帧（完成 / Esc 结束）", "Waiting for scroll… \(s.frames) frames stitched (Done / Esc to finish)")
+                s.message = captureL("等待滚动… 已拼接 \(s.frames) 帧（点「完成」保存；Esc 取消、不保存）", "Waiting for scroll… \(s.frames) frames stitched (click Done to save; Esc cancels without saving)")
                 updateLongBar(s)
                 scheduleLongStep(s, delay: 0.35)
                 return
@@ -2508,7 +2780,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         let vertical = s.vertical
         let frames = s.frames
         if strips.isEmpty {
-            completeLongFailure(s, message: captureL("长截图没有采到任何画面", "No frame was captured"))
+            completeLongFailure(s, message: s.frames == 0
+                ? captureL("还没开始采集，请稍候", "Capture has not started yet; please wait")
+                : captureL("长截图没有采到任何画面", "No frame was captured"))
             return
         }
         longQueue.async {
@@ -2691,6 +2965,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         panel.onFinish = { [weak self] in
             self?.onMain { _ = self?.longStopAction() }
         }
+        panel.onCancel = { [weak self] in
+            self?.onMain { _ = self?.longCancelAction() }
+        }
         let content = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         content.wantsLayer = true
         content.layer?.backgroundColor = NSColor(calibratedWhite: 0.985, alpha: 0.97).cgColor
@@ -2737,6 +3014,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         panel.contentView = content
         panel.onFinish = { [weak self] in
             self?.onMain { _ = self?.longStopAction() }
+        }
+        panel.onCancel = { [weak self] in
+            self?.onMain { _ = self?.longCancelAction() }
         }
         longBarPanel = panel
         longBarLabel = label
@@ -2808,6 +3088,13 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
 
     // MARK: NSWindowDelegate
 
+    /// 标题栏红叉 / ⌘W（窗口菜单的 performClose）走这里。
+    /// 关闭 = 取消/丢弃：直接关闭、不弹确认、不保存、不写文件（未保存标注丢弃）。
+    /// （「替换确认」只在再次截图 / 历史打开时由 openEditorAction 弹出。）
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        return true
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let win = notification.object as? NSWindow else { return }
         if win === editorWindow {
@@ -2816,6 +3103,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             editorWebView = nil
             editorBridge = nil
             editorInPlace = false
+            editorCloseApproved = false
+            editorClosePending = false
+            HotkeyCenter.shared.setWebTextInputFocused(false, source: "capture")
             // 用户关闭编辑器（关闭/完成/Esc/点空白/钉在桌面）后才把本应用窗口放回来。
             self.restoreAppWindows()
             DispatchQueue.main.async { [weak self] in self?.showMainWindowIfNeeded() }
@@ -2826,6 +3116,55 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             longBarLabel = nil
         }
         if win === longFramePanel { longFramePanel = nil }
+    }
+
+    // MARK: - 应用内自检辅助（仅 LIUGUANG_SELFTEST 使用；普通启动不走这些方法）
+
+    var selfTestOverlay: CaptureOverlayController? { overlay }
+    var selfTestOverlayActive: Bool { overlay?.active == true }
+    var hasOpenEditor: Bool { editorWindow != nil }
+    var selfTestEditorWindow: NSWindow? { editorWindow }
+    var selfTestEditorWebView: WKWebView? { editorWebView }
+    var selfTestEditorInPlace: Bool { editorInPlace }
+    var selfTestPinCount: Int { pinPanels.count }
+    var selfTestLongPayload: [String: Any] { longStatusPayload() }
+    var selfTestLongActive: Bool { longSession?.isActive == true }
+    var selfTestHistoryCount: Int { historyItems().count }
+    func selfTestHistoryIds() -> [String] {
+        return historyItems().compactMap { $0["id"] as? String }
+    }
+    /// 最新一条历史的 id / name / path（不含缩略图 base64，避免报告过大）。
+    func selfTestLatestHistoryItem() -> [String: Any]? {
+        guard let it = historyItems().first else { return nil }
+        return ["id": it["id"] as? String ?? "",
+                "name": it["name"] as? String ?? "",
+                "path": it["path"] as? String ?? ""]
+    }
+    func selfTestClosePins() {
+        onMain {
+            for p in self.pinPanels { p.close() }
+            self.pinPanels = []
+        }
+    }
+    /// 自检辅助：用同一个 uniqueSaveURL 验证重名自动追加 -2（不覆盖已有文件）。
+    func selfTestDedupeProbe(dir: String, name: String) -> [String] {
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let first = uniqueSaveURL(in: dir, name: name).lastPathComponent
+        try? Data("probe".utf8).write(to: URL(fileURLWithPath: dir + "/" + first))
+        let second = uniqueSaveURL(in: dir, name: name).lastPathComponent
+        return [first, second]
+    }
+
+    /// 仅清理用：跳过未保存确认直接关掉编辑器（正常用户路径不走这里）。
+    func selfTestForceCloseEditor() {
+        onMain {
+            self.editorCloseApproved = true
+            self.editorWindow?.close()
+        }
+    }
+    func selfTestCancelOverlay() {
+        onMain { self.overlay?.cancel() }
     }
 }
 

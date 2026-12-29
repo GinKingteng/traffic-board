@@ -502,6 +502,8 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .set-switch input:checked + .set-switch-track{background:var(--blue);border-color:var(--blue)}
 .set-switch input:checked + .set-switch-track:after{transform:translateX(18px)}
 .set-switch input:focus-visible + .set-switch-track{box-shadow:0 0 0 3px var(--blue-soft)}
+.set-row-actions{display:flex;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+.set-path{display:inline-block;max-width:100%;font-weight:500;color:var(--ink2);word-break:break-all;user-select:text;-webkit-user-select:text}
 @media (max-width:900px){
   .set-row{flex-wrap:wrap}
   .set-select{max-width:100%}
@@ -1199,6 +1201,41 @@ body{padding-top:18px}
                 <div class="set-row-desc" data-i18n="set.data.desc">查看或备份本机流量记录、设置与文件互传数据。</div>
               </div>
               <button class="set-btn" id="btnOpenData" data-i18n="k0049">打开数据文件夹</button>
+            </div>
+          </section>
+
+          <div class="set-group-label" data-i18n="set.capture.title">截图</div>
+          <section class="set-card" id="setCaptureCard">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.capture.saveDir.title">截图保存文件夹</div>
+                <div class="set-row-desc"><span id="setCapSaveDir" class="set-path" title="">—</span></div>
+                <div class="set-row-desc" data-i18n="set.capture.saveDir.desc">点编辑器里的「保存」或「完成时同时保存」会把图片放到这里；自动命名，同名自动加序号。</div>
+              </div>
+              <div class="set-row-actions">
+                <button class="set-btn" id="btnSetCapSaveDir" type="button" data-i18n="set.capture.saveDir.pick">选择文件夹…</button>
+                <button class="set-btn" id="btnSetCapSaveDirReset" type="button" data-i18n="set.capture.saveDir.reset">恢复默认</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.capture.ask.title">每次保存都询问位置</div>
+                <div class="set-row-desc" data-i18n="set.capture.ask.desc">关闭（默认）：保存直接写到上面的文件夹，不弹选择框。</div>
+              </div>
+              <label class="set-switch">
+                <input type="checkbox" id="setCapAskSaveDir" aria-label="每次保存都询问位置" data-i18n-aria-label="set.capture.ask.title">
+                <span class="set-switch-track"></span>
+              </label>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.capture.done.title">完成时同时保存一份文件</div>
+                <div class="set-row-desc" data-i18n="set.capture.done.desc">关闭（默认）：「完成」只复制到剪贴板并关闭编辑器；开启后同时保存一份 PNG 到上面的文件夹。</div>
+              </div>
+              <label class="set-switch">
+                <input type="checkbox" id="setCapSaveOnDone" aria-label="完成时同时保存一份文件" data-i18n-aria-label="set.capture.done.title">
+                <span class="set-switch-track"></span>
+              </label>
             </div>
           </section>
 
@@ -2241,9 +2278,43 @@ function prow(x, kind){
     '<span class="ptraffic">' + esc(x.trafficText) + '</span>' +
     '<span class="ptag ' + cls + '">' + tag + '</span>' + btn + '</div>';
 }
+/* 10 秒轮询的列表局部更新：重建 innerHTML 会让正在 Tab 的按钮丢焦点。
+   先记下当前聚焦的按钮（按稳定的 data-* / id 找回同一行），重建后再放回去。 */
+function listFocusSnapshot(root){
+  const ae = document.activeElement;
+  if(!ae || ae === document.body || !root || !root.contains(ae)) return null;
+  const attrs = ["data-stop", "data-remove", "data-reveal", "data-restore"];
+  let el = ae;
+  while(el && el !== root && el.nodeType === 1){
+    for(let i = 0; i < attrs.length; i++){
+      const v = el.getAttribute(attrs[i]);
+      if(v !== null) return { attr: attrs[i], val: v, id: el.id || "" };
+    }
+    el = el.parentElement;
+  }
+  return ae.id ? { id: ae.id, attr: "", val: "" } : null;
+}
+function listFocusRestore(root, snap){
+  if(!snap || !root) return;
+  let el = null;
+  if(snap.id){ el = document.getElementById(snap.id); }
+  if(!el && snap.attr){
+    let q = snap.val.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+    el = root.querySelector("[" + snap.attr + "=\"" + q + "\"]");
+  }
+  if(el && el.focus && document.activeElement !== el){
+    try { el.focus({ preventScroll: true }); } catch(e) {}
+  }
+}
+let pRenderSig = "";
 function renderProcesses(d){
+  const root = document.getElementById("tabResident") || document.body;
+  const fsnap = listFocusSnapshot(root);
   pData = d; pSum = d.summary;
-  $("#rSum").innerHTML = rSumHtml();
+  const sig = JSON.stringify([d.summary, d.running, d.residual, d.always]);
+  if(sig !== pRenderSig){
+    pRenderSig = sig;
+    $("#rSum").innerHTML = rSumHtml();
   $("#pAlways").textContent = d.summary.always;
   $("#runSum").textContent = d.running.length ? (d.running.length + t("k0208")) : "";
   $("#runList").innerHTML = d.running.length
@@ -2266,7 +2337,9 @@ function renderProcesses(d){
   $("#alwaysBox").innerHTML = d.always.length
     ? phead() + d.always.map(x => prow(x, "always")).join("")
     : t("k0221");
+  }
   $("#pStatus").textContent = t("k0222") + d.generated + t("k0223");
+  if(fsnap) listFocusRestore(root, fsnap);
   renderBadges(d.power, d.services);
 }
 
@@ -2426,6 +2499,7 @@ function openSettings(){
   try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){ try{ window.scrollTo(0, 0); }catch(e2){} }
   loadProcesses();
   loadAppSettings();
+  loadCapSavePrefs();
   try{ if(window.TBHost && TBHost.onSettingsOpen) TBHost.onSettingsOpen(); }catch(e){}
 }
 function closeSettings(){
@@ -2645,30 +2719,38 @@ function thumbBox(f){
     (f.thumb ? '<img src="' + esc(f.thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
     '</span>';
 }
+let shareFilesSig = "";
 function renderShare(r){
-  shareRunning = !!r.running;
+  const root = document.getElementById("tabFiles") || document.body;
+  const fsnap = listFocusSnapshot(root);
+  const starting = !!r.starting;
+  const loop = !!r.loopback;
+  const usable = !!r.running && !loop && !!r.url;
+  shareRunning = !!(r.running || starting);
   const st = $("#shareState");
-  st.textContent = r.running ? t("k0258") : t("k0068");
-  st.className = "sstate" + (r.running ? " on" : "");
+  st.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0258")) : t("k0068"));
+  st.className = "sstate" + ((r.running || starting) ? " on" : "");
   const qr = $("#shareQR"), ph = $("#shareQRPh");
-  if(r.running && r.qr){
+  if(usable && r.qr){
     if(qr.getAttribute("src") !== "data:image/png;base64," + r.qr)
       qr.src = "data:image/png;base64," + r.qr;
     qr.style.display = ""; ph.style.display = "none";
   } else {
     qr.removeAttribute("src"); qr.style.display = "none"; ph.style.display = "";
-    ph.textContent = r.running ? t("k0259") : t("k0068");
+    // 只有回环地址（无局域网/Wi‑Fi）时不给可用二维码，明确写出原因。
+    ph.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0259")) : t("k0068"));
   }
-  $("#shareURL").textContent = r.running ? r.url : t("k0069");
-  $("#shareToken").textContent = r.running
+  $("#shareURL").textContent = usable ? r.url : (starting ? t("k0320") : t("k0069"));
+  $("#shareToken").textContent = usable
     ? t("k0260") + (r.port || "—") + t("k0261")
     : "";
   const btnTg = $("#btnShareToggle");
-  btnTg.textContent = r.running ? t("k0263") : t("k0070");
-  btnTg.className = "sbtn primary" + (r.running ? " stop" : "");
-  $("#btnShareCopy").style.display = r.running ? "" : "none";
+  btnTg.textContent = (r.running || starting) ? t("k0263") : t("k0070");
+  btnTg.className = "sbtn primary" + ((r.running || starting) ? " stop" : "");
+  $("#btnShareCopy").style.display = usable ? "" : "none";
   const w = $("#shareWarn");
-  if(r.warning){ w.textContent = r.warning; w.style.display = ""; }
+  const warn = r.error || r.warning || "";
+  if(warn){ w.textContent = warn; w.style.display = ""; }
   else w.style.display = "none";
   const files = r.files || [];
   $("#shareSummary").textContent = files.length
@@ -2678,23 +2760,29 @@ function renderShare(r){
   const rb = $("#btnShareRestart");
   rb.style.display = r.running ? "" : "none";
   rb.className = "sbtn" + (r.stale ? " warn" : "");
-  $("#shareList").innerHTML = files.length
-    ? files.map(f => '<div class="srow">' + thumbBox(f) + '<span class="sname" title="' + esc(f.name) + '">' +
-        esc(f.name) + '</span><span class="ssize num">' + fmtSize(f.size) + '</span>' +
-        '<span class="stime">' + esc(f.mtime || "") + '</span>' +
-        '<button class="slink" data-reveal="' + esc(f.name) + t("k0266") +
-        '<button class="slink rm" data-remove="' + esc(f.name) + t("k0267")).join("")
-    : t("k0268");
   const hid = r.hidden || [];
   if(!hid.length) hidOpen = false;
   const more = $("#btnShareRestore");
   more.style.display = hid.length ? "" : "none";
   more.textContent = hidOpen ? t("k0269") : t("k0270") + hid.length + t("k0271");
   $("#shareHidden").style.display = (hid.length && hidOpen) ? "" : "none";
-  $("#shareHiddenList").innerHTML = hid.map(f =>
-    '<div class="hidrow"><span class="hidname" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
-    '<span class="ssize num">' + fmtSize(f.size || 0) + '</span>' +
-    '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
+  // 列表数据没变就完全不重建：正在 Tab 的按钮/输入框不会被 10 秒轮询顶掉焦点。
+  const sig = JSON.stringify([files, hid, hidOpen, r.total, r.count]);
+  if(sig !== shareFilesSig){
+    shareFilesSig = sig;
+    $("#shareList").innerHTML = files.length
+      ? files.map(f => '<div class="srow">' + thumbBox(f) + '<span class="sname" title="' + esc(f.name) + '">' +
+          esc(f.name) + '</span><span class="ssize num">' + fmtSize(f.size) + '</span>' +
+          '<span class="stime">' + esc(f.mtime || "") + '</span>' +
+          '<button class="slink" data-reveal="' + esc(f.name) + t("k0266") +
+          '<button class="slink rm" data-remove="' + esc(f.name) + t("k0267")).join("")
+      : t("k0268");
+    $("#shareHiddenList").innerHTML = hid.map(f =>
+      '<div class="hidrow"><span class="hidname" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+      '<span class="ssize num">' + fmtSize(f.size || 0) + '</span>' +
+      '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
+  }
+  if(fsnap) listFocusRestore(root, fsnap);
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, clamshellOn = false, btOffMode = "never";
@@ -3016,6 +3104,56 @@ $("#btnRefreshNow").onclick = () => {
 $("#btnOpenData").onclick = () => {
   tbCall("openDataFolder", {}).catch(() => toast(t("k0279"), true));
 };
+/* 截图保存设置（与「工具箱 › 截图与长截图」的「保存」小节共用 UserDefaults 键与原生接口）：
+   capture.prefsGet / prefsSet / chooseSaveDir；每次打开设置页都重新读取，任一处改动另一处打开即一致。 */
+let capSavePrefs = null;
+function renderCapSavePrefs(){
+  const p = capSavePrefs || {};
+  const dir = $("#setCapSaveDir");
+  if(dir){ dir.textContent = p.saveDir || ""; dir.title = p.saveDir || ""; }
+  const ask = $("#setCapAskSaveDir");
+  if(ask) ask.checked = !!p.askSaveDir;
+  const done = $("#setCapSaveOnDone");
+  if(done) done.checked = !!p.saveOnDone;
+}
+function loadCapSavePrefs(){
+  try{
+    return tbCall("capture.prefsGet", {}).then(r => {
+      if(r && r.ok){ capSavePrefs = r; renderCapSavePrefs(); }
+      return r;
+    }).catch(() => null);
+  }catch(e){ return Promise.resolve(null); }
+}
+function setCapSavePrefs(patch){
+  return tbCall("capture.prefsSet", patch).then(r => {
+    if(r && r.ok){ capSavePrefs = r; renderCapSavePrefs(); return true; }
+    renderCapSavePrefs();
+    toast((r && r.msg) || t("set.capture.saveFail"), true);
+    return false;
+  }).catch(e => {
+    renderCapSavePrefs();
+    toast((e && e.msg) || t("set.capture.saveFail"), true);
+    return false;
+  });
+}
+if($("#setCapAskSaveDir")) $("#setCapAskSaveDir").onchange = e => { setCapSavePrefs({ askSaveDir: !!e.target.checked }); };
+if($("#setCapSaveOnDone")) $("#setCapSaveOnDone").onchange = e => { setCapSavePrefs({ saveOnDone: !!e.target.checked }); };
+if($("#btnSetCapSaveDirReset")) $("#btnSetCapSaveDirReset").onclick = () => {
+  setCapSavePrefs({ resetSaveDir: true }).then(ok => { if(ok) toast(t("set.capture.saveDir.resetDone")); });
+};
+if($("#btnSetCapSaveDir")) $("#btnSetCapSaveDir").onclick = () => {
+  const b = $("#btnSetCapSaveDir");
+  b.disabled = true;
+  tbCall("capture.chooseSaveDir", {}).then(r => {
+    b.disabled = false;
+    if(r && r.ok){
+      capSavePrefs = r; renderCapSavePrefs();
+      toast(r.cancelled ? t("set.capture.saveDir.cancelled") : t("set.capture.saveDir.chosen"));
+    } else {
+      toast((r && r.msg) || t("set.capture.saveFail"), true);
+    }
+  }).catch(e => { b.disabled = false; toast((e && e.msg) || t("set.capture.saveFail"), true); });
+};
 $("#btnToggleAuto").onclick = () => {
   tbCall("appAutostartToggle", {}).then(r => {
     if(!r || !r.ok){
@@ -3049,14 +3187,32 @@ function loadShare(){
     $("#shareURL").textContent = t("k0303");
   });
 }
+// 互传服务启动是异步的：点击后先显示「正在启动…」，每 300ms 问一次状态，最多 ~12 秒；
+// 端口全被占用等真实错误由原生透传后在页面上明示。
+let sharePollTimer = 0;
+function clearSharePoll(){ if(sharePollTimer){ clearTimeout(sharePollTimer); sharePollTimer = 0; } }
+function pollShareStart(n){
+  clearSharePoll();
+  tbCall("fileShareStatus", {}).then(r => {
+    if(!r || !r.ok) return;
+    renderShare(r);
+    if(r.starting && n > 0){ sharePollTimer = setTimeout(() => pollShareStart(n - 1), 300); return; }
+    if(!r.running && r.error) toast(r.error, true);
+  }).catch(() => { if(n > 0) sharePollTimer = setTimeout(() => pollShareStart(n - 1), 400); });
+}
 $("#btnShareToggle").onclick = () => {
   const b = $("#btnShareToggle");
   b.disabled = true;
   const act = shareRunning ? "fileShareStop" : "fileShareStart";
+  if(act === "fileShareStop") clearSharePoll();
   tbCall(act, {}).then(r => {
     b.disabled = false;
     if(r && !r.ok){ toast(r.msg || t("k0242"), true); return; }
-    toast(act === "fileShareStart" ? t("k0304") : t("k0305"));
+    if(act === "fileShareStart"){
+      if(r && r.starting){ toast(t("k0320")); pollShareStart(40); return; }
+      toast(t("k0304")); loadShare(); return;
+    }
+    toast(t("k0305"));
     loadShare();
   }).catch(e => { b.disabled = false; toast((e && e.msg) || t("k0242"), true); });
 };
@@ -3076,6 +3232,7 @@ $("#btnShareRestart").onclick = () => {
   tbCall("fileShareRestart", {}).then(r => {
     b.disabled = false;
     if(r && !r.ok){ toast(r.msg || t("k0308"), true); return; }
+    if(r && r.starting){ toast(t("k0320")); pollShareStart(40); return; }
     toast(t("k0309"));
     loadShare();
   }).catch(e => { b.disabled = false; toast((e && e.msg) || t("k0242"), true); });
@@ -3307,6 +3464,8 @@ $("#rSearch").oninput = e => {
     setTimeout(function(){ report(isTextControl(document.activeElement)); }, 0);
   }, true);
   window.addEventListener('blur', function(){ report(false); });
+  // 切走再切回来：输入框仍是 activeElement，不会再触发 focusin，必须主动重报一次。
+  window.addEventListener('focus', function(){ report(isTextControl(document.activeElement)); });
 })();
 </script>
 <script src="features/quiet.js"></script>

@@ -19,7 +19,21 @@
       runHintShot: '点击按钮立即开始；框选时按 Esc 或右键取消。',
       longDir: '滚动方向',
       runHintLong: '点击「开始长截图」后，在屏幕上框选要滚动的区域。',
-      shotNote: '框选时按 Esc 或右键可取消。截图会先保存到本地截图库，可在下方「最近截图」中再次打开、复制或 OCR。',
+      shotNote: '框选时按 Esc 或右键可取消。截图会先保存到本地截图库，可在下方「最近截图」中再次打开、复制或 OCR。编辑器里：回车或点「完成」= 复制到剪贴板并关闭；「保存」= 存到下面设置的保存文件夹；关闭窗口或按 Esc = 取消、不保存。',
+      secSave: '保存',
+      secSaveDesc: '「完成」默认只复制到剪贴板并关闭；「保存」直接存进下面的文件夹（自动命名，同名自动加 -2/-3，不覆盖已有文件）。',
+      saveDirLabel: '保存目录',
+      saveDirPick: '选择文件夹…',
+      saveDirReset: '恢复默认',
+      askSaveDir: '每次保存都询问位置',
+      askSaveDirDesc: '关闭（默认）：点「保存」直接存到上面的目录，不弹选择框；开启后每次保存都会弹出保存位置选择。',
+      saveOnDone: '完成时同时保存一份文件',
+      saveOnDoneDesc: '关闭（默认）：「完成」只复制到剪贴板并关闭编辑器；开启后同时自动保存一份 PNG 到上面的目录。',
+      savePrefsSaved: '设置已保存',
+      savePrefsFail: '设置保存失败',
+      saveDirChosen: '保存目录已更新',
+      saveDirChooseCancel: '已取消，保存目录未改',
+      saveDirResetDone: '已恢复默认保存目录',
       secLong: '长截图',
       secLongDesc: '选择方向后框选区域，自动分段滚动并拼接',
       modeVertical: '竖向',
@@ -28,7 +42,7 @@
       btnLong: '开始长截图',
       longDone: '完成并拼接',
       longCancel: '取消',
-      longNote: '自动滚动需要「辅助功能」权限；未授权时会改为手动滚动模式：请在选区内自行滚动，程序定时截图并自动拼接，完成后点浮动条上的「完成」或按 Esc。',
+      longNote: '自动滚动需要「辅助功能」权限；未授权时会改为手动滚动模式：请在选区内自行滚动，程序定时截图并自动拼接。完成后点浮动条上的「完成」保存（本 App 前台按回车）；Esc 是取消、不保存。',
       longFrames: '已合成帧数',
       longModeLabel: '模式',
       longManualTag: '手动滚动',
@@ -121,7 +135,21 @@
       runHintShot: 'Click a button to start now; press Esc or right-click to cancel while selecting.',
       longDir: 'Scroll direction',
       runHintLong: 'Click "Start Long Capture", then select the area to scroll on screen.',
-      shotNote: 'Press Esc or right-click to cancel while selecting. Captures are saved to the local library and can be reopened, copied or OCRed from Recent Screenshots below.',
+      shotNote: 'Press Esc or right-click to cancel while selecting. Captures are saved to the local library and can be reopened, copied or OCRed from Recent Screenshots below. In the editor: Return or Done = copy to the clipboard and close; Save = write into the save folder below; closing the window or pressing Esc = cancel, nothing saved.',
+      secSave: 'Saving',
+      secSaveDesc: 'Done copies to the clipboard and closes. Save writes straight into the folder below (auto-named; duplicates get -2/-3, never overwriting).',
+      saveDirLabel: 'Save folder',
+      saveDirPick: 'Choose Folder…',
+      saveDirReset: 'Reset to Default',
+      askSaveDir: 'Ask for location on every save',
+      askSaveDirDesc: 'Off (default): Save writes straight into the folder above with no dialog. On: every Save opens a location picker.',
+      saveOnDone: 'Also save a file when Done',
+      saveOnDoneDesc: 'Off (default): Done only copies to the clipboard and closes the editor. On: Done also saves a PNG into the folder above.',
+      savePrefsSaved: 'Settings saved',
+      savePrefsFail: 'Could not save settings',
+      saveDirChosen: 'Save folder updated',
+      saveDirChooseCancel: 'Canceled; the save folder is unchanged',
+      saveDirResetDone: 'Save folder reset to default',
       secLong: 'Long Capture',
       secLongDesc: 'Pick a direction, select an area, then auto-scroll and stitch',
       modeVertical: 'Vertical',
@@ -130,7 +158,7 @@
       btnLong: 'Start Long Capture',
       longDone: 'Finish & Stitch',
       longCancel: 'Cancel',
-      longNote: 'Auto-scrolling needs Accessibility permission. Without it the app switches to manual mode: scroll inside the selection yourself; frames are captured and stitched automatically. Click "Finish" on the floating bar or press Esc when done.',
+      longNote: 'Auto-scrolling needs Accessibility permission. Without it the app switches to manual mode: scroll inside the selection yourself; frames are captured and stitched automatically. Click "Done" on the floating bar to save (or press Return while this app is frontmost). Esc cancels without saving.',
       longFrames: 'Frames stitched',
       longModeLabel: 'Mode',
       longManualTag: 'Manual scroll',
@@ -299,6 +327,21 @@
     '      <div class="cap-note" data-t="ocrNote"></div>',
     '    </section>',
     '  </div>',
+    '  <section class="cap-card cap-savecard">',
+    '    <div class="cap-card-head">',
+    '      <div class="cap-card-ico">' + ICONS.clip + '</div>',
+    '      <div><div class="cap-card-title" data-t="secSave">保存</div><div class="cap-card-desc" data-t="secSaveDesc"></div></div>',
+    '    </div>',
+    '    <div class="cap-save-row">',
+    '      <span class="cap-rowlabel" data-t="saveDirLabel"></span>',
+    '      <span class="cap-save-path" id="capSaveDirPath"></span>',
+    '      <button type="button" class="cap-btn small" id="capSaveDirPickBtn" data-t="saveDirPick">选择文件夹…</button>',
+    '      <button type="button" class="cap-btn small ghost" id="capSaveDirResetBtn" data-t="saveDirReset">恢复默认</button>',
+    '    </div>',
+    '    <label class="cap-opt-row"><span class="cap-opt-check"><input type="checkbox" id="capAskSaveDir"> <span data-t="askSaveDir">每次保存都询问位置</span></span><span class="cap-opt-desc" data-t="askSaveDirDesc"></span></label>',
+    '    <label class="cap-opt-row"><span class="cap-opt-check"><input type="checkbox" id="capSaveOnDone"> <span data-t="saveOnDone">完成时同时保存一份文件</span></span><span class="cap-opt-desc" data-t="saveOnDoneDesc"></span></label>',
+    '  </section>',
+
     '  <section class="cap-card cap-perm">',
     '    <div class="cap-perm-main">',
     '      <div class="cap-card-title" data-t="secPerm">权限与状态</div>',
@@ -350,7 +393,8 @@
     longTimer: null,
     longPollStart: 0,
     longToastKey: '',
-    longHideTimer: null
+    longHideTimer: null,
+    prefs: null
   };
 
   function langKey(v) {
@@ -489,8 +533,13 @@
         S.status = st;
         if (st.dataDir) S.dataDir = st.dataDir;
         renderStatus();
+        return { ok: true };
       }
-    } catch (e) { /* 静默失败，权限面板保留旧值 */ }
+      // 失败时不改旧值，并把原因返回给调用方（「重新检测」不能报假成功）。
+      return { ok: false, msg: (st && st.msg) || '' };
+    } catch (e) {
+      return { ok: false, msg: errMsg(e, t('msgCaptureFail')) };
+    }
   }
 
   async function doPermRequest() {
@@ -504,8 +553,9 @@
   }
 
   async function doPermRefresh() {
-    await refreshStatus();
-    toast(t('msgPermChecked'), false);
+    var r = await refreshStatus();
+    if (r && r.ok) toast(t('msgPermChecked'), false);
+    else toast((r && r.msg) || t('msgCaptureFail'), true);
   }
 
   async function doOpenSettings(kind) {
@@ -1075,6 +1125,11 @@
     e.histRefreshBtn = $('capHistRefreshBtn');
     e.histList = $('capHistList');
     e.histEmpty = $('capHistEmpty');
+    e.saveDirPath = $('capSaveDirPath');
+    e.saveDirPickBtn = $('capSaveDirPickBtn');
+    e.saveDirResetBtn = $('capSaveDirResetBtn');
+    e.askSaveDir = $('capAskSaveDir');
+    e.saveOnDone = $('capSaveOnDone');
   }
 
   function bind() {
@@ -1105,6 +1160,30 @@
     e.permRefreshBtn.addEventListener('click', doPermRefresh);
     e.permScreenBtn.addEventListener('click', function () { doOpenSettings('screen'); });
     e.permAxBtn.addEventListener('click', function () { doOpenSettings('accessibility'); });
+    if (e.saveDirPickBtn) e.saveDirPickBtn.addEventListener('click', function () {
+      e.saveDirPickBtn.disabled = true;
+      call('capture.chooseSaveDir', {}).then(function (r) {
+        e.saveDirPickBtn.disabled = false;
+        if (r && r.ok) {
+          S.prefs = r; renderPrefs();
+          toast(r.cancelled ? t('saveDirChooseCancel') : t('saveDirChosen'), false);
+        } else {
+          toast((r && r.msg) || t('savePrefsFail'), true);
+        }
+      }).catch(function (err) {
+        e.saveDirPickBtn.disabled = false;
+        toast(errMsg(err, t('savePrefsFail')), true);
+      });
+    });
+    if (e.saveDirResetBtn) e.saveDirResetBtn.addEventListener('click', function () {
+      setPrefs({ resetSaveDir: true }, 'saveDirResetDone');
+    });
+    if (e.askSaveDir) e.askSaveDir.addEventListener('change', function () {
+      setPrefs({ askSaveDir: !!e.askSaveDir.checked }, 'savePrefsSaved');
+    });
+    if (e.saveOnDone) e.saveOnDone.addEventListener('change', function () {
+      setPrefs({ saveOnDone: !!e.saveOnDone.checked }, 'savePrefsSaved');
+    });
     e.histRefreshBtn.addEventListener('click', function () { refreshStatus(); refreshHistory(); });
     e.histList.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('button[data-hact]') : null;
@@ -1129,6 +1208,44 @@
     }
   }
 
+  /* ---------- 保存设置（目录 / 每次询问 / 完成时同时保存） ---------- */
+
+  async function loadPrefs() {
+    try {
+      var r = await call('capture.prefsGet', {});
+      if (r && r.ok) { S.prefs = r; renderPrefs(); }
+    } catch (e) { /* 读不到设置时保持默认显示 */ }
+  }
+
+  function renderPrefs() {
+    var p = S.prefs || {};
+    var e = S.els;
+    if (e.saveDirPath) {
+      e.saveDirPath.textContent = p.saveDir || '';
+      e.saveDirPath.title = p.saveDir || '';
+    }
+    if (e.askSaveDir) e.askSaveDir.checked = !!p.askSaveDir;
+    if (e.saveOnDone) e.saveOnDone.checked = !!p.saveOnDone;
+  }
+
+  function setPrefs(patch, okMsgKey) {
+    return call('capture.prefsSet', patch).then(function (r) {
+      if (r && r.ok) {
+        S.prefs = r;
+        renderPrefs();
+        if (okMsgKey) toast(t(okMsgKey), false);
+        return true;
+      }
+      renderPrefs();
+      toast((r && r.msg) || t('savePrefsFail'), true);
+      return false;
+    }).catch(function (err) {
+      renderPrefs();
+      toast(errMsg(err, t('savePrefsFail')), true);
+      return false;
+    });
+  }
+
   async function mount(root, apiObj) {
     S.root = root;
     S.api = apiObj || (window.TBFeatures && window.TBFeatures.api) || {};
@@ -1142,7 +1259,7 @@
     renderHistory();
     renderStatus();
     renderLongBar();
-    await Promise.all([refreshStatus(), refreshHistory()]);
+    await Promise.all([refreshStatus(), refreshHistory(), loadPrefs()]);
     await refreshLongOnce();
   }
 
@@ -1150,6 +1267,7 @@
     refreshStatus();
     refreshHistory();
     refreshLongOnce();
+    loadPrefs();
   }
 
   function onHide() {
