@@ -23,12 +23,24 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.2</string>
+	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.1.2</string>
+	<string>1.2.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>用于操作你主动开启的系统开关（如深色模式、屏幕保护、程序坞与菜单栏自动隐藏）。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>用于「睡眠时关闭蓝牙」和「快捷开关 → 蓝牙」读取并切换蓝牙开关状态。Used only to read and toggle the Bluetooth power switch for “Turn off Bluetooth on sleep” and Quick Switches; the app does not access or transmit your Bluetooth device data.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>用于「睡眠时关闭蓝牙」和「快捷开关 → 蓝牙」读取并切换蓝牙开关状态。Used only to read and toggle the Bluetooth power switch for “Turn off Bluetooth on sleep” and Quick Switches.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于「屏幕录制」时录制麦克风声音；只有你主动打开麦克风开关并开始录制时才会使用。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于「屏幕录制」时叠加摄像头画面；只有你主动开启摄像头时才会使用。</string>
 	<key>LSUIElement</key>
+	<true/>
+	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>

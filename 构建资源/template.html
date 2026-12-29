@@ -1,17 +1,27 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="doc.title">流光拾账</title>
 <style>
 :root{
-  --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --ink2:#3d4759; --muted:#8792a6;
-  --line:#e8ecf4; --blue:#4f6ef7; --blue-soft:#eaf0ff; --cyan:#36b9e6;
-  --amber:#f0a028; --amber-soft:#fff3e0; --purple:#8b5cf6; --purple-soft:#f2ecff;
+  color-scheme:light;
+  --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --ink2:#3d4759; --muted:#5f6b7f; --muted-weak:#8792a6;
+  --line:#e8ecf4; --line-strong:#d7deea; --line-control:#7b869b;
+  --blue:#4160e8; --blue-strong:#4160e8; --blue-strong-hover:#3a57d6; --blue-strong-active:#314bc4;
+  --blue-brand:#4160e8; --blue-soft:#eaf0ff; --blue-border:#b9c6fb; --focus:#4160e8;
+  --surface-2:#f7f9fd; --surface-3:#eef1f7; --surface-segment:#e9edf6;
+  --cyan:#36b9e6; --amber:#f0a028; --amber-soft:#fff3e0; --purple:#8b5cf6; --purple-soft:#f2ecff;
+  --success-fg:#05603a; --success-bg:#ecfdf3; --success-border:#a6f4c5;
+  --warning-fg:#93370d; --warning-bg:#fffaeb; --warning-border:#fedf89;
+  --danger-fg:#b42318; --danger-bg:#fef3f2; --danger-border:#fecdca;
+  --info-fg:#175cd3; --info-bg:#eff8ff; --info-border:#b2ddff;
   --shadow:0 2px 14px rgba(28,48,90,.055);
 }
 *{box-sizing:border-box;margin:0;padding:0}
+/* 键盘焦点统一可见：不改变鼠标体验；已有自定义焦点环的控件仍优先 */
+:where(button, a[href], input, select, textarea, [role="button"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body{
   background:var(--bg); color:var(--ink);
   font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
@@ -23,42 +33,40 @@ body{
 /* ---------- 顶部 ---------- */
 .top{
   display:flex;align-items:center;justify-content:space-between;gap:20px;
-  background:linear-gradient(115deg,#4f6ef7 0%,#5f7ef8 42%,#7f8ffb 100%);
-  border-radius:22px;padding:24px 28px;color:#fff;
-  box-shadow:0 10px 30px rgba(79,110,247,.22);position:relative;overflow:hidden;
+  background:var(--card);
+  border:1px solid var(--line);border-radius:18px;padding:18px 22px;color:var(--ink);
+  box-shadow:var(--shadow);position:relative;overflow:hidden;
 }
-.top:after{content:"";position:absolute;right:-60px;top:-90px;width:280px;height:280px;
-  border-radius:50%;background:rgba(255,255,255,.09)}
-.top:before{content:"";position:absolute;right:90px;bottom:-140px;width:230px;height:230px;
-  border-radius:50%;background:rgba(255,255,255,.07)}
+.top:after,.top:before{display:none}
 .brand{display:flex;align-items:center;gap:16px;position:relative;z-index:1}
-.logo{width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.2);
+.logo{width:44px;height:44px;border-radius:13px;background:var(--blue-soft);color:var(--blue-strong);
   display:grid;place-items:center;flex:none}
-.brand h1{font-size:23px;font-weight:700;letter-spacing:.5px}
-.brand p{font-size:14px;opacity:.86;margin-top:4px;letter-spacing:.3px}
+.brand h1{font-size:22px;font-weight:700;letter-spacing:.5px;color:var(--ink)}
+.brand p{font-size:13px;color:var(--muted);margin-top:4px;letter-spacing:.3px}
 .top-right{display:flex;align-items:center;justify-content:flex-end;gap:14px;position:relative;z-index:1;min-width:0}
 .top-status{text-align:right;min-width:0}
 /* 0.9.75：右上角设置齿轮——36×36 icon button，全应用唯一的设置入口 */
 .icon-btn{width:36px;height:36px;flex:0 0 36px;display:inline-flex;align-items:center;justify-content:center;
-  border:0;border-radius:11px;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;padding:0;
+  border:1px solid var(--line);border-radius:11px;background:transparent;color:var(--ink2);cursor:pointer;padding:0;
   transition:background .16s,transform .12s;position:relative;z-index:2}
-.icon-btn:hover{background:rgba(255,255,255,.3)}
-.icon-btn:active{transform:scale(.94);background:rgba(255,255,255,.36)}
-.icon-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.icon-btn:hover{background:var(--surface-3);color:var(--ink)}
+.icon-btn:active{transform:scale(.94);background:var(--surface-3)}
+.icon-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .icon-btn svg{display:block;pointer-events:none}
-.live{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.18);
-  padding:7px 13px;border-radius:20px;font-size:13.5px;font-weight:600}
-.live i{width:7px;height:7px;border-radius:50%;background:#8affc1;
-  box-shadow:0 0 0 3px rgba(138,255,193,.28);animation:pulse 2s infinite}
+.live{display:inline-flex;align-items:center;gap:7px;background:var(--success-bg);
+  color:var(--success-fg);border:1px solid var(--success-border);
+  padding:6px 12px;border-radius:20px;font-size:13px;font-weight:600}
+.live i{width:7px;height:7px;border-radius:50%;background:#12b76a;
+  box-shadow:0 0 0 3px rgba(18,183,106,.20);animation:pulse 2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(138,255,193,.08)}}
-.stamp{display:block;font-size:13px;opacity:.82;margin-top:9px}
-.stamp.warn{color:#9a6a12;opacity:1;font-weight:600}
+.stamp{display:block;font-size:12.5px;color:var(--muted);margin-top:8px}
+.stamp.warn{color:var(--warning-fg);font-weight:600}
 
 /* ---------- 工具条 ---------- */
 .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 18px}
 .seg{display:flex;background:#e9edf6;border-radius:12px;padding:4px;gap:2px}
 .seg button{border:0;background:transparent;color:var(--muted);font-size:14px;
-  padding:8px 15px;border-radius:9px;cursor:pointer;font-weight:600;transition:.18s}
+  padding:8px 15px;border-radius:9px;cursor:pointer;font-weight:600;transition:.18s;min-height:24px}
 .seg button.on{background:#fff;color:var(--blue);box-shadow:0 1px 5px rgba(30,50,90,.1)}
 .rangepick{display:flex;align-items:center;gap:9px}
 .rangepick label{font-size:13.5px;color:var(--muted);white-space:nowrap}
@@ -68,7 +76,9 @@ body{
   border-radius:12px;padding:7px 12px;box-shadow:var(--shadow)}
 .daypick label{font-size:13.5px;color:var(--muted);white-space:nowrap}
 .daypick select{border:0;background:transparent;color:var(--ink);font-size:15px;
-  font-weight:600;outline:none;cursor:pointer;max-width:190px}
+  font-weight:600;outline:none;cursor:pointer;max-width:190px;min-height:24px;height:24px}
+/* 这里 outline:none 的选择器权重高于全局 :where(...):focus-visible，必须单独补回焦点环。 */
+.daypick select:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
 .ghost{margin-left:auto;border:1px solid var(--line);background:var(--card);color:var(--ink2);
   font-size:14px;font-weight:600;padding:10px 16px;border-radius:12px;cursor:pointer;
   box-shadow:var(--shadow);transition:.18s}
@@ -97,7 +107,7 @@ body{
 .alertbox{background:#fff7e9;border:1px solid #f3dcb4;border-radius:14px;
   padding:14px 18px;margin-bottom:12px;font-size:14px;line-height:1.75;color:#7c5522}
 .alertbox .a-t{font-size:15.5px;font-weight:700}
-.alertbox .a-a{color:#4f6ef7;font-size:13.5px;margin-top:3px}
+.alertbox .a-a{color:#4160e8;font-size:13.5px;margin-top:3px}
 .calmbox{background:#f2faf6;border:1px solid #d8eee2;border-radius:14px;
   padding:13px 18px;margin-bottom:16px;font-size:14px;color:#2f6b50}
 .applist{margin-top:6px}
@@ -168,7 +178,7 @@ body{
 .xlab.on{color:var(--blue);font-weight:700}
 .chart-wrap{position:relative}
 .axis{position:absolute;left:0;right:0;top:0;height:100%;pointer-events:none}
-.axis span{position:absolute;left:0;right:0;border-top:1px dashed #eef1f7;font-size:11px;color:#b9c2d0}
+.axis span{position:absolute;left:0;right:0;border-top:1px dashed #eef1f7;font-size:11px;color:var(--muted)}
 .axis span i{position:absolute;right:2px;top:-7px;font-style:normal;background:#fff;padding:0 3px}
 /* 2026-12-24 每日柱图：标签斜排可读 + 横向滚动 + 最多显示天数由用户切换 */
 .seg.seg-sm{padding:3px;border-radius:10px;gap:0}
@@ -211,17 +221,17 @@ body{
   font-size:13px;font-weight:700;color:#fff;background:var(--blue)}
 .rank-name span{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:100%}
 .track{height:9px;background:#f0f3f9;border-radius:9px;overflow:hidden}
-.fill{height:100%;border-radius:9px;background:linear-gradient(90deg,#6d86fa,#4f6ef7);
+.fill{height:100%;border-radius:9px;background:linear-gradient(90deg,#6d86fa,#4160e8);
   transition:width .5s cubic-bezier(.2,.8,.3,1)}
 .rank-val{font-size:13.5px;font-weight:700;color:var(--ink2);min-width:74px;text-align:right}
 .tags{display:flex;gap:5px;margin-top:3px}
 .tag{font-size:11px;padding:2px 6px;border-radius:5px;font-weight:600;white-space:nowrap}
 .tag.app{background:#eef3fb;color:#5b7bb8}
-.tag.sys{background:#f1f3f7;color:#98a2b3}
+.tag.sys{background:#f1f3f7;color:var(--muted)}
 .rank-row.isfaded{opacity:.72}
 .ns-note{margin-top:14px;border-top:1px dashed var(--line);padding-top:10px;
   font-size:12.5px;color:var(--muted);line-height:1.8}
-.ns-note .ns-title{font-size:12.5px;color:#8a94a8;margin-bottom:3px}
+.ns-note .ns-title{font-size:12.5px;color:var(--muted);margin-bottom:3px}
 .ns-note .ns-row{display:flex;justify-content:space-between;gap:10px}
 .ns-note .ns-row b{font-weight:600;color:var(--ink2)}
 .sysbox{margin-top:14px}
@@ -243,8 +253,8 @@ body{
 .hour-col:hover .hour-bar{filter:brightness(1.14)}
 .hour-seg.normal{background:linear-gradient(180deg,#7d97fb,#c9d5ff)}
 .hour-seg.bg{background:repeating-linear-gradient(45deg,#edc184,#edc184 3px,#f9e6c8 3px,#f9e6c8 6px)}
-.hour-lab{position:absolute;bottom:-19px;font-size:10px;color:#aeb8c8}
-.hour-axis{display:flex;justify-content:space-between;font-size:11px;color:#b9c2d0;margin-top:22px}
+.hour-lab{position:absolute;bottom:-19px;font-size:10px;color:var(--muted)}
+.hour-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:22px}
 .hour-note{font-size:13px;color:var(--muted);line-height:1.7;margin-top:16px;
   background:#fbf7ee;border:1px solid #f2e6cd;border-radius:10px;padding:11px 13px}
 .hour-note b{color:#8a6322}
@@ -292,7 +302,10 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 /* ---------- v2.5 双 Tab 与顶部常驻工具条 ---------- */
 .tabbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
   background:var(--card);border:1px solid var(--line);border-radius:16px;
-  padding:10px 14px;margin:18px 0 16px;box-shadow:var(--shadow)}
+  padding:10px 14px;margin:18px 0 16px;box-shadow:var(--shadow);
+  /* 所有 Tab 页共用：页面向下滚动后，这一排切换冻结在顶部，随时可切 */
+  position:sticky;top:0;z-index:40}
+@media(max-width:700px){.tabbar{position:sticky;top:0;z-index:40;margin-top:10px}}
 .tabs{display:flex;gap:6px;background:#e9edf6;border-radius:12px;padding:4px}
 .tab{border:0;background:transparent;color:var(--muted);font-size:15px;font-weight:600;
   padding:9px 20px;border-radius:9px;cursor:pointer;transition:.18s}
@@ -339,7 +352,7 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 /* 9px 状态点放大成带首字的应用标识，行才有分量 */
 .pdot{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
   font-size:17px;font-weight:700;color:#fff;
-  background:linear-gradient(140deg,#6d86fb,#4f6ef7);
+  background:linear-gradient(140deg,#6d86fb,#4160e8);
   box-shadow:0 3px 9px rgba(79,110,247,.18)}
 .pdot.res{background:linear-gradient(140deg,#f5b85c,#ef9a26);box-shadow:0 3px 9px rgba(240,160,40,.18)}
 .pdot.always{background:linear-gradient(140deg,#aab6cc,#8e9bb3);box-shadow:0 3px 9px rgba(100,120,150,.15)}
@@ -434,8 +447,8 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .setrow-txt{min-width:0;flex:1}
 .setrow-title{font-size:14.5px;font-weight:600;color:var(--ink2)}
 .setrow .desc{margin-top:4px}
-.toggle{position:relative;width:40px;height:22px;flex:0 0 40px;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;cursor:pointer;padding:0;transition:background .16s,border-color .16s}
-.toggle .toggle-knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.toggle{position:relative;width:40px;height:24px;flex:0 0 40px;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;cursor:pointer;padding:0;transition:background .16s,border-color .16s}
+.toggle .toggle-knob{position:absolute;top:3px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
 .toggle.on{background:var(--blue);border-color:var(--blue)}
 .toggle.on .toggle-knob{transform:translateX(18px)}
 .toggle:disabled{opacity:.55;cursor:default}
@@ -464,6 +477,11 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .set-row-main{flex:1;min-width:0}
 .set-row-title{font-size:14px;font-weight:600;color:var(--ink);line-height:1.45}
 .set-row-desc{font-size:12px;line-height:1.65;color:var(--muted);margin-top:4px}
+.set-radio-group{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:10px}
+/* 蓝牙关闭时机：三个单选项放在行右侧，与其它行的开关同列 */
+.set-row > .set-radio-group{margin-top:0;margin-left:auto;flex:0 0 auto;flex-wrap:nowrap;align-self:center}
+.set-radio{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);cursor:pointer;user-select:none;min-height:24px}
+.set-radio input{width:16px;height:16px;margin:0;accent-color:var(--blue);cursor:pointer}
 .set-select{border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:500;border-radius:10px;height:34px;padding:0 28px 0 11px;outline:none;cursor:pointer;max-width:230px}
 .set-select:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
 .set-btn{border:1px solid var(--line);background:var(--card);color:var(--ink2);font-size:13px;font-weight:600;height:32px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;cursor:pointer;white-space:nowrap;transition:.16s}
@@ -477,10 +495,10 @@ footer code{background:#eaeef6;padding:2px 6px;border-radius:5px;font-size:12px;
 .set-result .sbtn{margin-top:7px;padding:6px 11px;font-size:12.5px;border-radius:8px}
 .set-danger{border-color:#f0d6d6}
 .set-danger .set-row-title{color:#8d2d2d}
-.set-switch{position:relative;width:40px;height:22px;flex:0 0 40px;display:inline-block;cursor:pointer}
+.set-switch{position:relative;width:40px;height:24px;flex:0 0 40px;display:inline-block;cursor:pointer}
 .set-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
 .set-switch-track{position:absolute;inset:0;border-radius:999px;border:1px solid #cfd6e4;background:#e6eaf2;transition:background .16s,border-color .16s}
-.set-switch-track:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
+.set-switch-track:after{content:"";position:absolute;top:3px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,30,50,.25);transition:transform .16s}
 .set-switch input:checked + .set-switch-track{background:var(--blue);border-color:var(--blue)}
 .set-switch input:checked + .set-switch-track:after{transform:translateX(18px)}
 .set-switch input:focus-visible + .set-switch-track{box-shadow:0 0 0 3px var(--blue-soft)}
@@ -672,13 +690,13 @@ h2 small{font-size:13.5px;font-weight:600;color:#5c6880;margin-left:6px}
 .iapp-h{position:sticky;top:56px;z-index:2;background:var(--card);display:grid;grid-template-columns:42px minmax(240px,1fr) 108px 108px 100px 84px 84px;gap:14px;
  padding:8px 12px 12px;font-size:13.5px;font-weight:600;color:#5c6880;border-bottom:1px solid var(--line)}
 .iapp-ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
- font-size:17px;font-weight:700;color:#fff;background:linear-gradient(140deg,#6d86fb,#4f6ef7);
+ font-size:17px;font-weight:700;color:#fff;background:linear-gradient(140deg,#6d86fb,#4160e8);
  box-shadow:0 3px 9px rgba(79,110,247,.18)}
 .iapp-b{font-size:13.5px;color:#5c6880;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .iapp-cat{font-size:12px;font-weight:600;color:#4a5b7a;background:#eef2fa;border-radius:6px;
  padding:2px 8px;margin-left:8px;vertical-align:1.5px;letter-spacing:.2px}
 .iapp-d{font-size:14.5px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.iapp-d.dim{color:#8792a6}
+.iapp-d.dim{color:var(--muted)}
 .r{text-align:right}
 .pager{display:flex;align-items:center;justify-content:center;gap:14px;padding:16px 0 4px;
  font-size:13.5px;color:#5c6880}
@@ -720,7 +738,77 @@ body.noscroll{overflow:hidden}
 #tabResident .panel{padding:24px 26px}
 #tabResident .panel h2{font-size:18.5px}
 #tabResident .panel .desc{font-size:14px;color:#5c6880}
+
+/* ---------- 真实应用图标：原生回传的小尺寸 PNG 填满容器，首字色块仅作兜底 ---------- */
+.appimg img{width:100%;height:100%;display:block;border-radius:inherit;object-fit:contain}
+.app-ico.appimg,.pdot.appimg,.iapp-ico.appimg,.bico.appimg,.aico.appimg{background:transparent;box-shadow:none}
+/* 看板应用排行：名称前加 24px 真实图标 */
+.bname{display:flex;align-items:center;gap:8px;min-width:0;text-align:left}
+.bname .bname-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bico,.aico{width:24px;height:24px;border-radius:7px;flex:none;display:grid;place-items:center;
+ font-size:12px;font-weight:700;color:#fff;background:linear-gradient(140deg,#6d86fb,#4160e8)}
+
+/* ===== 紧凑主栏（2026-12-29 改版）：品牌 + 页签合并成一条顶栏，内容更早露出 ===== */
+body{padding-top:18px}
+.top{display:flex;align-items:center;gap:14px;padding:10px 14px;border-radius:16px;position:sticky;top:0;z-index:48;overflow:visible}
+.brand{gap:10px;flex:none}
+.logo{width:30px;height:30px;border-radius:9px}
+.logo svg{width:18px;height:18px}
+.brand h1{font-size:17px;letter-spacing:.3px}
+.brand p{display:none}
+.top-right{gap:10px;flex:none;margin-left:auto}
+.top-status{display:flex;align-items:center}
+.live{padding:4px 10px;border-radius:16px;font-size:12px}
+.live i{width:6px;height:6px}
+.stamp{display:none}
+.icon-btn{width:32px;height:32px;flex:0 0 32px;border-radius:10px}
+.tabbar{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:center;gap:0;flex-wrap:nowrap;
+  background:transparent;border:0;border-radius:0;padding:0;margin:0;box-shadow:none;position:static;z-index:auto}
+.tabs{padding:3px;gap:2px;border-radius:11px}
+.tab{padding:7px 14px;font-size:13.5px;border-radius:8px;white-space:nowrap}
+@media(max-width:760px){.top{flex-wrap:wrap;row-gap:8px}.tabbar{order:3;flex-basis:100%;justify-content:flex-start}}
+.settings-page{padding:14px 20px 32px}
+/* 看板：压缩首屏各行 */
+.toolbar{margin:12px 0 10px}
+.cards{gap:12px;margin-bottom:12px}
+.card{padding:14px 16px 12px;border-radius:14px}
+.stat-label{font-size:12.5px}
+.stat-value{font-size:30px;margin:6px 0 2px}
+.stat-value.app{font-size:20px}
+.stat-sub{font-size:12.5px;min-height:16px}
+.mini{margin-top:10px}
+.rangesum{margin:-4px 0 12px}
+#tabTraffic .panel{padding:14px 16px;border-radius:14px;margin-bottom:12px}
+.grid2 .panel{margin-bottom:12px}
+/* 软件监控：信息条和分组卡收紧 */
+#tabResident .panel{padding:14px 16px;border-radius:14px}
+#tabResident .panel h2{font-size:16px}
+/* 文件互传：状态区收紧 */
+#tabFiles .panel{padding:14px 16px;border-radius:14px}
+#tabFiles .qrbox{width:150px;height:150px;padding:8px}
+/* 快捷开关：去掉页头后行高收紧 */
+#tabQuick .set-row{padding:9px 16px;min-height:44px;gap:12px}
+#tabQuick .set-row-desc{font-size:11.5px;line-height:1.5;margin-top:2px}
+#tabQuick .set-result{font-size:11.5px;margin-top:4px}
+
+/* 看板：每日趋势并进右栏（时段图下方），把右栏空白用上、页面总高度更短 */
+.grid2 > .panel { align-self: stretch; min-width: 0; }
+.grid2 { align-items: stretch; }
+.day-panel { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.day-panel .chart-wrap, .day-panel .chart-scroll { max-width: 100%; overflow-x: auto; }
+.day-panel .head { margin-bottom: 6px; }
+.day-panel h2 { font-size: 15px; }
+
+/* ---------- 全局滚动条：细、无轨道、圆角滑块，悬停/拖动加深 ---------- */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(120,132,155,.32);border-radius:999px;border:3px solid transparent;background-clip:padding-box;min-height:36px}
+::-webkit-scrollbar-thumb:hover{background:rgba(120,132,155,.52);background-clip:padding-box}
+::-webkit-scrollbar-thumb:active{background:rgba(120,132,155,.65);background-clip:padding-box}
+::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none}
 </style>
+<link rel="stylesheet" href="features/quiet.css">
 </head>
 <body>
 <div class="wrap">
@@ -734,10 +822,15 @@ body.noscroll{overflow:hidden}
           <circle cx="8.5" cy="12" r="2" fill="#fff"/><circle cx="18" cy="8" r="2" fill="#fff"/>
         </svg>
       </div>
-      <div>
-        <h1 data-i18n="k0001">流光拾账</h1>
-        <p data-i18n="k0002">总共用了多少 · 分别是谁用的</p>
-      </div>
+      <h1 data-i18n="k0001">流光拾账</h1>
+    </div>
+    <div class="tabbar">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="traffic" data-i18n="k0004" role="tab" aria-selected="true" aria-controls="tabTraffic" tabindex="0">看板</button>
+      <button class="tab" data-tab="resident" data-i18n="k0005" role="tab" aria-selected="false" aria-controls="tabResident" tabindex="-1">软件监控</button>
+      <button class="tab" data-tab="files" data-i18n="k0006" role="tab" aria-selected="false" aria-controls="tabFiles" tabindex="-1">文件互传</button>
+      <button class="tab" data-tab="quick" data-i18n="qk.tab" role="tab" aria-selected="false" aria-controls="tabQuick" tabindex="-1">快捷开关</button>
+    </div>
     </div>
     <div class="top-right">
       <div class="top-status">
@@ -752,14 +845,6 @@ body.noscroll{overflow:hidden}
 
   <div id="notice"></div>
 
-  <div class="tabbar">
-    <div class="tabs">
-      <button class="tab on" data-tab="traffic" data-i18n="k0004">看板</button>
-      <button class="tab" data-tab="resident" data-i18n="k0005">软件监控</button>
-      <button class="tab" data-tab="files" data-i18n="k0006">文件互传</button>
-    </div>
-  </div>
-
   <div id="tabTraffic">
     <div class="toolbar">
       <div class="seg" id="seg">
@@ -769,8 +854,8 @@ body.noscroll{overflow:hidden}
         <button data-r="0" class="on" data-i18n="k0011">全部</button>
       </div>
       <div class="daypick">
-        <label data-i18n="k0012">查看日期</label>
-        <select id="daySel"></select>
+        <label data-i18n="k0012" for="daySel">查看日期</label>
+        <select id="daySel" aria-label="查看日期" data-i18n-aria-label="k0012"></select>
       </div>
       <button class="ghost" id="exportBtn" data-i18n="k0013">导出 CSV 明细</button>
       <button class="ghost" id="btnRefreshBoard" data-i18n="k0048">立即刷新</button>
@@ -818,10 +903,7 @@ body.noscroll{overflow:hidden}
           <div class="gap-sub" id="gapSub"></div>
           <div id="gapList"></div>
         </div>
-      </section>
-    </div>
-
-    <section class="panel">
+        <div class="day-panel">
       <div class="head"><div>
         <h2 data-i18n="k0027">每天用了多少</h2>
         <div class="desc" data-i18n="k0028">点柱子切到那天</div>
@@ -842,7 +924,10 @@ body.noscroll{overflow:hidden}
           <div id="dayLabs"></div>
         </div>
       </div>
-    </section>
+        </div>
+      </section>
+    </div>
+
 
     <section class="panel">
       <h2 data-i18n="k0029">安装与运行状态</h2>
@@ -908,6 +993,167 @@ body.noscroll{overflow:hidden}
     </div>
   </div>
 
+  <div id="tabQuick" class="settings-page" style="display:none">
+    <div class="settings-grid">
+      <div class="settings-col">
+        <div class="set-group-label" data-i18n="qk.section.look">外观与显示</div>
+        <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.dark.title">深色模式</div>
+                <div class="set-row-desc" data-i18n="qk.dark.desc">切换系统深色或浅色外观</div>
+                <div class="set-result" id="qkRes-dark"></div>
+              </div>
+              <button class="toggle" id="qk-dark" data-qk="dark" type="button" role="switch" aria-checked="false" aria-label="深色模式" data-i18n-aria-label="qk.dark.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.desktop.title">隐藏桌面图标</div>
+                <div class="set-row-desc" data-i18n="qk.desktop.desc">隐藏桌面上的文件和磁盘图标（访达会自动重启）</div>
+                <div class="set-result" id="qkRes-desktop"></div>
+              </div>
+              <button class="toggle" id="qk-desktop" data-qk="desktop" type="button" role="switch" aria-checked="false" aria-label="隐藏桌面图标" data-i18n-aria-label="qk.desktop.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.hidden.title">显示隐藏文件</div>
+                <div class="set-row-desc" data-i18n="qk.hidden.desc">让访达显示以点（.）开头的隐藏文件</div>
+                <div class="set-result" id="qkRes-hidden"></div>
+              </div>
+              <button class="toggle" id="qk-hidden" data-qk="hidden" type="button" role="switch" aria-checked="false" aria-label="显示隐藏文件" data-i18n-aria-label="qk.hidden.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.notch.title">藏起刘海</div>
+                <div class="set-row-desc" data-i18n="qk.notch.desc">在带刘海的 Mac 上，用黑色挡片盖住屏幕顶部刘海区域</div>
+                <div class="set-result" id="qkRes-notch"></div>
+              </div>
+              <button class="toggle" id="qk-notch" data-qk="notch" type="button" role="switch" aria-checked="false" aria-label="藏起刘海" data-i18n-aria-label="qk.notch.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.dock.title">自动隐藏程序坞</div>
+                <div class="set-row-desc" data-i18n="qk.dock.desc">程序坞只在鼠标移到屏幕边缘时出现</div>
+                <div class="set-result" id="qkRes-dock"></div>
+              </div>
+              <button class="toggle" id="qk-dock" data-qk="dock" type="button" role="switch" aria-checked="false" aria-label="自动隐藏程序坞" data-i18n-aria-label="qk.dock.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.menubar.title">自动隐藏菜单栏</div>
+                <div class="set-row-desc" data-i18n="qk.menubar.desc">菜单栏只在鼠标移到屏幕顶部时出现</div>
+                <div class="set-result" id="qkRes-menubar"></div>
+              </div>
+              <button class="toggle" id="qk-menubar" data-qk="menubar" type="button" role="switch" aria-checked="false" aria-label="自动隐藏菜单栏" data-i18n-aria-label="qk.menubar.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+        </section>
+        <div class="set-group-label" data-i18n="qk.section.sleep">合盖与睡眠</div>
+        <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="cs.title">合盖继续运行</div>
+                <div class="set-row-desc" data-i18n="cs.desc">开启后，合上盖子 Mac 也不睡：AI 任务、下载、渲染等所有应用都能继续跑完。会持续耗电，建议插电时开启；关闭后恢复系统默认的合盖睡眠。需要管理员授权。</div>
+              </div>
+              <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria-label="cs.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row set-row-top">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="bt.modeTitle">关闭蓝牙的时机</div>
+                <div class="set-row-desc" data-i18n="bt.modeDesc">合盖时：即使接外接显示器继续运行，合上盖子也关闭蓝牙；睡眠时：进入睡眠才关闭；不关闭：不改动蓝牙。只恢复由我们关掉的那次。</div>
+              </div>
+              <div class="set-radio-group" role="radiogroup" aria-label="关闭蓝牙的时机" data-i18n-aria-label="bt.modeTitle">
+                <label class="set-radio"><input type="radio" name="btOffMode" value="lid"><span data-i18n="bt.modeLid">合盖时</span></label>
+                <label class="set-radio"><input type="radio" name="btOffMode" value="sleep"><span data-i18n="bt.modeSleep">睡眠时</span></label>
+                <label class="set-radio"><input type="radio" name="btOffMode" value="never"><span data-i18n="bt.modeNever">不关闭</span></label>
+              </div>
+            </div>
+                  </section>
+      </div>
+      <div class="settings-col">
+        <div class="set-group-label" data-i18n="qk.section.audio">声音与连接</div>
+        <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.mute.title">静音</div>
+                <div class="set-row-desc" data-i18n="qk.mute.desc">将系统声音输出静音；取消静音会恢复静音前的音量</div>
+                <div class="set-result" id="qkRes-mute"></div>
+              </div>
+              <button class="toggle" id="qk-mute" data-qk="mute" type="button" role="switch" aria-checked="false" aria-label="静音" data-i18n-aria-label="qk.mute.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.natural.title">自然滚动</div>
+                <div class="set-row-desc" data-i18n="qk.natural.desc">按触控板方向滚动鼠标滚轮；关闭为传统滚动方向</div>
+                <div class="set-result" id="qkRes-natural"></div>
+              </div>
+              <button class="toggle" id="qk-natural" data-qk="natural" type="button" role="switch" aria-checked="false" aria-label="自然滚动" data-i18n-aria-label="qk.natural.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.bluetooth.title">蓝牙</div>
+                <div class="set-row-desc" data-i18n="qk.bluetooth.desc">打开或关闭蓝牙，等同于菜单栏里的蓝牙开关</div>
+                <div class="set-result" id="qkRes-bluetooth"></div>
+              </div>
+              <button class="toggle" id="qk-bluetooth" data-qk="bluetooth" type="button" role="switch" aria-checked="false" aria-label="蓝牙" data-i18n-aria-label="qk.bluetooth.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+        </section>
+        <div class="set-group-label" data-i18n="qk.section.focus">专注与显示</div>
+        <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.keepAwake.title">防止锁屏</div>
+                <div class="set-row-desc" data-i18n="qk.keepAwake.desc">阻止屏幕自动休眠和锁屏；不影响合盖睡眠</div>
+                <div class="set-result" id="qkRes-keepAwake"></div>
+              </div>
+              <button class="toggle" id="qk-keepAwake" data-qk="keepAwake" type="button" role="switch" aria-checked="false" aria-label="防止锁屏" data-i18n-aria-label="qk.keepAwake.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.screensaver.title">屏幕保护</div>
+                <div class="set-row-desc" data-i18n="qk.screensaver.desc">开启：屏保 5 分钟后启动；关闭：系统不自动启动屏保</div>
+                <div class="set-result" id="qkRes-screensaver"></div>
+              </div>
+              <button class="toggle" id="qk-screensaver" data-qk="screensaver" type="button" role="switch" aria-checked="false" aria-label="屏幕保护" data-i18n-aria-label="qk.screensaver.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="qk.nightShift.title">夜览</div>
+                <div class="set-row-desc" data-i18n="qk.nightShift.desc">打开或关闭屏幕夜览（减弱蓝光，色调偏暖）</div>
+                <div class="set-result" id="qkRes-nightShift"></div>
+              </div>
+              <button class="toggle" id="qk-nightShift" data-qk="nightShift" type="button" role="switch" aria-checked="false" aria-label="夜览" data-i18n-aria-label="qk.nightShift.title">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <div id="settingsPage" class="settings-page" style="display:none">
     <div class="settings-head">
       <button class="settings-back" id="btnSettingsBack" type="button"><span class="settings-back-arrow" aria-hidden="true">←</span><span data-i18n="set.back">返回</span></button>
@@ -917,7 +1163,7 @@ body.noscroll{overflow:hidden}
       </div>
     </div>
       <div class="settings-grid">
-        <div class="settings-col">
+        <div class="settings-col" id="setColGeneral">
           <div class="set-group-label" data-i18n="set.section.general">通用</div>
           <section class="set-card">
             <div class="set-row">
@@ -956,39 +1202,50 @@ body.noscroll{overflow:hidden}
             </div>
           </section>
 
-          <div class="set-group-label" data-i18n="set.section.features">功能</div>
+          <div class="set-group-label" data-i18n="set.section.menubar">菜单栏显示</div>
           <section class="set-card">
             <div class="set-row">
               <div class="set-row-main">
-                <div class="set-row-title" data-i18n="set.share.title">文件互传</div>
-                <div class="set-row-desc" data-i18n="k0067">同一 WiFi，手机扫码直接传</div>
+                <div class="set-row-title" data-i18n="set.menubar.traffic">流量总量</div>
               </div>
-              <button class="toggle" id="btnToggleShare" type="button" role="switch" aria-checked="false" aria-label="文件互传">
+              <button class="toggle" id="mbTraffic" type="button" role="switch" aria-checked="true" aria-label="流量总量" data-i18n-aria-label="set.menubar.traffic">
                 <span class="toggle-knob"></span>
               </button>
             </div>
             <div class="set-row">
               <div class="set-row-main">
-                <div class="set-row-title" data-i18n="cs.title">合盖继续运行</div>
-                <div class="set-row-desc" data-i18n="cs.desc">开启后，合上盖子 Mac 也不睡：AI 任务、下载、渲染等所有应用都能继续跑完。会持续耗电，建议插电时开启；关闭后恢复系统默认的合盖睡眠。需要管理员授权。</div>
+                <div class="set-row-title" data-i18n="set.menubar.netspeed">实时网速</div>
               </div>
-              <button class="toggle" id="btnClamshell" type="button" role="switch" aria-checked="false" aria-label="合盖继续运行" data-i18n-aria-label="cs.title">
+              <button class="toggle" id="mbNetSpeed" type="button" role="switch" aria-checked="true" aria-label="实时网速" data-i18n-aria-label="set.menubar.netspeed">
                 <span class="toggle-knob"></span>
               </button>
             </div>
             <div class="set-row">
               <div class="set-row-main">
-                <div class="set-row-title" data-i18n="bt.title">睡眠时关闭蓝牙</div>
-                <div class="set-row-desc" data-i18n="bt.desc">合盖或系统进入睡眠时自动关闭蓝牙，避免睡着的 Mac 自动连上耳机、音箱；唤醒后恢复蓝牙。原本已关闭蓝牙则保持关闭；开启「合盖继续运行」时 Mac 不会睡眠，此开关不会触发。</div>
+                <div class="set-row-title" data-i18n="set.menubar.calendar">日历</div>
               </div>
-              <button class="toggle" id="btnBluetoothSleep" type="button" role="switch" aria-checked="false" aria-label="睡眠时关闭蓝牙" data-i18n-aria-label="bt.title">
+              <button class="toggle" id="mbCalendar" type="button" role="switch" aria-checked="true" aria-label="日历" data-i18n-aria-label="set.menubar.calendar">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.menubar.menu">流光菜单</div>
+                <div class="set-row-desc" data-i18n="set.menubar.hint">隐藏的只是菜单栏图标：功能仍可用，快捷面板快捷键照旧。</div>
+              </div>
+              <button class="toggle" id="mbMenu" type="button" role="switch" aria-checked="true" aria-label="流光菜单" data-i18n-aria-label="set.menubar.menu">
                 <span class="toggle-knob"></span>
               </button>
             </div>
           </section>
         </div>
 
-        <div class="settings-col">
+        <!-- 启动台设置：由功能外壳按模块插入 -->
+        <div class="settings-col" id="setColLauncher"></div>
+        <!-- 工具箱各模块设置：按模块成组插入 -->
+        <div class="settings-col" id="setColTools"></div>
+
+        <div class="settings-col" id="setColPower">
           <div class="set-group-label" data-i18n="set.section.power">电源与更新</div>
           <section class="set-card">
             <div class="set-row">
@@ -1033,16 +1290,6 @@ body.noscroll{overflow:hidden}
               </div>
               <button class="set-btn" id="btnOfficialSite" data-i18n="k0057">青藤坊官网</button>
             </div>
-            <div class="set-row">
-              <div class="set-row-main">
-                <div class="set-row-title" data-i18n="set.privacy.title">隐私与使用统计</div>
-                <div class="set-row-desc" data-i18n="lang.usageDesc">开启后，应用会发送匿名使用统计（版本、平台、界面语言、启动/退出与活跃时长、功能开关的使用次数等），用于了解版本与功能的使用情况。不含账号、路径、文件名、填写内容或浏览记录。关闭即停止采集与发送并清空本机待发送队列；重新开启会生成新的匿名安装标识。</div>
-              </div>
-              <label class="set-switch">
-                <input type="checkbox" id="chkUsageStats" aria-label="匿名使用统计" data-i18n-aria-label="set.privacy.title">
-                <span class="set-switch-track"></span>
-              </label>
-            </div>
           </section>
 
           <div class="set-group-label" data-i18n="set.section.danger">退出</div>
@@ -1056,16 +1303,28 @@ body.noscroll{overflow:hidden}
             </div>
           </section>
         </div>
+
+        <!-- 隐私固定放在设置最后 -->
+        <div class="settings-col" id="setColPrivacy">
+          <div class="set-group-label" data-i18n="set.section.privacy">隐私</div>
+          <section class="set-card">
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.privacy.title">隐私与使用统计</div>
+                <div class="set-row-desc" data-i18n="lang.usageDesc">开启后，应用会发送匿名使用统计（版本、平台、界面语言、启动/退出与活跃时长、功能开关的使用次数等），用于了解版本与功能的使用情况。不含账号、路径、文件名、填写内容或浏览记录。关闭即停止采集与发送并清空本机待发送队列；重新开启会生成新的匿名安装标识。</div>
+              </div>
+              <label class="set-switch">
+                <input type="checkbox" id="chkUsageStats" aria-label="匿名使用统计" data-i18n-aria-label="set.privacy.title">
+                <span class="set-switch-track"></span>
+              </label>
+            </div>
+          </section>
+        </div>
       </div>
   </div>
 
   <div id="tabFiles" style="display:none">
     <section class="panel">
-      <div class="head"><div>
-        <h2 data-i18n="k0006">文件互传</h2>
-        <div class="desc" title="连不上先查是否同一 WiFi；移除只改列表，原文件不动" data-i18n-title="k0099" data-i18n="k0067">同一 WiFi，手机扫码直接传</div>
-      </div></div>
-
       <div class="swarn" id="shareWarn" style="display:none"></div>
 
       <div class="share-hero">
@@ -1083,7 +1342,6 @@ body.noscroll{overflow:hidden}
             <button class="sbtn" id="btnShareRestart" style="display:none" data-i18n="k0072">重新开启（换 WiFi 后点）</button>
             <button class="sbtn" id="btnShareOpen" data-i18n="k0073">在访达中打开共享文件夹</button>
           </div>
-          <div class="ssteps" data-i18n="k0074">1 点开启　2 手机扫码　3 互传文件　· 不想要的条目可「移除」　· 用完点「关闭」</div>
         </div>
       </div>
     </section>
@@ -1108,8 +1366,8 @@ body.noscroll{overflow:hidden}
     </section>
   </div>
 
-  <div class="toast" id="toast"></div>
-  <div class="modal" id="confirmBox" style="display:none">
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal" id="confirmBox" style="display:none" role="dialog" aria-modal="true" aria-labelledby="cfTitle" aria-describedby="cfMsg" tabindex="-1">
     <div class="modal-card">
       <h3 id="cfTitle" data-i18n="k0081">请确认</h3>
       <p id="cfMsg"></p>
@@ -1120,11 +1378,6 @@ body.noscroll{overflow:hidden}
     </div>
   </div>
 
-  <footer>
-    <span data-i18n="k0084">流光拾账 · 流量与进程数据保存在这台电脑；检查更新在手动点击时联网；匿名使用统计可在设置中关闭，关闭后不再采集与发送</span><br>
-    <span data-i18n="k0085">要备份或迁移：设置 →「打开数据文件夹」，或点右上角「导出 CSV 明细」</span><br>
-    <span data-i18n="k0086">正式版 · 数据只保存在这台电脑</span>
-  </footer>
 </div>
 
 <script>
@@ -1205,7 +1458,9 @@ function applyLanguage(lang){
   try{ if(typeof appsLoaded !== "undefined" && appsLoaded) renderApps(); }catch(e){}
   try{ if(typeof updatePrefOn !== "undefined" && $("#chkUpdateNet")) $("#chkUpdateNet").checked = updatePrefOn; }catch(e){}
   try{ loadAppSettings(); }catch(e){}
+  try{ if(typeof renderQuickStates === "function") renderQuickStates(); }catch(e){}
   try{ const ur = $("#updateResult"); if(ur) ur.innerHTML = ""; }catch(e){}
+  try{ if(window.TBHost && TBHost.onLanguage) TBHost.onLanguage(LANG); }catch(e){}
 }
 
 let range = 0;   // 0 = 全部；7/14/30 = 趋势图显示最近 N 天
@@ -1363,7 +1618,7 @@ function renderDays(){
 }
 
 function dotColor(name){
-  const palette = ["#4f6ef7","#36b9e6","#f0a028","#8b5cf6","#ef6b8c","#26b8a8","#5b8def"];
+  const palette = ["#4160e8","#36b9e6","#f0a028","#8b5cf6","#ef6b8c","#26b8a8","#5b8def"];
   let s = 0; for(let i=0;i<name.length;i++) s += name.charCodeAt(i);
   return palette[s % palette.length];
 }
@@ -1497,6 +1752,101 @@ function renderStatus(){
     '</b><span data-tip="' + esc(x.d) + '">' + esc(x.d) + '</span></div></div>').join("");
 }
 
+/* ─────────── v2.5 双 Tab / 进程监控 / tbBridge ─────────── */
+const HAS_BRIDGE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tbBridge);
+let tbSeq = 0;
+const tbPending = {};
+window.__tbCallback = function(id, ok, b64){
+  const p = tbPending[id];
+  if(!p) return;
+  delete tbPending[id];
+  let data = {};
+  try{
+    const bin = atob(b64 || "");
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  }catch(e){ data = {ok:false, msg:t("k0196")}; }
+  (ok ? p.resolve : p.reject)(data);
+};
+function tbCall(action, params){
+  return new Promise((resolve, reject) => {
+    if(HAS_BRIDGE){
+      const id = ++tbSeq;
+      tbPending[id] = {resolve, reject};
+      window.webkit.messageHandlers.tbBridge.postMessage(
+        Object.assign({__rid:id, action:action}, params || {}));
+      return;
+    }
+    if(window.__TB_TEST_DATA__){
+      const d = window.__TB_TEST_DATA__;
+      setTimeout(() => resolve(action === "getApps"
+        ? {ok:true, apps:d.apps || []}
+        : action === "getProcesses"
+        ? {ok:true, processes:d}
+        : action === "getAutostart" ? {ok:true, autostart:d.autostart || {groups:[],systemCount:0,userTotal:0,userEnabled:0,mineCount:0}}
+        : {ok:true, power:d.power, services:d.services, msg:t("k0197")}), 60);
+      return;
+    }
+    reject({ok:false, msg:t("k0198")});
+  });
+}
+
+/* ---------- 真实应用图标：原生 NSWorkspace 生成 48px PNG data URL，按路径缓存 ---------- */
+const APP_ICONS = {};          // path -> dataURL（null 表示取过但没有，走首字兜底）
+const APP_ICON_PENDING = {};   // path -> true 请求中
+const APP_ICON_BATCH = [];     // 待发送路径（去抖合并、分批，避免一次传太多）
+let iconRedrawTimer = 0, iconSendTimer = 0;
+function appPathOf(name){
+  const m = DATA.appPaths;
+  return (m && name && m[name]) || "";
+}
+function iconBox(path, name, cls, extra){
+  const lbl = String(name || "?");
+  const p = path || "";
+  if(p && APP_ICONS[p]){
+    return '<span class="' + cls + ' appimg" aria-hidden="true"><img src="' + APP_ICONS[p] +
+      '" alt="" draggable="false"></span>';
+  }
+  if(p) requestAppIcons([p]);
+  return '<span class="' + cls + '" aria-hidden="true"' + (extra || "") + '>' +
+    esc(lbl.trim().charAt(0).toUpperCase() || "?") + '</span>';
+}
+function requestAppIcons(paths){
+  if(!HAS_BRIDGE) return;
+  let added = false;
+  (paths || []).forEach(p => {
+    if(!p || p in APP_ICONS || APP_ICON_PENDING[p]) return;
+    if(APP_ICON_BATCH.indexOf(p) < 0){ APP_ICON_BATCH.push(p); added = true; }
+  });
+  if(added && !iconSendTimer) iconSendTimer = setTimeout(flushAppIcons, 30);
+}
+function flushAppIcons(){
+  iconSendTimer = 0;
+  while(APP_ICON_BATCH.length){
+    const batch = APP_ICON_BATCH.splice(0, 40);
+    batch.forEach(p => { APP_ICON_PENDING[p] = true; });
+    tbCall("getAppIcons", {paths: batch}).then(r => {
+      batch.forEach(p => {
+        delete APP_ICON_PENDING[p];
+        APP_ICONS[p] = (r && r.icons && r.icons[p]) || null;
+      });
+      if(r && r.icons && Object.keys(r.icons).length) scheduleIconRedraw();
+    }).catch(() => {
+      // 原生取图标失败：本批记为无图标、走首字兜底，之后不再重复请求
+      batch.forEach(p => { delete APP_ICON_PENDING[p]; APP_ICONS[p] = null; });
+    });
+  }
+}
+function scheduleIconRedraw(){
+  if(iconRedrawTimer) return;
+  iconRedrawTimer = setTimeout(() => {
+    iconRedrawTimer = 0;
+    try{ if(typeof appsLoaded !== "undefined" && appsLoaded) renderApps(); }catch(e){}
+    try{ if(typeof pData !== "undefined" && pData) renderProcesses(pData); }catch(e){}
+    try{ if(typeof autoData !== "undefined" && autoData) renderAutostart(autoData); }catch(e){}
+    try{ renderRank(); }catch(e){}
+  }, 60);
+}
 function renderAll(){
   renderMain(); renderScope(); renderRangeSum(); renderDaySeg(); renderDays();
   renderHours(); renderHourHead(); renderHourNote(); renderGapProcs(); renderStatus(); renderResidents();
@@ -1505,8 +1855,7 @@ function renderAll(){
 function appRow(a, used){
   const cls = a.state === "在用" ? "using" : a.state === "已退出还在跑" ? "residual" : "";
   const nm = dispName(a.name || "?");
-  return '<div class="app-row"><div class="app-ico">' +
-    esc(nm[0].toUpperCase()) + '</div>' +
+  return '<div class="app-row">' + iconBox(a.path || appPathOf(a.name), nm, "app-ico") +
     '<div class="app-n" title="' + esc(nm) + '">' + esc(nm) + '</div>' +
     '<span class="app-s ' + cls + '">' + esc(dispState(a.state || "没在用")) + '</span>' +
     '<div class="app-v num">' + (used ? fmt(a.total) : "—") + '</div></div>';
@@ -1588,7 +1937,9 @@ function renderRank(){
       tip = ' data-tip="' + tip + '"';
     }
     return '<div class="brow' + (selApp === x.name ? " sel" : "") + '" data-app="' + esc(x.name) +
-      '" data-total="' + x.total + '"' + tip + '><div class="bname">' + esc(dn) + '</div>' +
+      '" data-total="' + x.total + '"' + tip + '><div class="bname">' +
+      iconBox(appPathOf(x.name), dn, "bico") +
+      '<span class="bname-t">' + esc(dn) + '</span></div>' +
       '<div class="bbar"><i style="width:' + Math.max(2, x.total / max * 100).toFixed(1) + '%"></i></div>' +
       '<div class="bmb">' + fmt(x.total) + '</div>' +
       '<div class="bst ' + (st === "在用" ? "on" : "") + '">' + esc(dispState(st)) + '</div></div>';
@@ -1758,44 +2109,6 @@ window.addEventListener("focus", function(){
   if(tbToday() !== REAL_TODAY || DATA_STALE) askRefresh();
 });
 
-/* ─────────── v2.5 双 Tab / 进程监控 / tbBridge ─────────── */
-const HAS_BRIDGE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tbBridge);
-let tbSeq = 0;
-const tbPending = {};
-window.__tbCallback = function(id, ok, b64){
-  const p = tbPending[id];
-  if(!p) return;
-  delete tbPending[id];
-  let data = {};
-  try{
-    const bin = atob(b64 || "");
-    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-    data = JSON.parse(new TextDecoder().decode(bytes));
-  }catch(e){ data = {ok:false, msg:t("k0196")}; }
-  (ok ? p.resolve : p.reject)(data);
-};
-function tbCall(action, params){
-  return new Promise((resolve, reject) => {
-    if(HAS_BRIDGE){
-      const id = ++tbSeq;
-      tbPending[id] = {resolve, reject};
-      window.webkit.messageHandlers.tbBridge.postMessage(
-        Object.assign({id:id, action:action}, params || {}));
-      return;
-    }
-    if(window.__TB_TEST_DATA__){
-      const d = window.__TB_TEST_DATA__;
-      setTimeout(() => resolve(action === "getApps"
-        ? {ok:true, apps:d.apps || []}
-        : action === "getProcesses"
-        ? {ok:true, processes:d}
-        : action === "getAutostart" ? {ok:true, autostart:d.autostart || {groups:[],systemCount:0,userTotal:0,userEnabled:0,mineCount:0}}
-        : {ok:true, power:d.power, services:d.services, msg:t("k0197")}), 60);
-      return;
-    }
-    reject({ok:false, msg:t("k0198")});
-  });
-}
 function esc(s){
   return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1840,23 +2153,57 @@ function toast(msg, bad){
   el.textContent = msg || "";
   el.className = "toast show" + (bad ? " bad" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = "toast"; }, 3800);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, bad ? 4000 : 2600);
 }
 let cfResolve = null;
+let cfLastFocus = null;
+let cfTrap = null;
+function cfFinish(result){
+  const box = $("#confirmBox");
+  const r = cfResolve;
+  cfResolve = null;
+  if(cfTrap){ document.removeEventListener("keydown", cfTrap, true); cfTrap = null; }
+  if(box) box.style.display = "none";
+  if(r) r(!!result);
+  try { if(cfLastFocus && cfLastFocus.focus) cfLastFocus.focus(); } catch(e) {}
+}
 function askConfirm(msg, opts){
   opts = opts || {};
   return new Promise(resolve => {
     cfResolve = resolve;
+    cfLastFocus = document.activeElement;
     $("#cfMsg").textContent = msg;
     $("#cfTitle").textContent = opts.title || t("k0081");
     const yes = $("#cfYes");
     yes.textContent = opts.okText || t("k0083");
     yes.className = "qbtn " + (opts.danger ? "danger" : "primary");
+    const no = $("#cfNo");
+    no.textContent = opts.cancelText || t("k0082");
     $("#confirmBox").style.display = "flex";
+    // 对话框语义：Esc 取消、Tab 只在两个按钮之间循环；关闭后焦点回到触发处。
+    if(cfTrap) document.removeEventListener("keydown", cfTrap, true);
+    cfTrap = e => {
+      if($("#confirmBox").style.display !== "flex") return;
+      if(e.key === "Escape" || e.key === "Esc"){
+        e.preventDefault(); e.stopPropagation(); cfFinish(false); return;
+      }
+      if(e.key !== "Tab") return;
+      e.preventDefault(); e.stopPropagation();
+      const order = [no, yes];
+      const i = order.indexOf(document.activeElement);
+      const next = i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + order.length) % order.length;
+      try { order[next].focus(); } catch(err) {}
+    };
+    document.addEventListener("keydown", cfTrap, true);
+    // 危险/不可恢复的确认默认落在「取消」；普通确认落在主按钮。
+    setTimeout(() => {
+      if($("#confirmBox").style.display !== "flex") return;
+      try { (opts.focusCancel || opts.danger ? no : yes).focus(); } catch(e) {}
+    }, 30);
   });
 }
-$("#cfYes").onclick = () => { $("#confirmBox").style.display="none"; const r=cfResolve; cfResolve=null; if(r) r(true); };
-$("#cfNo").onclick  = () => { $("#confirmBox").style.display="none"; const r=cfResolve; cfResolve=null; if(r) r(false); };
+$("#cfYes").onclick = () => cfFinish(true);
+$("#cfNo").onclick  = () => cfFinish(false);
 
 let pData = null, pBusy = false, hidOpen = false;
 /* 应用字标：取名字里第一个汉字 / 字母 / 数字，纯展示，不参与任何判断 */
@@ -1888,7 +2235,7 @@ function prow(x, kind){
   const note = x.note
     ? '<span class="pnote' + (x.orphan ? ' orphan' : '') + '">' + esc(dispName(x.note)) + '</span>'
     : '';
-  return '<div class="prow"><span class="pdot ' + cls + '">' + esc(pInitial(dn)) + '</span>' +
+  return '<div class="prow">' + iconBox(x.path || appPathOf(x.name), dn, "pdot " + cls) +
     '<span class="pname"><span class="pn">' + esc(dn) + '</span>' + note + '</span>' +
     '<span class="pmeta">' + esc(meta) + '</span>' +
     '<span class="ptraffic">' + esc(x.trafficText) + '</span>' +
@@ -1937,7 +2284,8 @@ function renderAutostart(a){
       : g.enabled ? (g.enabled + " / " + g.total + t("k0228"))
       : (t("k0229") + g.total + t("k0164"));
     let h = '<div class="arow" data-g="' + esc(g.name) + t("k0230") +
-      '<div class="aname"><span class="adot' + (g.enabled ? " on" : "") + '"></span>' +
+      '<div class="aname">' + iconBox(appPathOf(g.name), g.name, "aico") +
+      '<span class="adot' + (g.enabled ? " on" : "") + '"></span>' +
       esc(dispName(g.name)) + '</div>' +
       '<div class="ameta">' + meta + (mineN ? t("k0231") + mineN + t("k0164") : "") + '</div>' +
       '<div><button class="abtn' + (allOn ? " on" : "") + '" data-auto="' + (allOn ? "off" : "on") +
@@ -2057,7 +2405,7 @@ function settingsOpen(){
 }
 function openSettings(){
   if(settingsOpen()) return;   // 已在设置页：再点齿轮不重复打开、不覆盖返回目标
-  const back = ["traffic","resident","files"].indexOf(currentTab) >= 0 ? currentTab : "traffic";
+  const back = validTabs().indexOf(currentTab) >= 0 ? currentTab : "traffic";
   settingsReturn = back;
   settingsScroll = { win: (window.pageYOffset || document.documentElement.scrollTop || 0),
                      resident: $("#tabResident").scrollTop };
@@ -2065,6 +2413,8 @@ function openSettings(){
   $("#tabTraffic").style.display  = "none";
   $("#tabResident").style.display = "none";
   $("#tabFiles").style.display    = "none";
+  if($("#tabQuick")) $("#tabQuick").style.display = "none";
+  document.querySelectorAll(".feature-tab-page").forEach(p => p.style.display = "none");
   const tb = document.querySelector(".tabbar"); if(tb) tb.style.display = "none";
   $("#settingsPage").style.display = "";
   document.querySelectorAll(".tab").forEach(b => b.classList.remove("on"));
@@ -2076,10 +2426,11 @@ function openSettings(){
   try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){ try{ window.scrollTo(0, 0); }catch(e2){} }
   loadProcesses();
   loadAppSettings();
+  try{ if(window.TBHost && TBHost.onSettingsOpen) TBHost.onSettingsOpen(); }catch(e){}
 }
 function closeSettings(){
   if(!settingsOpen()) return;
-  const back = ["traffic","resident","files"].indexOf(settingsReturn) >= 0 ? settingsReturn : "traffic";
+  const back = validTabs().indexOf(settingsReturn) >= 0 ? settingsReturn : "traffic";
   const st = settingsScroll;
   settingsScroll = null;
   setTab(back);
@@ -2103,26 +2454,81 @@ document.addEventListener("keydown", e => {
   e.preventDefault();
   closeSettings();
 });
+function validTabs(){
+  const base = ["traffic","resident","files","quick"];
+  try{
+    if(window.TBHost && typeof TBHost.tabIds === "function"){
+      TBHost.tabIds().forEach(id => { if(base.indexOf(id) < 0) base.push(id); });
+    }
+  }catch(e){}
+  return base;
+}
+const tabScrollMemory = {};   // 每个页签记住自己的滚动位置，避免切来切去时页面跳到顶部
 function setTab(which){
-  if(["traffic","resident","files"].indexOf(which) < 0) which = "traffic";
+  if(validTabs().indexOf(which) < 0) which = "traffic";
+  const prevTab = currentTab;
+  const prevY = window.pageYOffset || document.documentElement.scrollTop || 0;
+  const sameTab = prevTab === which;
+  if(!sameTab && !settingsOpen()) tabScrollMemory[prevTab] = prevY;
   currentTab = which;
   $("#tabTraffic").style.display  = which === "traffic"  ? "" : "none";
   $("#tabResident").style.display = which === "resident" ? "" : "none";
   $("#tabFiles").style.display    = which === "files"    ? "" : "none";
+  if($("#tabQuick")) $("#tabQuick").style.display = which === "quick" ? "" : "none";
   $("#settingsPage").style.display = "none";
+  document.querySelectorAll(".feature-tab-page").forEach(p => p.style.display = "none");
+  if(["traffic","resident","files","quick"].indexOf(which) < 0){
+    const fp = document.getElementById("tab-" + which);
+    if(fp) fp.style.display = "";
+  }
   const tb = document.querySelector(".tabbar"); if(tb) tb.style.display = "";
-  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === which));
+  document.querySelectorAll(".tab").forEach(b => {
+    const on = b.dataset.tab === which;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+    try { b.tabIndex = on ? 0 : -1; } catch(e) {}
+  });
   document.body.classList.toggle("noscroll", which === "resident");
   try{ localStorage.setItem("tbTab", which); }catch(e){}
   // 通知原生记住当前页：自动重载时靠这个把标签带回来（停在软件监控页不重载）
   try{ tbCall("setCurrentTab", {tab:which}).catch(() => {}); }catch(e){}
   if(which === "resident"){ loadProcesses(); loadAutostart(); if(!appsLoaded) loadApps(); setTimeout(fitResident, 30); }
   if(which === "files") loadShare();
-  try{ window.scrollTo({top:0, behavior:"smooth"}); }catch(e){}
+  if(which === "quick"){ loadQuickStates(); loadAppSettings(); }
+  try{ if(window.TBHost && typeof TBHost.onTabShown === "function") TBHost.onTabShown(which); }catch(e){}
+  if(!sameTab){
+    const saved = tabScrollMemory[which];
+    try{ window.scrollTo(0, typeof saved === "number" ? saved : 0); }catch(e){}
+  }
 }
 document.querySelectorAll(".tab").forEach(b => {
-  b.onclick = () => { resRestorePending = false; setTab(b.dataset.tab); };
+  const activate = () => { resRestorePending = false; setTab(b.dataset.tab); };
+  b.onclick = activate;
+  try { b.setAttribute("role", "tab"); if(!b.hasAttribute("aria-controls")) b.setAttribute("aria-controls", "tab-" + b.dataset.tab); } catch(e) {}
 });
+// 页签键盘：左右 / Home / End；只有当前项在 Tab 序中。动态追加的启动台/工具箱也走同一监听。
+(function tabKeyNav(){
+  const bar = document.querySelector(".tabs");
+  if(!bar) return;
+  bar.addEventListener("keydown", function(e){
+    const cur = e.target && e.target.closest ? e.target.closest(".tab") : null;
+    if(!cur) return;
+    const tabs = Array.prototype.slice.call(bar.querySelectorAll(".tab"));
+    const i = tabs.indexOf(cur);
+    if(i < 0) return;
+    let j = -1;
+    if(e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+    else if(e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % tabs.length;
+    else if(e.key === "Home") j = 0;
+    else if(e.key === "End") j = tabs.length - 1;
+    if(j >= 0 && tabs[j]){
+      e.preventDefault(); e.stopPropagation();
+      resRestorePending = false;
+      setTab(tabs[j].dataset.tab);
+      try { tabs[j].focus(); } catch(err) {}
+    }
+  });
+})();
 $("#pRefresh").onclick = loadProcesses;
 $("#alwaysBtn").onclick = () => {
   const box = $("#alwaysBox"), on = box.style.display === "none";
@@ -2182,8 +2588,12 @@ setInterval(() => {
   if($("#tabFiles").style.display !== "none") loadShare();
 }, 10000);
 // 每次重载都从 URL fragment 恢复上次所在标签；浏览器预览再退回 localStorage。
-setTimeout(() => {
-  const valid = ["traffic","resident","files"];
+// 有功能模块时等它们注册完页签再恢复，否则自定义页签会被先回退成「看板」。
+let bootTabRestored = false;
+function restoreBootTab(){
+  if(bootTabRestored) return;
+  bootTabRestored = true;
+  const valid = validTabs();
   let last = "";
   try{ last = (location.hash || "").replace(/^#/, ""); }catch(e){}
   if(valid.indexOf(last) < 0 && last !== "process"){
@@ -2207,7 +2617,19 @@ setTimeout(() => {
       setTimeout(() => restoreResScroll(i === steps.length - 1), ms));
   }
   if(restoreSettings){ try{ openSettings(); }catch(e){} }
-}, 0);
+}
+function waitHostThenRestore(){
+  setTimeout(async function(){
+    try{
+      if(window.TBHost && typeof TBHost.ready === "function"){
+        await TBHost.ready();
+      }
+    }catch(e){}
+    restoreBootTab();
+  }, 0);
+}
+if(document.readyState === "complete") waitHostThenRestore();
+else window.addEventListener("load", waitHostThenRestore, { once: true });
 /* ---------- v2.6 文件互传 ---------- */
 var shareBusy = false, shareRunning = false;
 function fmtSize(n){
@@ -2240,7 +2662,7 @@ function renderShare(r){
   $("#shareURL").textContent = r.running ? r.url : t("k0069");
   $("#shareToken").textContent = r.running
     ? t("k0260") + (r.port || "—") + t("k0261")
-    : t("k0262");
+    : "";
   const btnTg = $("#btnShareToggle");
   btnTg.textContent = r.running ? t("k0263") : t("k0070");
   btnTg.className = "sbtn primary" + (r.running ? " stop" : "");
@@ -2275,7 +2697,8 @@ function renderShare(r){
     '<button class="hidbtn" data-restore="' + esc(f.name) + t("k0272")).join("");
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
-let appAutoOn = false, appShareOn = false, clamshellOn = false, btSleepOn = false;
+let appAutoOn = false, clamshellOn = false, btOffMode = "never";
+let mbPrefs = { traffic: true, netspeed: true, calendar: true, menu: true };
 let updatePrefOn = true;
 let usagePrefOn = true;
 // 使用统计 v2：页面只做「动作状态通知」，只允许白名单动作名，不带任何路径 / 文件名 / 内容
@@ -2291,17 +2714,53 @@ function clamshellRender(on){
   const label = t("cs.title") + "：" + t(clamshellOn ? "cs.stateOn" : "cs.stateOff");
   b.title = label; b.setAttribute("aria-label", label);
 }
-function btSleepRender(on){
-  btSleepOn = !!on;
-  const b = $("#btnBluetoothSleep");
-  if(!b) return;
-  b.classList.toggle("on", btSleepOn);
-  b.setAttribute("aria-checked", String(btSleepOn));
-  const label = t("bt.title") + "：" + t(btSleepOn ? "bt.stateOn" : "bt.stateOff");
-  b.title = label; b.setAttribute("aria-label", label);
+function btModeRender(mode){
+  btOffMode = (mode === "lid" || mode === "sleep" || mode === "never") ? mode : "never";
+  document.querySelectorAll('input[name="btOffMode"]').forEach(r => { r.checked = (r.value === btOffMode); });
+}
+function btModeSelect(mode){
+  const prev = btOffMode;
+  btModeRender(mode);
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); btModeRender(prev); return; }
+  tbCall("setBluetoothOffMode", {mode: mode}).then(r => {
+    if(!r || !r.ok){ btModeRender(prev); toast((r && r.msg) || t("bt.fail"), true); return; }
+    btModeRender(r.mode);
+    toast(t("bt.toast." + btOffMode));
+  }).catch(() => { btModeRender(prev); toast(t("bt.fail"), true); });
+}
+function menuBarPrefsRender(p){
+  p = p || {};
+  mbPrefs = {
+    traffic: p.traffic !== false,
+    netspeed: typeof p.netspeed === "boolean" ? p.netspeed : mbPrefs.netspeed,
+    calendar: p.calendar !== false,
+    menu: p.quickmenu !== false
+  };
+  setToggleButton($("#mbTraffic"), mbPrefs.traffic, "set.menubar.traffic");
+  setToggleButton($("#mbNetSpeed"), mbPrefs.netspeed, "set.menubar.netspeed");
+  setToggleButton($("#mbCalendar"), mbPrefs.calendar, "set.menubar.calendar");
+  setToggleButton($("#mbMenu"), mbPrefs.menu, "set.menubar.menu");
+}
+function loadMenuBarPrefs(){
+  if(!HAS_BRIDGE){ menuBarPrefsRender(mbPrefs); return; }
+  tbCall("getMenuBarPrefs", {}).then(r => {
+    if(r && r.ok !== false) menuBarPrefsRender({ traffic: r.traffic, calendar: r.calendar, quickmenu: r.quickmenu, netspeed: mbPrefs.netspeed });
+  }).catch(() => menuBarPrefsRender(mbPrefs));
+  tbCall("netspeed.getPrefs", {}).then(r => {
+    if(r && r.ok !== false && typeof r.showInMenuBar === "boolean"){
+      mbPrefs.netspeed = r.showInMenuBar;
+      setToggleButton($("#mbNetSpeed"), mbPrefs.netspeed, "set.menubar.netspeed");
+    }
+  }).catch(() => {});
+}
+function loadBluetoothMode(){
+  if(!HAS_BRIDGE){ btModeRender(btOffMode); return; }
+  tbCall("getBluetoothOffMode", {}).then(r => {
+    if(r && r.ok && typeof r.mode === "string") btModeRender(r.mode);
+    else btModeRender(btOffMode);
+  }).catch(() => btModeRender(btOffMode));
 }
 function appAutoText(on){ return on ? t("k0273") : t("k0274"); }
-function appShareText(on){ return t("k0275") + (on ? t("k0276") : t("k0277")); }
 function setToggleButton(btn, on, titleKey){
   if(!btn) return;
   btn.classList.toggle("on", !!on);
@@ -2311,7 +2770,6 @@ function setToggleButton(btn, on, titleKey){
 }
 function renderAppSwitches(){
   setToggleButton($("#btnToggleAuto"), appAutoOn, "set.autostart.title");
-  setToggleButton($("#btnToggleShare"), appShareOn, "set.share.title");
 }
 function renderUpdateResult(html){
   const el = $("#updateResult");
@@ -2323,13 +2781,9 @@ function renderAppSettings(r, s, auto){
   if($("#appVer")) $("#appVer").textContent = "v" + (ver || "—");
   if($("#aboutVersion")) $("#aboutVersion").textContent = ver || "—";
   appAutoOn = (auto && typeof auto.on === "boolean") ? !!auto.on : !!(r.launchd || r.plistExists);
-  const knownShare = typeof s.running === "boolean";
-  if(knownShare) appShareOn = s.running;
-  const shareBtn = $("#btnToggleShare");
-  if(shareBtn) shareBtn.disabled = !knownShare;
   renderAppSwitches();
   clamshellRender(clamshellOn);
-  btSleepRender(btSleepOn);
+  btModeRender(btOffMode);
 }
 function loadAppSettings(){
   Promise.all([
@@ -2353,26 +2807,98 @@ function loadAppSettings(){
       $("#chkUsageStats").checked = usagePrefOn;
     }
   }).catch(() => {});
+  loadMenuBarPrefs();
   tbCall("getClamshellPref", {}).then(r => clamshellRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
     .catch(() => clamshellRender(false));
-  tbCall("getBluetoothSleepPref", {}).then(r => btSleepRender(r && typeof r.enabled === "boolean" ? r.enabled : false))
-    .catch(() => btSleepRender(false));
+  loadBluetoothMode();
 }
-if($("#btnBluetoothSleep")) $("#btnBluetoothSleep").onclick = () => {
-  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
-  const next = !btSleepOn;
-  const btn = $("#btnBluetoothSleep");
-  btn.disabled = true;
-  tbCall("setBluetoothSleepPref", {enabled: next}).then(r => {
-    btn.disabled = false;
-    if(!r || !r.ok){ toast((r && r.msg) || t("bt.fail"), true); return; }
-    btSleepRender(r.enabled);
-    toast(t(r.enabled ? "bt.toastOn" : "bt.toastOff"));
-  }).catch(() => {
-    btn.disabled = false;
-    toast(t("bt.fail"), true);
+/* 快捷开关 */
+const QUICK_KEYS = ["dark","desktop","hidden","notch","mute","keepAwake","screensaver","nightShift","dock","menubar","bluetooth","natural"];
+let quickStates = {};
+let quickBusy = false;
+function quickErrText(code){
+  return t("qk.err." + (code || "failed"));
+}
+function renderQuickStates(){
+  QUICK_KEYS.forEach(k => {
+    const b = document.querySelector('[data-qk="' + k + '"]');
+    if(!b) return;
+    const st = quickStates[k] || {};
+    b.classList.toggle("on", !!st.on);
+    b.setAttribute("aria-checked", String(!!st.on));
+    b.disabled = st.supported === false || quickBusy;
+    const msg = $("#qkRes-" + k);
+    if(msg){
+      if(st.supported === false){ msg.textContent = t("qk.unsupported"); msg.style.display = ""; }
+      else if(st.err){ msg.textContent = quickErrText(st.err); msg.style.display = ""; }
+      else { msg.textContent = ""; msg.style.display = "none"; }
+    }
+    const title = t("qk." + k + ".title");
+    b.title = title + " · " + t(st.on ? "qk.on" : "qk.off");
+    b.setAttribute("aria-label", title);
   });
-};
+}
+function loadQuickStates(){
+  if(!HAS_BRIDGE){ renderQuickStates(); return; }
+  tbCall("getQuickStates", {}).then(r => {
+    if(r && r.ok && r.states){ quickStates = r.states || {}; }
+    renderQuickStates();
+  }).catch(() => renderQuickStates());
+}
+document.querySelectorAll("[data-qk]").forEach(b => b.onclick = () => {
+  const k = b.dataset.qk;
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  if(quickBusy) return;
+  const next = !((quickStates[k] || {}).on);
+  delete (quickStates[k] || {}).err;
+  quickBusy = true;
+  document.querySelectorAll("[data-qk]").forEach(x => x.disabled = true);
+  const title = t("qk." + k + ".title");
+  tbCall("setQuickState", {key: k, on: next}).then(r => {
+    quickBusy = false;
+    if(r && r.state) quickStates[k] = r.state;
+    if(!r || !r.ok){
+      const code = (r && r.code) || "failed";
+      quickStates[k] = Object.assign({}, quickStates[k] || {}, {err: code});
+      toast(t("qk.fail") + quickErrText(code), true);
+      renderQuickStates();
+    } else {
+      toast(title + " · " + t(next ? "qk.on" : "qk.off"));
+      renderQuickStates();
+    }
+  }).catch(() => {
+    quickBusy = false;
+    quickStates[k] = Object.assign({}, quickStates[k] || {}, {err: "failed"});
+    renderQuickStates();
+    toast(t("qk.fail") + quickErrText("failed"), true);
+  });
+});
+document.querySelectorAll('input[name="btOffMode"]').forEach(r => {
+  r.addEventListener("change", () => { if(r.checked) btModeSelect(r.value); });
+});
+[["mbTraffic","traffic"],["mbNetSpeed","netspeed"],["mbCalendar","calendar"],["mbMenu","menu"]].forEach(pair => {
+  const btn = $("#" + pair[0]);
+  if(!btn) return;
+  btn.onclick = async () => {
+    if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+    const key = pair[1];
+    const next = !mbPrefs[key];
+    try {
+      let r;
+      if(key === "netspeed"){
+        r = await tbCall("netspeed.setPrefs", {showInMenuBar: next});
+        if(r && r.ok !== false) mbPrefs.netspeed = (typeof r.showInMenuBar === "boolean") ? r.showInMenuBar : next;
+      } else {
+        r = await tbCall("setMenuBarPref", {key: key === "menu" ? "quickmenu" : key, on: next});
+        if(r && r.ok !== false) menuBarPrefsRender({ traffic: r.traffic, calendar: r.calendar, quickmenu: r.quickmenu, netspeed: mbPrefs.netspeed });
+      }
+      if(!r || !r.ok){ toast((r && r.msg) || t("k0279"), true); return; }
+      menuBarPrefsRender(mbPrefs);
+      toast(t("set.menubar.saved"));
+    } catch(e) { toast(t("k0279"), true); }
+    finally { setTimeout(loadMenuBarPrefs, 700); }
+  };
+});
 if($("#btnClamshell")) $("#btnClamshell").onclick = async () => {
   if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
   const next = !clamshellOn;
@@ -2503,15 +3029,6 @@ $("#btnToggleAuto").onclick = () => {
     appAutoOn = !!r.on;
     renderAppSwitches();
     toast(r.msg || (appAutoOn ? t("k0297") : t("k0298")));
-  }).catch(() => toast(t("k0279"), true));
-};
-$("#btnToggleShare").onclick = () => {
-  tbCall(appShareOn ? "fileShareStop" : "fileShareStart", {}).then(r => {
-    if(!r || !r.ok){ toast((r && r.msg) || t("k0296"), true); return; }
-    appShareOn = !appShareOn;
-    renderAppSwitches();
-    toast(appShareOn ? t("k0299") : t("k0300"));
-    loadShare();
   }).catch(() => toast(t("k0279"), true));
 };
 $("#btnQuit").onclick = () => {
@@ -2688,7 +3205,7 @@ function renderApps(){
     const dsc = descOf(a);
     const tip = (a.desc && (LANG === "zh-CN" || !hasCJK(a.desc)) ? dsc + "\n\n" : "") + (a.bundle || t("k0330")) + "\n" + a.path;
     return '<div class="iapp">' +
-      '<div class="iapp-ico">' + esc(pInitial(a.name)) + '</div>' +
+      iconBox(a.path, a.name, "iapp-ico") +
       '<div class="iapp-wrap"><div class="iapp-n">' + esc(a.name) +
         (a.ver ? '<span class="iapp-v">' + esc(a.ver) + '</span>' : '') +
         (a.cat && (LANG === "zh-CN" || !hasCJK(dispCat(a.cat)) || UI_NAMES[LANG] && UI_NAMES[LANG][a.cat])
@@ -2725,6 +3242,10 @@ async function uninstallApp(a){
   msg += t("k0349");
   const yes = await askConfirm(msg, {title: t("k0350") + pv.name, okText: t("k0351"), danger: true});
   if(!yes) return;
+  // 二次确认：第一次只确认「要删哪些文件」，这里在真正删除前再明确提醒一次不可恢复
+  const yes2 = await askConfirm(t("k3002") + pv.name + t("k3003"), {
+    title: t("k3000"), okText: t("k3001"), danger: true, focusCancel: true});
+  if(!yes2) return;
   const btn = $("#appsList").querySelector('[data-un="' + (appsData || []).indexOf(a) + '"]');
   if(btn){ btn.disabled = true; btn.textContent = t("k0352"); }
   try{
@@ -2762,6 +3283,33 @@ $("#rSearch").oninput = e => {
   rQuery = e.target.value; appsPage = 1;
   if(autoData) renderAutostart(autoData); else renderResidents();
   if(appsLoaded) renderApps();
-};</script>
+};/* 全局热键避让：网页里的输入框/文本域/可编辑区聚焦时上报，原生不再触发截图/录屏/启动台。
+   其他应用的输入框由 HotkeyCenter 用系统可访问性判断。 */
+(function(){
+  function isTextControl(t){
+    if(!t || !t.tagName) return false;
+    var tag = t.tagName.toLowerCase();
+    if(tag === 'textarea') return true;
+    if(tag === 'input'){
+      var ty = (t.getAttribute('type') || 'text').toLowerCase();
+      return ['text','search','email','number','password','url','tel'].indexOf(ty) >= 0;
+    }
+    return !!t.isContentEditable;
+  }
+  var last = null;
+  function report(on){
+    if(on === last) return;
+    last = on;
+    try { tbCall('setTextInputFocus', { focused: on }).catch(function(){}); } catch(e) {}
+  }
+  document.addEventListener('focusin', function(e){ report(isTextControl(e.target)); }, true);
+  document.addEventListener('focusout', function(){
+    setTimeout(function(){ report(isTextControl(document.activeElement)); }, 0);
+  }, true);
+  window.addEventListener('blur', function(){ report(false); });
+})();
+</script>
+<script src="features/quiet.js"></script>
+<script src="features/host.js"></script>
 </body>
 </html>

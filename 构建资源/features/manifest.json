@@ -1,0 +1,12 @@
+{
+  "modules": [
+    { "id": "launcher", "kind": "tab", "entry": "launcher/launcher.js", "style": "launcher/launcher.css", "label": { "zh": "启动台", "en": "Launcher" } },
+    { "id": "capture", "kind": "tool", "entry": "capture/capture.js", "style": "capture/capture.css", "label": { "zh": "截图与长截图", "en": "Screenshot & Long Capture" } },
+    { "id": "recorder", "kind": "tool", "entry": "recorder/recorder.js", "style": "recorder/recorder.css", "label": { "zh": "屏幕录制", "en": "Screen Recording" } },
+    { "id": "clipboard", "kind": "tool", "entry": "clipboard/clipboard.js", "style": "clipboard/clipboard.css", "label": { "zh": "剪贴板", "en": "Clipboard" } },
+    { "id": "calendar", "kind": "tool", "entry": "calendar/calendar.js", "style": "calendar/calendar.css", "label": { "zh": "日历与节假日", "en": "Calendar & Holidays" } },
+    { "id": "translate", "kind": "tool", "entry": "translate/translate.js", "style": "translate/translate.css", "label": { "zh": "翻译", "en": "Translate" } },
+    { "id": "netspeed", "kind": "tool", "entry": "netspeed/netspeed.js", "style": "netspeed/netspeed.css", "label": { "zh": "实时网速", "en": "Live Network Speed" } },
+    { "id": "cleaner", "kind": "tool", "entry": "cleaner/cleaner.js", "style": "cleaner/cleaner.css", "label": { "zh": "软件清理", "en": "App Cleanup" } }
+  ]
+}

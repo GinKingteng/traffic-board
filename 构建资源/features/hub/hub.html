@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>流光快捷面板</title>
+<link rel="stylesheet" href="../calendar/calendar.css">
+<link rel="stylesheet" href="../clipboard/clipboard.css">
+<link rel="stylesheet" href="../translate/translate.css">
+<link rel="stylesheet" href="hub.css">
+<link rel="stylesheet" href="../quiet.css">
+</head>
+<body>
+<div class="hub-app">
+  <header class="hub-top">
+    <div class="hub-brand" id="hubBrand">流光快捷面板</div>
+    <nav class="hub-tabs" id="hubTabs" role="tablist" aria-label="面板分类">
+      <button type="button" data-tab="calendar" role="tab" id="hubTabCalendar" aria-controls="hubPaneCalendar">日历</button>
+      <button type="button" data-tab="clipboard" role="tab" id="hubTabClipboard" aria-controls="hubPaneClipboard">剪贴板</button>
+      <button type="button" data-tab="translate" role="tab" id="hubTabTranslate" aria-controls="hubPaneTranslate">翻译</button>
+    </nav>
+    <button type="button" class="hub-close" id="hubClose" aria-label="关闭">×</button>
+  </header>
+  <main class="hub-body" id="hubBody">
+    <section class="hub-pane" data-pane="calendar" id="hubPaneCalendar" role="tabpanel" aria-labelledby="hubTabCalendar" tabindex="0"></section>
+    <section class="hub-pane" data-pane="clipboard" id="hubPaneClipboard" role="tabpanel" aria-labelledby="hubTabClipboard" tabindex="0"></section>
+    <section class="hub-pane" data-pane="translate" id="hubPaneTranslate" role="tabpanel" aria-labelledby="hubTabTranslate" tabindex="0"></section>
+  </main>
+  <div class="hub-toast" id="hubToast" hidden role="status" aria-live="polite"></div>
+</div>
+<script>
+window.TBFeatures = {
+  register: function (def) {
+    if (!def || !def.id) return;
+    window.__hubDefs = window.__hubDefs || {};
+    window.__hubDefs[def.id] = def;
+  }
+};
+</script>
+<script src="../calendar/calendar.js"></script>
+<script src="../clipboard/clipboard.js"></script>
+<script src="../translate/translate.js"></script>
+<script src="../quiet.js"></script>
+<script src="hub.js"></script>
+</body>
+</html>

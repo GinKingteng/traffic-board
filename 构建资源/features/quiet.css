@@ -1,0 +1,31 @@
+/* 界面减负：非必要的说明默认不显示，收进标题旁的「?」提示里。 */
+.tb-quiet-hidden { display: none !important; }
+.tb-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-quiet-help {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border-radius: 50%;
+  border: 1px solid currentColor; background: transparent; color: inherit;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  opacity: .48; cursor: help; flex: none; vertical-align: middle;
+}
+.tb-quiet-help:hover { opacity: .9; }
+/* 键盘焦点必须有可见环：以前这里写了 outline:none，帮助「?」被 Tab 选中时几乎看不出焦点。 */
+.tb-quiet-help:focus-visible { opacity: 1; outline: 2px solid currentColor; outline-offset: 2px; }
+.set-row-title .tb-quiet-help { margin-left: 6px; }
+
+/* 点问号时显示的说明浮层（不必一直占用页面空间） */
+.tb-help-pop {
+  position: fixed; z-index: 100000; max-width: 380px; max-height: 320px; overflow: auto;
+  padding: 10px 13px; border-radius: 10px; background: #1b2333; color: #fff;
+  font-size: 12.5px; line-height: 1.7; white-space: pre-line;
+  box-shadow: 0 10px 28px rgba(8, 16, 40, .28); pointer-events: auto; user-select: text; -webkit-user-select: text;
+}
+
+/* ---------- 全局滚动条：细、无轨道、圆角滑块，悬停/拖动加深 ---------- */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(120,132,155,.32);border-radius:999px;border:3px solid transparent;background-clip:padding-box;min-height:36px}
+::-webkit-scrollbar-thumb:hover{background:rgba(120,132,155,.52);background-clip:padding-box}
+::-webkit-scrollbar-thumb:active{background:rgba(120,132,155,.65);background-clip:padding-box}
+::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none}

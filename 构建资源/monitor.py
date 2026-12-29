@@ -52,7 +52,7 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 
 # ---------- 界面语言与词典 ----------
 # 与 Swift (menu/alert) 和 template.html 共用 构建资源/i18n/*.json。
@@ -661,7 +661,34 @@ def installed_apps():
             seen.add(key)
             disp = APP_CN.get(key, key)
             is_sys = root.startswith("/System/")
-            out.append({"name": disp, "bundle": key, "system": is_sys})
+            out.append({"name": disp, "bundle": key, "system": is_sys,
+                        "path": os.path.join(root, n)})
+    return out
+
+
+def app_paths_map():
+    """应用显示名 / bundle 名 → .app 绝对路径，供前端按路径取真实图标。
+    只做展示映射；没有安装包路径的进程（后台服务、未识别流量）由前端首字兜底。"""
+    out = {}
+    try:
+        for a in installed_apps():
+            p = a.get("path")
+            if not p:
+                continue
+            out[a["name"]] = p
+            out.setdefault(a["bundle"], p)
+    except Exception:
+        pass
+    try:
+        for a in _app_catalog():
+            p = a.get("path")
+            if not p:
+                continue
+            if a.get("name"):
+                out.setdefault(a["name"], p)
+            out.setdefault(os.path.basename(p)[:-4], p)
+    except Exception:
+        pass
     return out
 
 # ---------------------------------------------------------------- 采集
@@ -1561,6 +1588,7 @@ def resident_status(cur, today, ctx):
         user_svc = [x for x in own if x["domain"] != "system" and not x["protected"]]
         items.append({
             "name": a["name"], "dir": key, "category": cat, "why": why,
+            "path": a.get("path", app_path),
             "running": running, "front": front, "state": state,
             "activity": activity, "lastHour": max(ainfo["hours"]) if ainfo["hours"] else None,
             "hours": sorted(ainfo["hours"]),
@@ -1580,6 +1608,7 @@ def resident_status(cur, today, ctx):
         items.append({
             "name": "搜狗输入法", "dir": "SogouInput", "category": "交互增强",
             "why": "中文输入",
+            "path": im_path,
             "running": im_running, "front": False,
             "state": "后台" if im_running else "未运行",
             "activity": ("今天用过" if im_act["hours"] else
@@ -1599,6 +1628,7 @@ def resident_status(cur, today, ctx):
         items.append({
             "name": owner, "dir": "", "category": "后台服务",
             "why": "随系统启动，通常不需要一直开着",
+            "path": "",
             "running": None, "front": False, "state": "后台服务",
             "activity": "今天没动", "lastHour": None, "hours": [],
             "lidActive": False,
@@ -2123,6 +2153,7 @@ def assemble():
                                             key=lambda x: -(x[1][0] + x[1][1]))]
                       for d in sys_raw},
         "catalog": [a for a in installed_apps() if not a["system"]],
+        "appPaths": app_paths_map(),
         "residents": residents,
         "residentGroups": resident_groups,
         "residentSummary": resident_summary,
@@ -4306,10 +4337,26 @@ def cmd_serve(token, share_dir):
         _cleanup_state()
 
 
+def sample_with_retry(max_attempts=3):
+    """并发采样时（例如应用重启瞬间，旧实例的采样进程还没退出、新实例已经开始采样）
+    SQLite 写锁可能在 busy_timeout 内拿不到，整次采样回滚失败（database is locked）。
+    这里对锁冲突做有限重试：成功返回；非锁错误或最后一次仍失败则原样抛出。"""
+    last = None
+    for i in range(max_attempts):
+        try:
+            return sample()
+        except sqlite3.OperationalError as e:
+            last = e
+            if "locked" not in str(e).lower() or i == max_attempts - 1:
+                raise
+            time.sleep(1.5 + i * 1.5)
+    raise last
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "sample"
     if cmd == "sample":
-        sample()
+        sample_with_retry()
         print("采集完成:", datetime.now().strftime("%H:%M:%S"))
     elif cmd in ("daemon", "install", "configure"):
         # v2.2 起采集完全由菜单栏客户端自己的定时器驱动，不再提供后台守护进程

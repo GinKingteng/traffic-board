@@ -74,7 +74,7 @@ final class UsageStats {
         "open_update_site", "open_official_site", "open_data_folder",
         "quit_app", "uninstall_app", "stop_residual", "service_switch",
         "power_mode", "app_autostart", "clamshell_keep_awake", "language_change",
-        "bluetooth_off_on_sleep"
+        "bluetooth_off_on_sleep", "quick_switch"
     ]
 
     let dataDir: String

@@ -16,6 +16,8 @@
   python3 构建安装包.py --sync-only   # 只同步版本，不重建
 """
 import os
+import glob
+import json
 import re
 import shutil
 import subprocess
@@ -37,9 +39,12 @@ OLD_APP = os.path.join(BACKUP, "流光拾账.app")
 VERSION_FILE = os.path.join(BASE, "VERSION")
 NEW_DMG = DMG + ".building.dmg"
 
-NEED = ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "app.icns",
-        "Info.plist", "安装说明.txt", "卸载.command", "为Intel电脑编译.command")
+NEED = ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "QuickSwitches.swift", "app.icns",
+        "Info.plist", "安装说明.txt", "卸载.command", "为Intel电脑编译.command",
+        "启动台入口.swift", "launcher.icns")
 NEED += ("i18n/zh-CN.json", "i18n/en-US.json")
+NEED += ("features/host.js", "features/host.css", "features/manifest.json",
+         "features/FeatureCore.swift", "features/ModuleRegistry.swift")
 
 
 SIGN_DIR = os.path.join(BASE, "签名")
@@ -99,7 +104,20 @@ def sign_bundle():
             r = run(c)
             if not r or r.returncode != 0:
                 raise SystemExit("导入签名证书失败：" + ((r.stderr or "")[:200] if r else "无输出"))
-        # 先签主可执行文件，再签整个 bundle；身份统一为 com.trafficboard.app
+        # 先签主可执行文件、再签整个 bundle；嵌套的启动台入口单独用它的标识签名
+        helper_app = os.path.join(CONTENTS, "Library", "Helpers", "流光启动台.app")
+        if os.path.isdir(helper_app):
+            helper_exe = os.path.join(helper_app, "Contents", "MacOS", "LauncherEntry")
+            for target in (helper_exe, helper_app):
+                args = ["/usr/bin/codesign", "--force", "--sign", SIGN_NAME,
+                        "--keychain", SIGN_KC]
+                if target == helper_app:
+                    args += ["--identifier", "com.trafficboard.launcherentry"]
+                args.append(target)
+                r = run(args)
+                if not r or r.returncode != 0:
+                    raise SystemExit("入口签名失败 %s：%s" %
+                                     (target, (r.stderr or "")[:240] if r else "无输出"))
         exe = os.path.join(MACOS, "TrafficBoard")
         for target in (exe, APP):
             args = ["/usr/bin/codesign", "--force", "--sign", SIGN_NAME,
@@ -160,8 +178,8 @@ def sync_version(ver):
         ("Info.plist",
          r'(<key>CFBundle(?:ShortVersionString|Version)</key>\s*<string>)\d+\.\d+\.\d+(</string>)',
          r'\g<1>' + ver + r'\g<2>', 2),
-        ("安装说明.txt", r'(菜单栏常驻客户端 v)\d+\.\d+\.\d+',
-         r'\g<1>' + ver, 1),
+        ("安装说明.txt", r'(版本 )\d+\.\d+\.\d+( · 本地构建)',
+         r'\g<1>' + ver + r'\g<2>', 1),
     ]
     changed = []
     for name, pat, rep, want in jobs:
@@ -179,6 +197,18 @@ def check_sources(ver):
     for n in NEED:
         if not os.path.isfile(os.path.join(BASE, n)):
             raise SystemExit("缺少源码：" + os.path.join(BASE, n))
+    try:
+        with open(os.path.join(BASE, "features", "manifest.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        for m in manifest.get("modules", []):
+            for field in ("entry", "style"):
+                rel = m.get(field)
+                if rel and not os.path.isfile(os.path.join(BASE, "features", rel)):
+                    raise SystemExit("扩展资源缺失：" + os.path.join(BASE, "features", rel))
+    except SystemExit:
+        raise
+    except Exception as e:
+        raise SystemExit("manifest.json 无效：" + str(e))
     if 'VERSION = "%s"' % ver not in read("monitor.py"):
         raise SystemExit("monitor.py 版本不是 " + ver)
     if 'let kVersion = "%s"' % ver not in read("main.swift"):
@@ -210,13 +240,57 @@ def build_bundle(exe):
     os.makedirs(MACOS)
     shutil.copy(exe, os.path.join(MACOS, "TrafficBoard"))
     os.chmod(os.path.join(MACOS, "TrafficBoard"), 0o755)
-    for n in ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "app.icns"):
+    for n in ("monitor.py", "template.html", "main.swift", "UsageCore.swift", "QuickSwitches.swift", "app.icns",
+              "启动台入口.swift"):
+        # 启动台入口源码一并放进 Resources：Intel 脚本在 Intel Mac 上要重建主程序与程序坞入口。
         shutil.copy(os.path.join(BASE, n), os.path.join(RES, n))
     shutil.copytree(os.path.join(BASE, "i18n"), os.path.join(RES, "i18n"), dirs_exist_ok=True)
+    shutil.copytree(os.path.join(BASE, "features"), os.path.join(RES, "features"), dirs_exist_ok=True)
+    os.makedirs(SUPPORT, exist_ok=True)
+    shutil.copytree(os.path.join(BASE, "features"), os.path.join(SUPPORT, "features"), dirs_exist_ok=True)
     shutil.copy(os.path.join(BASE, "安装说明.txt"),
                 os.path.join(RES, "使用说明.md"))
     shutil.copy(os.path.join(BASE, "Info.plist"),
                 os.path.join(CONTENTS, "Info.plist"))
+    build_entry_helper()
+
+
+def build_entry_helper():
+    """独立「流光启动台」程序坞入口 App：嵌在主应用内，随主应用一起分发。"""
+    ver = read_version()
+    helper = os.path.join(CONTENTS, "Library", "Helpers", "流光启动台.app")
+    macos = os.path.join(helper, "Contents", "MacOS")
+    resources = os.path.join(helper, "Contents", "Resources")
+    os.makedirs(macos, exist_ok=True)
+    os.makedirs(resources, exist_ok=True)
+    src_exe = os.path.join(BASE, "LauncherEntry")
+    if not os.path.isfile(src_exe):
+        raise SystemExit("缺少启动台入口可执行文件：" + src_exe)
+    shutil.copy(src_exe, os.path.join(macos, "LauncherEntry"))
+    os.chmod(os.path.join(macos, "LauncherEntry"), 0o755)
+    shutil.copy(os.path.join(BASE, "launcher.icns"), os.path.join(resources, "launcher.icns"))
+    plist = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+	<key>CFBundleDisplayName</key><string>流光启动台</string>
+	<key>CFBundleName</key><string>流光启动台</string>
+	<key>CFBundleExecutable</key><string>LauncherEntry</string>
+	<key>CFBundleIdentifier</key><string>com.trafficboard.launcherentry</string>
+	<key>CFBundleIconFile</key><string>launcher.icns</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>%s</string>
+	<key>CFBundleVersion</key><string>%s</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>LSUIElement</key><false/>
+	<key>LSMultipleInstancesProhibited</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+""" % (ver, ver)
+    Path(os.path.join(helper, "Contents", "Info.plist")).write_text(plist, encoding="utf-8")
 
 
 def build_dmg():
@@ -244,6 +318,7 @@ def build_dmg():
 
 def restart_client():
     run(["/usr/bin/pkill", "-f", "流光拾账.app/Contents/MacOS/TrafficBoard"])
+    run(["/usr/bin/pkill", "-f", "流光启动台.app/Contents/MacOS/LauncherEntry"])
     time.sleep(1)
     r = run(["/usr/bin/pgrep", "-f", "Contents/MacOS/TrafficBoard"])
     if r and [x for x in (r.stdout or "").split() if x.isdigit()]:
@@ -274,16 +349,31 @@ def main():
     print("2/6  编译原生可执行文件")
     exe = os.path.join(BASE, "TrafficBoard")
     exe_new = exe + ".building"
+    feature_sources = sorted(glob.glob(os.path.join(BASE, "features", "*.swift"))
+                             + glob.glob(os.path.join(BASE, "features", "*", "*.swift")))
+    if not feature_sources:
+        raise SystemExit("缺少扩展 Swift 源码：features/*.swift")
     r = run(["/usr/bin/swiftc", "-swift-version", "5", "-O",
              "-target", "arm64-apple-macos12.0",
              os.path.join(BASE, "main.swift"), os.path.join(BASE, "UsageCore.swift"),
-             "-o", exe_new], timeout=300)
+             os.path.join(BASE, "QuickSwitches.swift")] + feature_sources +
+            ["-o", exe_new], timeout=420)
     if not r or r.returncode != 0 or not os.path.exists(exe_new):
         if os.path.exists(exe_new):
             os.remove(exe_new)
         raise SystemExit("编译失败：" + ((r.stderr or "")[:600] if r else "无输出"))
     os.replace(exe_new, exe)   # 编译成功才替换，旧可执行文件不受影响
-    print("     Mach-O arm64 OK")
+    entry_exe = os.path.join(BASE, "LauncherEntry")
+    entry_new = entry_exe + ".building"
+    r = run(["/usr/bin/swiftc", "-swift-version", "5", "-O",
+             "-target", "arm64-apple-macos12.0",
+             os.path.join(BASE, "启动台入口.swift"), "-o", entry_new], timeout=180)
+    if not r or r.returncode != 0 or not os.path.exists(entry_new):
+        if os.path.exists(entry_new):
+            os.remove(entry_new)
+        raise SystemExit("启动台入口编译失败：" + ((r.stderr or "")[:600] if r else "无输出"))
+    os.replace(entry_new, entry_exe)
+    print("     Mach-O arm64 OK（主程序 + 启动台入口）")
 
     print("3/6  重建 App 骨架（旧版已留作回滚）")
     snapshot_app()

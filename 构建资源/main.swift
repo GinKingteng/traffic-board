@@ -6,15 +6,17 @@ import ImageIO
 import CoreGraphics
 import Security
 import IOBluetooth
+import IOKit
+import Carbon
 
 // 0.10.x：睡眠时关闭蓝牙。这两个是 IOBluetooth 的私有偏好接口（Bluesnooze 同样如此调用），
 // 用 @_silgen_name 直接声明，避免额外改编译参数。
 @_silgen_name("IOBluetoothPreferenceGetControllerPowerState")
-private func lgBluetoothPowerGet() -> Int32
+func lgBluetoothPowerGet() -> Int32
 @_silgen_name("IOBluetoothPreferenceSetControllerPowerState")
-private func lgBluetoothPowerSet(_ state: Int32)
+func lgBluetoothPowerSet(_ state: Int32)
 
-let kVersion = "1.1.2"
+let kVersion = "1.2.0"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -38,7 +40,39 @@ let kUpdatePrefKey = "liuguang.updateCheckEnabled"
 let kUsagePrefKey = "liuguang.usageEnabled"
 let kLangPrefKey = "liuguang.language"
 // 睡眠时关闭蓝牙（默认关；只在系统进入睡眠时临时关闭，唤醒恢复）
-let kBluetoothSleepPrefKey = "liuguang.bluetoothOffOnSleep"
+let kBluetoothSleepPrefKey = "liuguang.bluetoothOffOnSleep"   // 旧开关（兼容迁移用）
+let kBluetoothOffModeKey = "liuguang.bluetoothOffMode"        // lid / sleep / never
+
+/// macOS 27 上连续在同一轮 RunLoop 里创建多个 NSStatusItem 会拿到重叠位置，
+/// 被其它图标或刘海挡住（窗口存在但看不见）。这里统一排队，间隔 0.45 秒创建。
+enum StatusItemQueue {
+    private static var pending: [() -> Void] = []
+    private static var running = false
+    private static var lastCreated = Date.distantPast
+
+    static func noteCreated() { lastCreated = Date() }
+
+    static func schedule(_ work: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            pending.append(work)
+            if !running { running = true; pump() }
+        }
+    }
+
+    private static func pump() {
+        guard !pending.isEmpty else { running = false; return }
+        let wait = 0.6 - Date().timeIntervalSince(lastCreated)
+        if wait > 0.02 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { pump() }
+            return
+        }
+        let work = pending.removeFirst()
+        work()
+        lastCreated = Date()
+        pump()
+    }
+}
+
 // 0.10.0：偏好域。App 与 monitor.py 默认用 com.trafficboard.app；测试可用 LIUGUANG_PREF_SUITE 隔离
 let kPrefSuite = ProcessInfo.processInfo.environment["LIUGUANG_PREF_SUITE"] ?? "com.trafficboard.app"
 let kPrefs: UserDefaults = UserDefaults(suiteName: kPrefSuite) ?? .standard
@@ -222,6 +256,8 @@ private func nativeLog(_ msg: String) {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     var statusItem: NSStatusItem!
+    var calendarStatusItem: NSStatusItem?
+    var quickMenuStatusItem: NSStatusItem?
     var window: NSWindow!
     var webView: WKWebView!
     var timer: Timer?
@@ -288,6 +324,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         setupMainMenu()
         setupStatusItem()
         setupWindow()
+        applyMenuBarVisibility()
+        startClamshellWatcher()
+        registerQuickPanelHotKey()
+        QuickSwitches.shared.startup()
+        FeatureRouter.shared.setup()
+        setupQuickBarItems()
         // 0.9.64：窗口整晚关着、或者被挪到别的桌面时，页面会停在几小时前。
         // 只要它重新露出来 / 被点中，就先看数据旧不旧，旧了立刻补采一次。
         NotificationCenter.default.addObserver(
@@ -389,12 +431,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return false
     }
 
+    // 点击「流光拾账」自己的 Dock 图标 = 打开/回到看板主窗口。
+    // 启动台有独立的程序坞入口（流光启动台.app），不会再占用主应用的 Dock 图标。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        // 极端退出路径（睡眠期间被终止）兜底：别把蓝牙留在「被我们关掉」的状态
-        if bluetoothSleepWasPoweredOff {
-            bluetoothSleepWasPoweredOff = false
-            lgBluetoothPowerSet(1)
-        }
+        // 极端退出路径（睡眠/合盖期间被终止）兜底：别把蓝牙留在「被我们关掉」的状态
+        restoreBluetoothIfTurnedOffByUs()
+        clamshellTimer?.invalidate()
+        clamshellTimer = nil
+        FeatureRouter.shared.shutdown()
+        QuickSwitches.shared.shutdown()
         // 使用统计 v2：退出前写 active_end(quit) + exit 并同步等待本次 flush（有时限，不无限阻塞）
         usage?.recordExit()
         timer?.invalidate()
@@ -431,6 +481,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         appMenu.items.last?.target = self
         appItem.submenu = appMenu
 
+        // 顶层「启动台」菜单：菜单栏空间被系统菜单项占满时，状态栏图标可能被系统隐藏，
+        // 这个菜单在流光拾账处于前台时始终可见，保证菜单栏里一定找得到启动台入口。
+        let isEN = currentLanguage().hasPrefix("en")
+        let launcherItem = NSMenuItem()
+        main.addItem(launcherItem)
+        let launcherMenu = NSMenu(title: isEN ? "Launcher" : "启动台")
+        let openLauncher = NSMenuItem(title: (isEN ? "Open Launcher" : "打开启动台") + "  " + HotkeyCenter.shared.label(for: "launcher"),
+                                      action: #selector(openLauncherFromMainMenu), keyEquivalent: "")
+        openLauncher.target = self
+        launcherMenu.addItem(openLauncher)
+        launcherItem.submenu = launcherMenu
+
         let winItem = NSMenuItem()
         main.addItem(winItem)
         let winMenu = NSMenu(title: tr("menu.window"))
@@ -448,7 +510,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // MARK: - 菜单栏
     func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // 固定宽度：流量读数刷新时不再挤动相邻菜单栏项（之前 variableLength 会随数值变宽/变窄）。
+        statusItem = NSStatusBar.system.statusItem(withLength: 92)
         if let btn = statusItem.button {
             if let img = NSImage(systemSymbolName: "arrow.up.arrow.down.circle.fill",
                                  accessibilityDescription: tr("status.loading")) {
@@ -465,11 +528,178 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             btn.action = #selector(statusBarClicked(_:))
             btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        statusMenu = NSMenu()
-        let quit = NSMenuItem(title: tr("status.quit"),
-                              action: #selector(quitApp), keyEquivalent: "")
-        quit.target = self
-        statusMenu.addItem(quit)
+        buildStatusMenu()
+        applyMenuBarVisibility()
+        StatusItemQueue.noteCreated()
+    }
+
+    /// 独立的「日历」「流光菜单」两个状态栏图标（与浮引的顶部习惯一致）。
+    private func makeIconBarItem(symbol: String, label: String, action: Selector) -> NSStatusItem? {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        guard let btn = item.button else { return item }
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        img?.isTemplate = true
+        btn.image = img
+        btn.imagePosition = .imageOnly
+        btn.toolTip = label
+        btn.setAccessibilityLabel(label)
+        btn.target = self
+        btn.action = action
+        btn.sendAction(on: [.leftMouseUp])
+        return item
+    }
+
+    private var calendarScheduled = false
+    private var quickMenuScheduled = false
+
+    private func setupQuickBarItems() {
+        if calendarStatusItem == nil && !calendarScheduled {
+            calendarScheduled = true
+            StatusItemQueue.schedule { [weak self] in
+                guard let self = self else { return }
+                self.calendarScheduled = false
+                if self.calendarStatusItem == nil {
+                    self.calendarStatusItem = self.makeIconBarItem(symbol: "calendar", label: "日历（点击打开）", action: #selector(self.calendarStatusClicked(_:)))
+                }
+                self.applyMenuBarVisibility()
+            }
+        }
+        if quickMenuStatusItem == nil && !quickMenuScheduled {
+            quickMenuScheduled = true
+            StatusItemQueue.schedule { [weak self] in
+                guard let self = self else { return }
+                self.quickMenuScheduled = false
+                if self.quickMenuStatusItem == nil {
+                    self.quickMenuStatusItem = self.makeIconBarItem(symbol: "ellipsis.circle", label: "流光菜单（启动台 / 截图 / 录屏 / 剪贴板 / 翻译）", action: #selector(self.quickMenuStatusClicked(_:)))
+                }
+                self.applyMenuBarVisibility()
+            }
+        }
+        applyMenuBarVisibility()
+    }
+
+    // MARK: - 菜单栏显示开关（默认全部显示）
+
+    private func menuBarPref(_ key: String) -> Bool {
+        if kPrefs.object(forKey: key) == nil { return true }
+        return kPrefs.bool(forKey: key)
+    }
+
+    private func applyMenuBarVisibility() {
+        statusItem?.isVisible = menuBarPref("liuguang.menubar.showTraffic")
+        calendarStatusItem?.isVisible = menuBarPref("liuguang.menubar.showCalendar")
+        quickMenuStatusItem?.isVisible = menuBarPref("liuguang.menubar.showQuickMenu")
+    }
+
+    private func menuBarPrefsPayload() -> [String: Any] {
+        return ["ok": true,
+                "traffic": menuBarPref("liuguang.menubar.showTraffic"),
+                "calendar": menuBarPref("liuguang.menubar.showCalendar"),
+                "quickmenu": menuBarPref("liuguang.menubar.showQuickMenu")]
+    }
+
+    private func setMenuBarPrefAction(_ payload: [String: Any]) -> String {
+        guard let key = payload["key"] as? String else {
+            return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
+        }
+        let prefKey: String
+        switch key {
+        case "traffic": prefKey = "liuguang.menubar.showTraffic"
+        case "calendar": prefKey = "liuguang.menubar.showCalendar"
+        case "quickmenu": prefKey = "liuguang.menubar.showQuickMenu"
+        default: return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
+        }
+        let on: Bool
+        if let b = payload["on"] as? Bool { on = b }
+        else if let n = payload["on"] as? NSNumber { on = n.boolValue }
+        else { on = true }
+        kPrefs.set(on, forKey: prefKey)
+        kPrefs.synchronize()
+        applyMenuBarVisibility()
+        return jsonReply(menuBarPrefsPayload())
+    }
+
+    private func hubAnchor() -> NSView? {
+        if let b = calendarStatusItem?.button, b.window?.isVisible == true { return b }
+        if let b = quickMenuStatusItem?.button, b.window?.isVisible == true { return b }
+        if let b = statusItem?.button, b.window?.isVisible == true { return b }
+        return nil   // 菜单栏图标都关了：MenuBarHub 会用屏幕顶部的透明锚点
+    }
+
+    @objc private func calendarStatusClicked(_ sender: Any?) {
+        MenuBarHub.shared.toggle(tab: "calendar", anchor: (sender as? NSStatusBarButton) ?? hubAnchor())
+    }
+
+    @objc private func quickMenuStatusClicked(_ sender: Any?) {
+        guard let item = quickMenuStatusItem else { return }
+        buildStatusMenu()
+        item.menu = statusMenu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    private func registerQuickPanelHotKey() {
+        // 快捷面板快捷键统一由 HotkeyCenter 管理（可在工具箱里改，被占用时自动重试接管）。
+        HotkeyCenter.shared.setHandler(id: "quickpanel") { [weak self] in
+            guard let self = self else { return }
+            MenuBarHub.shared.toggle(tab: "calendar", anchor: self.hubAnchor())
+        }
+    }
+
+    /// 菜单栏右键菜单：快捷面板（日历/剪贴板/翻译）+ 启动台 + 截图/录屏 + 主窗口 + 退出。
+    private func buildStatusMenu() {
+        let menu = NSMenu()
+        let en = currentLanguage().hasPrefix("en")
+        func add(_ title: String, _ sel: Selector) {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            menu.addItem(it)
+        }
+        let hc = HotkeyCenter.shared
+        add((en ? "Launcher" : "启动台") + "  " + hc.label(for: "launcher"), #selector(openLauncherFromMainMenu))
+        add((en ? "Calendar…" : "日历…") + "  " + hc.label(for: "quickpanel"), #selector(openQuickCalendar))
+        add(en ? "Clipboard…" : "剪贴板…", #selector(openQuickClipboard))
+        add(en ? "Translate…" : "文本翻译…", #selector(openQuickTranslate))
+        menu.addItem(.separator())
+        add((en ? "Screenshot" : "区域截图") + "  " + hc.label(for: "capture.region"), #selector(menuQuickScreenshot))
+        add((en ? "Long Capture" : "长截图") + "  " + hc.label(for: "capture.long"), #selector(menuQuickLong))
+        add((en ? "Start/Stop Recording" : "开始/停止录屏") + "  " + hc.label(for: "recorder"), #selector(menuToggleRecording))
+        menu.addItem(.separator())
+        add(en ? "Open Dashboard" : "打开看板主窗口", #selector(menuOpenDashboard))
+        add(tr("status.quit"), #selector(quitApp))
+        statusMenu = menu
+        // 顶层「启动台」菜单里的文字也跟着当前快捷键走（快捷键可在工具箱里改）。
+        if let mm = NSApp.mainMenu {
+            for item in mm.items {
+                let name = item.submenu?.title ?? ""
+                if name == "启动台" || name == "Launcher", let first = item.submenu?.items.first {
+                    first.title = (en ? "Open Launcher" : "打开启动台") + "  " + hc.label(for: "launcher")
+                }
+            }
+        }
+    }
+
+    private func openQuickPanel(_ tab: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            MenuBarHub.shared.show(tab: tab, anchor: self?.hubAnchor())
+        }
+    }
+    @objc private func openQuickCalendar() { openQuickPanel("calendar") }
+    @objc private func openQuickClipboard() { openQuickPanel("clipboard") }
+    @objc private func openQuickTranslate() { openQuickPanel("translate") }
+    @objc private func menuQuickScreenshot() {
+        _ = FeatureRouter.shared.handleAction("capture.quick", params: ["mode": "region"]) { _ in }
+    }
+    @objc private func menuQuickLong() {
+        _ = FeatureRouter.shared.handleAction("capture.quick", params: ["mode": "long"]) { _ in }
+    }
+    @objc private func menuToggleRecording() {
+        _ = FeatureRouter.shared.handleAction("recorder.toggle", params: [:]) { _ in }
+    }
+    @objc private func menuOpenDashboard() { showWindow() }
+
+    @objc func openLauncherFromMainMenu() {
+        FeatureRouter.shared.reopenFromDock()
     }
 
     @objc func statusBarClicked(_ sender: Any) {
@@ -491,6 +721,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.minSize = NSSize(width: 800, height: 560)
         window.isReleasedWhenClosed = false
         window.center()
+        // 关闭重开 / 退出重启后记住上次位置与尺寸；首次启动仍从默认尺寸开始。
+        window.setFrameAutosaveName("LiuguangMainWindow")
         // v2.5：注册网页 → 原生的消息桥，让看板按钮能调用本机白名单动作
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tbBridge")
@@ -723,13 +955,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     self.pendingReload = false
                 } else if self.window.isVisible {
                     if self.tickCount % 3 == 0 {
-                        if self.currentTab == "resident" || self.currentTab == "process" {
+                        // 软件监控页、设置页以及新功能页（工具箱 / 启动台等自定义页）不自动整页重载：
+                        // 它们自己有轮询或本地状态，重载会把正在填的内容、当前工具、翻到的页全冲掉。
+                        if self.holdsAutomaticReload {
                             self.pendingReload = true
                         } else {
                             self.loadHTML()
                             self.pendingReload = false
                         }
-                    } else if self.pendingReload && self.currentTab != "resident" && self.currentTab != "process" {
+                    } else if self.pendingReload && !self.holdsAutomaticReload {
                         self.loadHTML()
                         self.pendingReload = false
                     }
@@ -743,6 +977,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 self.applyBrief(brief)
             }
         }
+    }
+
+    /// 这些页签停留期间不自动整页重载，回到需要重载的页时再补上。
+    private var holdsAutomaticReload: Bool {
+        let t = currentTab
+        return t == "resident" || t == "process" || !["traffic", "files", "quick"].contains(t)
     }
 
     // 看板页局部更新：读 monitor.py 与看板.html 同一轮写下的「看板数据.json」，交给页面
@@ -850,8 +1090,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
         // 0.9.71：合盖继续运行（pmset disablesleep）
         "getClamshellPref", "setClamshellPref",
-        // 睡眠时关闭蓝牙
-        "getBluetoothSleepPref", "setBluetoothSleepPref"
+        // 蓝牙关闭场景（合盖 / 睡眠 / 不关）
+        "getBluetoothSleepPref", "setBluetoothSleepPref",
+        "getBluetoothOffMode", "setBluetoothOffMode",
+        // 菜单栏显示开关
+        "getMenuBarPrefs", "setMenuBarPref",
+        // 快捷开关：预设的白名单系统开关，只接受 key + on，不执行网页传来的命令
+        "getQuickStates", "setQuickState",
+        // 应用图标：按绝对路径用 NSWorkspace 读真实图标，返回小尺寸 PNG data URL
+        "getAppIcons",
+        "featureConfig",
+        "setTextInputFocus"
     ]
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
@@ -865,26 +1114,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "getAppAutostart", "getUpdatePref", "setUpdatePref", "checkUpdate",
         "getLanguage", "setLanguage", "getUsagePref", "setUsagePref", "usageAction",
         "getClamshellPref", "setClamshellPref",
-        "getBluetoothSleepPref", "setBluetoothSleepPref"
+        "getBluetoothSleepPref", "setBluetoothSleepPref",
+        "getBluetoothOffMode", "setBluetoothOffMode",
+        "getMenuBarPrefs", "setMenuBarPref",
+        "getQuickStates", "setQuickState",
+        "getAppIcons",
+        "featureConfig",
+        "setTextInputFocus"
     ]
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard message.name == "tbBridge",
               let body = message.body as? [String: Any],
-              let idNum = body["id"] as? NSNumber,
+              let idNum = (body["__rid"] ?? body["id"]) as? NSNumber,
               let action = body["action"] as? String else { return }
         let id = idNum.intValue
+        var payload: [String: Any] = [:]
+        for (k, v) in body where k != "__rid" && k != "action" {
+            payload[k] = v
+        }
+        // 功能模块（features/*）动作：必须带模块前缀，由模块自己校验参数，先于总白名单路由
+        if action.contains(".") {
+            let handled = FeatureRouter.shared.handleAction(action, params: payload) { [weak self] result in
+                guard let self = self else { return }
+                let ok = (result["ok"] as? Bool) != false
+                DispatchQueue.main.async {
+                    self.reply(id: id, ok: true, text: self.jsonReply(result))
+                }
+            }
+            if handled { return }
+            DispatchQueue.main.async {
+                self.reply(id: id, ok: false, text: jsonErrString(tr("err.notWhitelisted")))
+            }
+            return
+        }
         guard allowedActions.contains(action) else {
             DispatchQueue.main.async {
                 self.reply(id: id, ok: false,
                            text: jsonErrString(tr("err.notWhitelisted")))
             }
             return
-        }
-        var payload: [String: Any] = [:]
-        for (k, v) in body where k != "id" && k != "action" {
-            payload[k] = v
         }
         if nativeActions.contains(action) {
             // checkUpdate 要走网络，不能阻塞主线程：异步取数完再回包。
@@ -936,7 +1206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     /// 只改内存里的一个字符串，不动文件、不动系统设置。
     private func setCurrentTab(_ payload: [String: Any]) -> String {
         if let t = payload["tab"] as? String,
-           ["traffic", "resident", "process", "files"].contains(t) {
+           (["traffic", "resident", "process", "files", "quick"].contains(t)
+            || (t.count <= 32 && t.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })) {
             currentTab = t
         }
         return jsonReply(["ok": true])
@@ -1130,6 +1401,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }.resume()
     }
 
+    /// 扩展模块配置：读取 support/features/manifest.json，并把模块前端脚本与样式内联给 WKWebView。
+    private func featureConfigReply() -> String {
+        // 与 featureResourceDir 同一规则：包内资源优先（新装/升级都能拿到当前版本的前端），
+        // 数据目录副本仅在开发态包内不存在时兜底。以前只读数据目录，全新安装会没有工具模块。
+        let bundleDir = kResDir + "/features"
+        let fallbackDir = kSupport + "/features"
+        let bundleManifest = bundleDir + "/manifest.json"
+        let dir = FileManager.default.fileExists(atPath: bundleManifest) ? bundleDir : fallbackDir
+        let manifestPath = dir + "/manifest.json"
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: manifestPath)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = obj["modules"] as? [[String: Any]] else {
+            return jsonReply(["ok": true, "modules": []])
+        }
+        var out: [[String: Any]] = []
+        for m in items {
+            guard let mid = m["id"] as? String else { continue }
+            var row: [String: Any] = ["id": mid]
+            row["kind"] = (m["kind"] as? String) ?? "tool"
+            row["label"] = m["label"] ?? mid
+            if let entry = m["entry"] as? String,
+               let js = try? String(contentsOfFile: dir + "/" + entry, encoding: .utf8) {
+                row["js"] = js
+            }
+            if let style = m["style"] as? String,
+               let css = try? String(contentsOfFile: dir + "/" + style, encoding: .utf8) {
+                row["css"] = css
+            }
+            out.append(row)
+        }
+        return jsonReply(["ok": true, "modules": out])
+    }
+
     private func runNativeAction(_ name: String, payload: [String: Any]) -> String {
         switch name {
         case "fileShareStart":
@@ -1149,6 +1453,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "fileShareRestore": return restoreShareFiles(payload)
         case "fileShareRestart": return restartShare()
         case "setCurrentTab":   return setCurrentTab(payload)
+        case "setTextInputFocus":
+            HotkeyCenter.shared.setWebTextInputFocused((payload["focused"] as? Bool) ?? false)
+            return jsonReply(["ok": true])
         // 0.9.63：原来菜单栏下拉菜单里的操作，现在由「设置」页走桥调用
         case "refreshNow":       refreshFromMenu(); usage?.recordAction("refresh_now"); return jsonReply(["ok": true])
         case "openDataFolder":   openDataFolder();  usage?.recordAction("open_data_folder"); return jsonReply(["ok": true])
@@ -1181,6 +1488,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "setClamshellPref": return setClamshellPref(payload)
         case "getBluetoothSleepPref": return jsonReply(["ok": true, "enabled": bluetoothSleepEnabled()])
         case "setBluetoothSleepPref": return setBluetoothSleepPref(payload)
+        case "getBluetoothOffMode": return getBluetoothOffModeAction()
+        case "setBluetoothOffMode": return setBluetoothOffModeAction(payload)
+        case "getMenuBarPrefs": return jsonReply(menuBarPrefsPayload())
+        case "setMenuBarPref": return setMenuBarPrefAction(payload)
+        case "getQuickStates":
+            return jsonReply(["ok": true, "states": QuickSwitches.shared.states()])
+        case "getAppIcons": return appIconsReply(payload)
+        case "featureConfig": return featureConfigReply()
+        case "setQuickState":
+            guard let key = payload["key"] as? String else {
+                return jsonReply(["ok": false, "code": "bad", "msg": tr("err.unknownAction")])
+            }
+            let on: Bool
+            if let b = payload["on"] as? Bool { on = b }
+            else if let n = payload["on"] as? NSNumber { on = n.boolValue }
+            else { on = false }
+            let r = QuickSwitches.shared.set(key, on: on)
+            if (r["ok"] as? Bool) == true { usage?.recordAction("quick_switch") }
+            return jsonReply(r)
         default:                 return jsonReply(["ok": false, "msg": tr("err.unknownAction")])
         }
     }
@@ -1200,9 +1526,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 btn.title = " " + tr("status.reading")
             }
         }
-        if let quit = statusMenu?.items.first {
-            quit.title = tr("status.quit")
-        }
+        buildStatusMenu()
+        setupQuickBarItems()
         window?.title = tr("window.title")
     }
 
@@ -1218,6 +1543,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         usage?.recordAction("language_change")
         return jsonReply(["ok": true, "language": currentLanguage(), "preference": pref,
                           "system": systemLanguage()])
+    }
+
+    // MARK: - 应用真实图标（NSWorkspace 小尺寸 PNG data URL，按路径缓存）
+    // 网页是 file:// 本地页，<img> 读不到任意本地文件；图标在原生侧生成 48px PNG，
+    // 经现有 tbBridge 以 data URL 回传，前端直接显示。只读本机图标，不写磁盘、不联网。
+    private var appIconCache: [String: String] = [:]
+
+    private func appIconDataURL(_ path: String, px: Int = 48) -> String {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return "" }
+        let key = "\(path)|\(px)"
+        if let hit = appIconCache[key] { return hit }
+        let img = NSWorkspace.shared.icon(forFile: path)
+        guard img.size.width > 0, img.size.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return "" }
+        let side = CGFloat(px)
+        rep.size = NSSize(width: side, height: side)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        ctx.imageInterpolation = .high
+        img.draw(in: NSRect(x: 0, y: 0, width: side, height: side),
+                 from: .zero, operation: .sourceOver, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return "" }
+        let url = "data:image/png;base64," + png.base64EncodedString()
+        appIconCache[key] = url
+        return url
+    }
+
+    private func appIconsReply(_ payload: [String: Any]) -> String {
+        var icons: [String: String] = [:]
+        let raw = (payload["paths"] as? [Any]) ?? []
+        var looked = 0
+        for it in raw {
+            if looked >= 80 { break }
+            guard let p = it as? String, p.hasPrefix("/"), p.count < 1024,
+                  !p.contains(".."), p.lowercased().hasSuffix(".app") else { continue }
+            looked += 1
+            let u = appIconDataURL(p)
+            if !u.isEmpty { icons[p] = u }
+        }
+        return jsonReply(["ok": true, "icons": icons])
     }
 
     private func clamshellKeepAwake() -> Bool {
@@ -1249,33 +1621,130 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return jsonReply(["ok": true, "enabled": actual])
     }
 
-    // MARK: - 睡眠时关闭蓝牙（默认关；仅睡眠时动蓝牙，唤醒后只恢复自己关掉的那次）
+    // MARK: - 关闭蓝牙的时机（合盖 / 睡眠 / 不关）
     private var bluetoothSleepWasPoweredOff = false
+    private var bluetoothLidWasPoweredOff = false
+    private var clamshellTimer: Timer?
+    private var lastClamshellClosed: Bool?
 
-    private func bluetoothSleepEnabled() -> Bool {
-        return kPrefs.bool(forKey: kBluetoothSleepPrefKey)
+    /// 场景："lid" 合盖就关；"sleep" 进入睡眠才关；"never" 不关。
+    /// 兼容旧开关 liuguang.bluetoothOffOnSleep：旧值为开 → sleep，否则 never。
+    private func bluetoothOffModeValue() -> String {
+        if let m = kPrefs.string(forKey: kBluetoothOffModeKey), ["lid", "sleep", "never"].contains(m) { return m }
+        return kPrefs.bool(forKey: kBluetoothSleepPrefKey) ? "sleep" : "never"
     }
 
     private func bluetoothPowerIsOn() -> Bool {
         return lgBluetoothPowerGet() != 0
     }
 
+    /// 读取 IOPMrootDomain 的 AppleClamshellState：合盖为 true（接外接显示器不睡眠时也能读到）。
+    private func clamshellClosed() -> Bool {
+        guard let matching = IOServiceMatching("IOPMrootDomain") else { return false }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        guard let prop = IORegistryEntryCreateCFProperty(service, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else { return false }
+        if let b = prop as? Bool { return b }
+        if let n = prop as? NSNumber { return n.boolValue }
+        return false
+    }
+
+    private func startClamshellWatcher() {
+        guard clamshellTimer == nil else { return }
+        lastClamshellClosed = clamshellClosed()
+        let t = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in self?.pollClamshell() }
+        RunLoop.main.add(t, forMode: .common)
+        clamshellTimer = t
+    }
+
+    private func pollClamshell() {
+        let closed = clamshellClosed()
+        guard let prev = lastClamshellClosed else { lastClamshellClosed = closed; return }
+        if prev == closed { return }
+        lastClamshellClosed = closed
+        if closed {
+            // 只有「合盖时关闭」场景才处理；接外接显示器不睡眠也能触发
+            guard bluetoothOffModeValue() == "lid", bluetoothPowerIsOn() else { return }
+            lgBluetoothPowerSet(0)
+            bluetoothLidWasPoweredOff = true
+            NSLog("流光拾账：合盖，已关闭蓝牙")
+        } else if bluetoothLidWasPoweredOff {
+            bluetoothLidWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+            NSLog("流光拾账：开盖，已恢复蓝牙")
+        }
+    }
+
     @objc func bluetoothSleepWillSleep() {
-        guard bluetoothSleepEnabled() else { return }
-        // 每次都重新判断：只有蓝牙此刻是开着的，才由我们关，并记住要恢复；
-        // 如果原本就是关的，唤醒时绝不能替用户打开。
-        bluetoothSleepWasPoweredOff = false
-        guard bluetoothPowerIsOn() else { return }
-        lgBluetoothPowerSet(0)
-        bluetoothSleepWasPoweredOff = true
-        NSLog("流光拾账：睡眠时关闭蓝牙（开关已开），唤醒后恢复")
+        let mode = bluetoothOffModeValue()
+        if mode == "sleep" {
+            // 只有蓝牙此刻开着的才由我们关，并记住唤醒时要恢复
+            bluetoothSleepWasPoweredOff = false
+            guard bluetoothPowerIsOn() else { return }
+            lgBluetoothPowerSet(0)
+            bluetoothSleepWasPoweredOff = true
+            NSLog("流光拾账：睡眠时关闭蓝牙，唤醒后恢复")
+        } else if mode == "lid", clamshellClosed(), bluetoothPowerIsOn() {
+            // 合盖一般会直接睡眠：别等轮询，这里立刻关并记住
+            lgBluetoothPowerSet(0)
+            bluetoothLidWasPoweredOff = true
+            NSLog("流光拾账：合盖（进入睡眠），已关闭蓝牙")
+        }
     }
 
     @objc func bluetoothSleepDidWake() {
-        guard bluetoothSleepWasPoweredOff else { return }
-        bluetoothSleepWasPoweredOff = false
-        lgBluetoothPowerSet(1)
-        NSLog("流光拾账：唤醒，已恢复蓝牙")
+        var restore = false
+        if bluetoothSleepWasPoweredOff {
+            bluetoothSleepWasPoweredOff = false
+            restore = true
+        }
+        if bluetoothLidWasPoweredOff, !clamshellClosed() {
+            bluetoothLidWasPoweredOff = false
+            restore = true
+        }
+        if restore {
+            lgBluetoothPowerSet(1)
+            NSLog("流光拾账：唤醒/开盖，恢复蓝牙")
+        }
+    }
+
+    private func restoreBluetoothIfTurnedOffByUs() {
+        if bluetoothSleepWasPoweredOff || bluetoothLidWasPoweredOff {
+            bluetoothSleepWasPoweredOff = false
+            bluetoothLidWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+        }
+    }
+
+    private func getBluetoothOffModeAction() -> String {
+        return jsonReply(["ok": true, "mode": bluetoothOffModeValue()])
+    }
+
+    private func setBluetoothOffModeAction(_ payload: [String: Any]) -> String {
+        let mode = payload["mode"] as? String ?? ""
+        guard ["lid", "sleep", "never"].contains(mode) else {
+            return jsonReply(["ok": false, "msg": tr("bt.fail")])
+        }
+        kPrefs.set(mode, forKey: kBluetoothOffModeKey)
+        kPrefs.set(mode == "sleep", forKey: kBluetoothSleepPrefKey)   // 旧键同步
+        kPrefs.synchronize()
+        // 改场景时，把旧场景由我们关掉的蓝牙恢复，避免卡在关闭状态
+        if mode != "sleep" && bluetoothSleepWasPoweredOff {
+            bluetoothSleepWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+        }
+        if mode != "lid" && bluetoothLidWasPoweredOff {
+            bluetoothLidWasPoweredOff = false
+            lgBluetoothPowerSet(1)
+        }
+        usage?.recordAction("bluetooth_off_on_sleep")
+        return jsonReply(["ok": true, "mode": mode])
+    }
+
+    // 兼容旧接口：开 = 睡眠时关闭，关 = 不关闭
+    private func bluetoothSleepEnabled() -> Bool {
+        return bluetoothOffModeValue() == "sleep"
     }
 
     private func setBluetoothSleepPref(_ payload: [String: Any]) -> String {
@@ -1283,15 +1752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let b = payload["enabled"] as? Bool { enabled = b }
         else if let n = payload["enabled"] as? NSNumber { enabled = n.boolValue }
         else { return jsonReply(["ok": false, "msg": tr("bt.fail")]) }
-        kPrefs.set(enabled, forKey: kBluetoothSleepPrefKey)
-        kPrefs.synchronize()
-        // 睡眠中把开关关掉：把这次由我们关掉的蓝牙立刻恢复
-        if !enabled && bluetoothSleepWasPoweredOff {
-            bluetoothSleepWasPoweredOff = false
-            lgBluetoothPowerSet(1)
-        }
-        usage?.recordAction("bluetooth_off_on_sleep")
-        return jsonReply(["ok": true, "enabled": enabled])
+        return setBluetoothOffModeAction(["mode": enabled ? "sleep" : "never"])
     }
 
     private func setUsagePref(_ payload: [String: Any]) -> String {

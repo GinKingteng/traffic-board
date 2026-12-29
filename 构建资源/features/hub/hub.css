@@ -1,0 +1,140 @@
+/* 流光快捷面板：从菜单栏直接打开的日历 / 剪贴板 / 翻译，不占用主窗口 */
+html, body { height: 100%; margin: 0; background: #f4f6fb; color: #1b2333;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased; }
+body { overflow: hidden; }
+.hub-app { display: flex; flex-direction: column; height: 100%; }
+.hub-top { flex: none; display: flex; align-items: center; gap: 14px; padding: 10px 16px;
+  background: #fff; border-bottom: 1px solid #e8ecf4; }
+.hub-brand { font-size: 14px; font-weight: 700; color: #1b2333; white-space: nowrap; }
+.hub-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: #e9edf6; }
+.hub-tabs button { border: 0; background: transparent; font: inherit; font-size: 13.5px; font-weight: 600;
+  color: #5f6b7f; padding: 7px 15px; border-radius: 8px; cursor: pointer; }
+.hub-tabs button:hover { color: #3d4759; }
+.hub-tabs button.on { background: #fff; color: #4160e8; box-shadow: 0 1px 5px rgba(30, 50, 90, .10); }
+.hub-close { margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent;
+  color: #5f6b7f; font-size: 22px; line-height: 24px; cursor: pointer; }
+.hub-close:hover { background: #f1f4fa; color: #1b2333; }
+.hub-body { flex: 1 1 auto; min-height: 0; position: relative; }
+.hub-pane { display: none; height: 100%; overflow-y: auto; padding: 14px 18px 28px; box-sizing: border-box; }
+.hub-pane.on { display: block; }
+.hub-pane > * { max-width: 100%; }
+.hub-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 9999;
+  padding: 9px 16px; border-radius: 10px; background: #1b2333; color: #fff; font-size: 13px;
+  box-shadow: 0 8px 24px rgba(10, 20, 50, .22); max-width: 80%; }
+
+/* ---------- 快捷面板紧凑模式：向浮引的 760×480 小面板看齐 ---------- */
+.hub-top { padding: 7px 12px; gap: 10px; }
+.hub-brand { font-size: 13px; }
+.hub-tabs { padding: 3px; }
+.hub-tabs button { padding: 5px 12px; font-size: 12.5px; }
+.hub-close { width: 28px; height: 28px; font-size: 19px; line-height: 26px; }
+.hub-pane { padding: 8px 12px 12px; }
+
+/* 日历：只留月份网格 + 右侧当天日程；统计卡、下个节假日和年度大卡在工具箱里有完整版 */
+.hub-pane[data-pane="calendar"] { padding: 6px 10px 8px; overflow: hidden; }
+.hub-pane[data-pane="calendar"] .cal-root { padding: 0; gap: 6px; height: 100%; min-height: 0; font-size: 13.5px; }
+.hub-pane[data-pane="calendar"] .cal-head { padding: 0; gap: 4px; flex-wrap: nowrap; justify-content: flex-start; }
+.hub-pane[data-pane="calendar"] .cal-head-main { display: none; }
+.hub-pane[data-pane="calendar"] .cal-nav { gap: 4px; flex-wrap: nowrap; margin-left: 0; }
+.hub-pane[data-pane="calendar"] .cal-nav .cal-btn { height: 32px; padding: 0 10px; font-size: 13.5px; border-radius: 9px; }
+.hub-pane[data-pane="calendar"] .cal-nav .cal-select { height: 32px; font-size: 13.5px; padding: 0 6px; }
+.hub-pane[data-pane="calendar"] .cal-stats,
+.hub-pane[data-pane="calendar"] .cal-next,
+.hub-pane[data-pane="calendar"] .cal-year,
+.hub-pane[data-pane="calendar"] .cal-banner { display: none; }
+.hub-pane[data-pane="calendar"] .cal-main { grid-template-columns: minmax(0, 1fr) 258px; gap: 9px; flex: 1 1 auto; min-height: 0; align-items: stretch; }
+.hub-pane[data-pane="calendar"] .cal-card { padding: 10px 11px; border-radius: 12px; box-shadow: none; }
+.hub-pane[data-pane="calendar"] .cal-grid-card { padding: 8px 9px 8px; overflow: hidden; }
+.hub-pane[data-pane="calendar"] .cal-grid-head { display: none; }
+.hub-pane[data-pane="calendar"] .cal-grid { gap: 3px; }
+.hub-pane[data-pane="calendar"] .cal-weekday { font-size: 12.5px; padding: 2px 0; }
+.hub-pane[data-pane="calendar"] .cal-cell { min-height: 50px; padding: 3px 3px; border-radius: 9px; gap: 0; }
+.hub-pane[data-pane="calendar"] .cal-solar { font-size: 18px; width: 24px; height: 24px; line-height: 24px; }
+.hub-pane[data-pane="calendar"] .cal-lunar { font-size: 11.5px; line-height: 1.3; }
+.hub-pane[data-pane="calendar"] .cal-badge { min-width: 16px; height: 16px; font-size: 10px; padding: 0 3px; line-height: 16px; }
+.hub-pane[data-pane="calendar"] .cal-side { overflow-y: auto; max-height: 100%; padding-right: 2px; }
+.hub-pane[data-pane="calendar"] .cal-detail { gap: 8px; }
+.hub-pane[data-pane="calendar"] .cal-detail-head { gap: 3px; padding-bottom: 8px; }
+.hub-pane[data-pane="calendar"] .cal-detail-solar { font-size: 19px; }
+.hub-pane[data-pane="calendar"] .cal-detail-wd { font-size: 13px; }
+.hub-pane[data-pane="calendar"] .cal-detail-full { font-size: 12px; }
+.hub-pane[data-pane="calendar"] .cal-detail-empty-title { font-size: 16px; }
+.hub-pane[data-pane="calendar"] .cal-detail-empty-sub { font-size: 13px; line-height: 1.7; }
+.hub-pane[data-pane="calendar"] .cal-events-title { font-size: 14.5px; }
+.hub-pane[data-pane="calendar"] .cal-events-count { font-size: 12px; }
+.hub-pane[data-pane="calendar"] .cal-events-empty { font-size: 13px; line-height: 1.6; }
+.hub-pane[data-pane="calendar"] .cal-event-text { font-size: 13.5px; }
+.hub-pane[data-pane="calendar"] .cal-event-time { font-size: 12px; }
+.hub-pane[data-pane="calendar"] .cal-input { font-size: 13.5px; }
+
+/* 剪贴板：压缩蓝色横幅与设置行（参数在工具箱里改），列表仍可滚动 */
+.hub-pane[data-pane="clipboard"] { padding: 8px 10px 10px; }
+.hub-pane[data-pane="clipboard"] .clb-root { padding: 0; margin: 0; max-width: none; border-radius: 0; background: transparent; font-size: 13px; }
+.hub-pane[data-pane="clipboard"] .clb-hero { padding: 2px 2px; margin-bottom: 8px; border-radius: 0; align-items: center; box-shadow: none; }
+.hub-pane[data-pane="clipboard"] .clb-title { font-size: 14px; }
+.hub-pane[data-pane="clipboard"] .clb-hero-side { flex-direction: row; align-items: center; gap: 6px; width: auto; }
+.hub-pane[data-pane="clipboard"] .clb-panel { padding: 8px 10px; border-radius: 11px; margin-bottom: 8px; }
+.hub-pane[data-pane="clipboard"] .clb-search-row { gap: 8px; flex-wrap: nowrap; }
+.hub-pane[data-pane="clipboard"] .clb-search { height: 32px; font-size: 12.5px; padding: 0 10px; }
+.hub-pane[data-pane="clipboard"] .clb-kinds { gap: 2px; flex-wrap: nowrap; overflow-x: auto; }
+.hub-pane[data-pane="clipboard"] .clb-kind-btn { height: 28px; padding: 0 8px; font-size: 12px; }
+.hub-pane[data-pane="clipboard"] .clb-controls { gap: 6px; }
+.hub-pane[data-pane="clipboard"] .clb-prefs-line { display: none; }
+.hub-pane[data-pane="clipboard"] .clb-control-line { gap: 6px; flex-wrap: wrap; }
+.hub-pane[data-pane="clipboard"] .clb-btn { height: 28px; padding: 0 9px; font-size: 12px; }
+.hub-pane[data-pane="clipboard"] .clb-stats { font-size: 11.5px; margin: 2px 2px 8px; }
+.hub-pane[data-pane="clipboard"] .clb-list { gap: 8px; max-height: none; overflow: visible; }
+.hub-pane[data-pane="clipboard"] .clb-row { padding: 9px 10px; gap: 10px; border-radius: 11px; }
+.hub-pane[data-pane="clipboard"] .clb-row-top { gap: 6px; margin-bottom: 4px; }
+.hub-pane[data-pane="clipboard"] .clb-row-side { width: 58px; gap: 4px; flex-direction: column; flex-wrap: nowrap; }
+.hub-pane[data-pane="clipboard"] .clb-row-side .clb-btn { padding: 5px 6px; font-size: 11.5px; height: 26px; }
+.hub-pane[data-pane="clipboard"] .clb-thumb { width: 56px; height: 56px; }
+
+/* 翻译：去掉大标题，保留联网提示，双栏压矮 */
+.hub-pane[data-pane="translate"] { padding: 8px 10px 10px; }
+.hub-pane[data-pane="translate"] .tb-translate { padding: 0; max-width: none; font-size: 13px; }
+.hub-pane[data-pane="translate"] .tbt-head { display: none; }
+.hub-pane[data-pane="translate"] .tbt-privacy { padding: 6px 10px; margin-bottom: 8px; font-size: 11.5px; }
+.hub-pane[data-pane="translate"] .tbt-card { padding: 10px 12px; border-radius: 12px; }
+.hub-pane[data-pane="translate"] .tbt-langbar { margin-bottom: 8px; }
+.hub-pane[data-pane="translate"] .tbt-select { height: 30px; font-size: 12.5px; }
+.hub-pane[data-pane="translate"] .tbt-swap { width: 30px; height: 30px; }
+.hub-pane[data-pane="translate"] .tbt-panes { gap: 8px; }
+.hub-pane[data-pane="translate"] .tbt-pane { min-height: 200px; padding: 8px 9px; }
+.hub-pane[data-pane="translate"] .tbt-input { font-size: 13px; }
+
+/* 日历紧凑模式：图例、本地存储提示在工具箱的完整页里看 */
+.hub-pane[data-pane="calendar"] .cal-legend,
+.hub-pane[data-pane="calendar"] .cal-event-form-hint { display: none; }
+
+/* 翻译在快捷面板里保持左右双栏、输入框压矮，避免只看到原文看不到译文 */
+.hub-pane[data-pane="translate"] .tbt-panes { flex-direction: row; align-items: stretch; }
+.hub-pane[data-pane="translate"] .tbt-pane { min-height: 0; }
+.hub-pane[data-pane="translate"] .tbt-input { min-height: 108px; height: 108px; resize: none; }
+.hub-pane[data-pane="translate"] .tbt-outwrap { min-height: 108px; }
+
+/* 翻译：760 宽会触发模块自带窄屏堆叠，这里强制紧凑单行语言栏 + 双栏 + 单行操作栏 */
+.hub-pane[data-pane="translate"] .tbt-langbar { flex-wrap: nowrap; align-items: flex-end; gap: 8px; padding-bottom: 8px; }
+.hub-pane[data-pane="translate"] .tbt-langfield { flex: 1 1 0; min-width: 0; }
+.hub-pane[data-pane="translate"] .tbt-langlabel { font-size: 11px; }
+.hub-pane[data-pane="translate"] .tbt-select { height: 30px; font-size: 12.5px; }
+.hub-pane[data-pane="translate"] .tbt-swap { order: 0; flex: 0 0 auto; width: auto; height: 30px; padding: 0 9px; font-size: 12px; }
+.hub-pane[data-pane="translate"] .tbt-actionbar { flex-wrap: nowrap; margin-top: 6px; padding-top: 6px; gap: 8px; }
+.hub-pane[data-pane="translate"] .tbt-primary { flex: 0 0 auto; width: auto; height: 30px; padding: 0 12px; font-size: 12.5px; }
+.hub-pane[data-pane="translate"] .tbt-status { flex: 1 1 auto; font-size: 11px; }
+.hub-pane[data-pane="translate"] .tbt-privacy { padding: 5px 9px; margin-bottom: 6px; font-size: 11px; line-height: 1.5; }
+.hub-pane[data-pane="translate"] .tbt-card { padding: 9px 11px 9px; }
+.hub-pane[data-pane="translate"] .tbt-input { min-height: 96px; height: 96px; }
+.hub-pane[data-pane="translate"] .tbt-outwrap { min-height: 96px; }
+.hub-pane[data-pane="translate"] .tbt-panefoot { margin-top: 6px; gap: 6px; }
+.hub-pane[data-pane="translate"] .tbt-btn { min-height: 28px; padding: 0 9px; font-size: 12px; }
+
+/* 键盘焦点统一可见 */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #4160e8; outline-offset: 2px; }
+
+/* 非当前页签面板对读屏与 Tab 隐藏（class 控制显示，hidden 控制语义） */
+.hub-pane[hidden] { display: none; }
+/* 页签获得键盘焦点时的可见焦点环 */
+.hub-tabs button:focus-visible { outline: 2px solid #4160e8; outline-offset: 2px; }
+.hub-pane:focus-visible { outline: 2px solid #4160e8; outline-offset: -2px; }
