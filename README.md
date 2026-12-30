@@ -66,4 +66,4 @@ python3 构建安装包.py
 
 ## 许可
 
-本仓库公开用于查看、构建与反馈；未附开源许可证，版权归作者所有。
+本项目源码采用 **PolyForm Noncommercial License 1.0.0**（全文见 [LICENSE](LICENSE)）：个人学习、研究、爱好等**非商业用途免费**；**商业用途需先获得作者授权**。作者保留另行授予商业许可的权利（付费授权、企业版等）。商业授权联系：<verify@jianqingteng.com>。
