@@ -21,6 +21,7 @@
       dismiss: '知道了',
       openSettings: '打开系统设置',
       permGoScreen: '屏幕录制未授权 · 去系统设置授权', permGoMic: '麦克风未授权 · 去系统设置授权',
+      permOpenAllow: '去系统设置授权', permRecheck: '重新检测', permChecked: '已重新检测权限', permCheckFail: '重新检测失败',
       cardSettings: '录制设置',
       cardSettingsSub: '设置会自动记住，下次打开仍然保留；录制中不能更改。',
       mode: '录制模式',
@@ -60,7 +61,6 @@
       countdown10: '10 秒',
       saveTo: '保存位置',
       saveHint: '自动保存为 录屏-YYYYMMDD-HHmmss.mp4，并记录到下方最近录屏；重名时追加序号。',
-      revealFolder: '在 Finder 中显示',
       start: '开始录屏',
       startPreparing: '正在准备录制…',
       startAreaPicking: '请先在屏幕上框选区域…',
@@ -76,7 +76,7 @@
       savedBadge: '已保存',
       savedMetaJoin: ' · ',
       play: '播放',
-      reveal: '在 Finder 中显示',
+      reveal: '在访达中显示',
       savedWarnPrefix: '提示：',
       statusSelectingNote: '请在屏幕上拖拽选择录制区域，按 Esc 取消。',
       statusPreparingNote: '正在获取屏幕内容并准备编码器…',
@@ -101,7 +101,8 @@
       refresh: '刷新',
       openFolder: '打开录屏文件夹',
       historyEmptyTitle: '还没有录屏记录',
-      historyEmpty: '点击「开始录屏」录下第一段屏幕；保存后会自动出现在这里，可以播放、在 Finder 中显示或删除。',
+      historyEmpty: '点击「开始录屏」录下第一段屏幕；保存后会自动出现在这里，可以播放、在访达中显示或删除。',
+      historyLoading: '正在读取录屏记录…',
       delete: '删除',
       deleteTitle: '删除录屏',
       deleteOk: '移到废纸篓',
@@ -132,6 +133,7 @@
       dismiss: 'Dismiss',
       openSettings: 'Open System Settings',
       permGoScreen: 'Screen Recording not granted · Open System Settings', permGoMic: 'Microphone not granted · Open System Settings',
+      permOpenAllow: 'Open System Settings to Allow', permRecheck: 'Check Again', permChecked: 'Permissions checked', permCheckFail: 'Could not check permissions',
       cardSettings: 'Recording settings',
       cardSettingsSub: 'Your settings are remembered for next time and cannot be changed while recording.',
       mode: 'Mode',
@@ -171,7 +173,6 @@
       countdown10: '10 seconds',
       saveTo: 'Save location',
       saveHint: 'Saved automatically as Recording-YYYYMMDD-HHmmss.mp4 and listed under Recent recordings; a numeric suffix is added on name clashes.',
-      revealFolder: 'Reveal in Finder',
       start: 'Start recording',
       startPreparing: 'Preparing recording…',
       startAreaPicking: 'Select an area on the screen first…',
@@ -187,7 +188,7 @@
       savedBadge: 'Saved',
       savedMetaJoin: ' · ',
       play: 'Play',
-      reveal: 'Reveal in Finder',
+      reveal: 'Show in Finder',
       savedWarnPrefix: 'Note: ',
       statusSelectingNote: 'Drag on the screen to select the recording area, or press Esc to cancel.',
       statusPreparingNote: 'Acquiring screen content and preparing the encoder…',
@@ -212,7 +213,8 @@
       refresh: 'Refresh',
       openFolder: 'Open recordings folder',
       historyEmptyTitle: 'No recordings yet',
-      historyEmpty: 'Click Start recording to capture your first screen. Saved files appear here automatically and can be played, revealed in Finder or deleted.',
+      historyEmpty: 'Click Start recording to capture your first screen. Saved files appear here automatically and can be played, shown in Finder or deleted.',
+      historyLoading: 'Reading recordings…',
       delete: 'Delete',
       deleteTitle: 'Delete recording',
       deleteOk: 'Move to Trash',
@@ -239,7 +241,6 @@
     '    </div>',
     '    <div class="rec-state" data-state><i class="rec-state-dot"></i><span data-state-text></span></div>',
     '  </section>',
-    '  <button type="button" class="rec-permgo" data-open-perm="screen" data-perm-go hidden></button>',
     '  <div class="rec-error" data-error hidden>',
     '    <div class="rec-error-main">',
     '      <div class="rec-error-title" data-i18n="errorTitle"></div>',
@@ -360,13 +361,15 @@
     '      <div class="rec-perm-item">',
     '        <div class="rec-perm-top"><span class="rec-perm-name" data-i18n="permScreen"></span><span class="rec-pill" data-perm-screen-pill></span></div>',
     '        <div class="rec-perm-desc" data-i18n="permScreenDesc"></div>',
-    '        <button type="button" class="rec-btn rec-btn-ghost rec-btn-sm" data-open-perm="screen" data-i18n="openSettings"></button>',
     '      </div>',
     '      <div class="rec-perm-item">',
     '        <div class="rec-perm-top"><span class="rec-perm-name" data-i18n="permMic"></span><span class="rec-pill" data-perm-mic-pill></span></div>',
     '        <div class="rec-perm-desc" data-i18n="permMicDesc"></div>',
-    '        <button type="button" class="rec-btn rec-btn-ghost rec-btn-sm" data-open-perm="microphone" data-i18n="openSettings"></button>',
     '      </div>',
+    '    </div>',
+    '    <div class="rec-perm-actions">',
+    '      <button type="button" class="rec-btn rec-btn-primary rec-btn-sm" id="recPermMainBtn" data-open-perm="screen" data-i18n="permOpenAllow" hidden></button>',
+    '      <button type="button" class="rec-btn rec-btn-ghost rec-btn-sm" id="recPermRefreshBtn" data-i18n="permRecheck"></button>',
     '    </div>',
     '  </section>',
     '  <section class="rec-card rec-card-history">',
@@ -378,6 +381,7 @@
     '      </div>',
     '    </div>',
     '    <div class="rec-history" data-history></div>',
+    '    <div class="rec-loading" data-history-loading hidden><span class="rec-spinner" aria-hidden="true"></span><span data-i18n="historyLoading">正在读取录屏记录…</span></div>',
     '    <div class="rec-empty" data-history-empty hidden>',
     '      <div class="rec-empty-title" data-i18n="historyEmptyTitle"></div>',
     '      <div class="rec-empty-desc" data-i18n="historyEmpty"></div>',
@@ -416,6 +420,13 @@
     pollTimer: null,
     pollInFlight: false,
     historySig: '',
+    hotkeys: {},
+    historyLoaded: false,
+    historyLoading: false,
+    historyShowLoading: false,
+    historyError: false,
+    historyLoadSeq: 0,
+    historyDelayTimer: null,
     bound: false
   };
 
@@ -547,11 +558,26 @@
     n.savedReveal = r.querySelector('[data-saved-reveal]');
     n.permScreenPill = r.querySelector('[data-perm-screen-pill]');
     n.permMicPill = r.querySelector('[data-perm-mic-pill]');
-    n.permGo = r.querySelector('[data-perm-go]');
+    n.permGo = null; // 旧顶部快捷按钮已收进权限卡（收敛为一主一次）
+    n.permMain = r.querySelector('#recPermMainBtn');
+    n.permRefresh = r.querySelector('#recPermRefreshBtn');
     n.history = r.querySelector('[data-history]');
     n.historyEmpty = r.querySelector('[data-history-empty]');
+    n.historyLoading = r.querySelector('[data-history-loading]');
   }
 
+  // H-17：副标题里的录屏快捷键从 hotkeys.get 取当前键位（不写死 ⌥R）
+  function loadHotkeys() {
+    try {
+      if (!state.api || typeof state.api.call !== 'function') return;
+      state.api.call('hotkeys.get', {}).then(function (r) {
+        if (r && r.ok !== false && Array.isArray(r.items)) {
+          r.items.forEach(function (it) { if (it && it.id && it.label) state.hotkeys[it.id] = it.label; });
+          applyLang();
+        }
+      }).catch(function () {});
+    } catch (e) {}
+  }
   function applyLang() {
     state.lang = typeof arguments[0] === 'string' ? (arguments[0].toLowerCase().indexOf('en') === 0 ? 'en' : 'zh') : langOf(state.api);
     if (!state.root) return;
@@ -560,6 +586,8 @@
       var k = els[i].getAttribute('data-i18n');
       if (k) els[i].textContent = t(k);
     }
+    var subEl = state.root.querySelector('[data-i18n="subtitle"]');
+    if (subEl) subEl.textContent = (subEl.textContent || '').replace('⌥R', state.hotkeys['recorder'] || '⌥R');
     // 录屏页的三个开关与两个下拉旁边只有可见文字，没有 label 关联：
     // 给控件本身补 aria-label（随界面语言更新），读屏才知道这个开关/下拉是什么。
     var recToggleKeys = { systemAudio: 'optAudio', microphone: 'optMic', showCursor: 'optCursor' };
@@ -632,24 +660,67 @@
     renderAll();
   }
 
+  // 返回 {ok,msg}：调用方（重新检测按钮）据此区分成功/失败，不能把失败报成功。
   async function refreshStatus() {
     try {
       var r = await state.api.call('recorder.status', {});
-      if (r && r.ok !== false) applyStatus(r);
-    } catch (e) { /* ignore */ }
+      if (r && r.ok !== false) { applyStatus(r); return { ok: true }; }
+      return { ok: false, msg: (r && (r.msg || r.error)) || '' };
+    } catch (e) {
+      return { ok: false, msg: (e && (e.msg || e.error || e.message)) || '' };
+    }
+  }
+
+  var recPermTimer = 0;
+  function scheduleRecPermRecheck() {
+    if (!state.root || !document.body.contains(state.root)) return;
+    if (recPermTimer) clearTimeout(recPermTimer);
+    recPermTimer = setTimeout(function () {
+      recPermTimer = 0;
+      if (!state.root || !document.body.contains(state.root)) return;
+      refreshStatus();
+      refreshHistory(false);
+    }, 250);
   }
 
   async function refreshHistory(applySettings) {
+    // REC-02：首次读取完成前不闪「还没有录屏记录」；>400ms 才显示「正在读取录屏记录…」；
+    // 读取完成（成功或失败）后显示列表或真正空态。后续刷新不显示 loading、不隐藏已有列表。
+    var firstLoad = !state.historyLoaded;
+    var seq = ++state.historyLoadSeq;
+    if (firstLoad) {
+      state.historyLoading = true;
+      if (state.historyDelayTimer) { window.clearTimeout(state.historyDelayTimer); state.historyDelayTimer = null; }
+      if (!state.historyShowLoading) {
+        state.historyDelayTimer = window.setTimeout(function () {
+          state.historyDelayTimer = null;
+          if (state.historyLoading && !state.historyLoaded && state.historyLoadSeq === seq) {
+            state.historyShowLoading = true;
+            renderAll();
+          }
+        }, 400);
+      }
+      renderAll();
+    }
     var r;
     try {
       r = await state.api.call('recorder.history', {});
     } catch (e) {
       r = failOf(e);
     }
+    if (seq !== state.historyLoadSeq) return;  // 过期读取不覆盖新状态
+    if (state.historyDelayTimer) { window.clearTimeout(state.historyDelayTimer); state.historyDelayTimer = null; }
+    state.historyLoading = false;
+    state.historyShowLoading = false;
+    state.historyLoaded = true;
     if (!r || r.ok === false) {
+      state.historyError = true;
       if (r && r.msg) showError(r.msg, '');
+      state.historySig = '';
+      renderAll();
       return;
     }
+    state.historyError = false;
     state.entries = Array.isArray(r.entries) ? r.entries : [];
     if (r.dir) state.dir = r.dir;
     if (applySettings && r.settings) applySettingsFrom(r.settings);
@@ -931,15 +1002,14 @@
       n.permMicPill.textContent = txt;
       n.permMicPill.className = 'rec-pill ' + pcls;
     }
-    // 顶部快捷入口：屏幕录制未授权、或麦克风被拒时，一点直接进系统设置对应面板
-    if (n.permGo) {
+    // 权限卡收敛（P0-4）：缺屏幕录制→主按钮开屏幕设置；屏幕已授权但麦克风被拒→主按钮开麦克风设置；
+    // 其余情况不显示主按钮（卡片本来也会收起）。另配「重新检测」。
+    if (n.permMain) {
+      var micNow = String(st.microphoneStatus || 'notDetermined');
       var goKind = st.screenAuthorized !== true ? 'screen'
-        : ((ms === 'denied' || ms === 'restricted') ? 'microphone' : '');
-      n.permGo.hidden = !goKind;
-      if (goKind) {
-        n.permGo.setAttribute('data-open-perm', goKind);
-        n.permGo.textContent = t(goKind === 'screen' ? 'permGoScreen' : 'permGoMic');
-      }
+        : ((micNow === 'denied' || micNow === 'restricted') ? 'microphone' : '');
+      n.permMain.hidden = !goKind;
+      if (goKind) n.permMain.setAttribute('data-open-perm', goKind);
     }
     // 屏幕录制已授权、且麦克风没有明确被拒时，权限卡收起来（状态看上方胶囊）；否则保留整卡
     var recRootEl = state.root ? state.root.querySelector('.rec-root') : null;
@@ -959,7 +1029,16 @@
     var n = state.nodes;
     var box = n.history;
     var empty = n.historyEmpty;
+    var loading = n.historyLoading;
     if (!box) return;
+    // 首次读取未完成：列表与空态都隐藏；只有超过 400ms 仍未完成才显示加载文案（避免闪一下空态/闪一下 loading）
+    if (!state.historyLoaded) {
+      box.hidden = true;
+      if (empty) empty.hidden = true;
+      if (loading) loading.hidden = !state.historyShowLoading;
+      return;
+    }
+    if (loading) loading.hidden = true;
     var entries = state.entries || [];
     var sig = state.lang + '|' + entries.map(function (e) { return (e.id || '') + ':' + (e.path || '') + ':' + (e.size || '') + ':' + (e.duration || ''); }).join(';');
     if (sig === state.historySig) return;
@@ -967,7 +1046,8 @@
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!entries.length) {
       box.hidden = true;
-      if (empty) empty.hidden = false;
+      // 读取失败时保留错误横幅，不把“还没有录屏记录”当真实空态显示
+      if (empty) empty.hidden = !!state.historyError;
       return;
     }
     box.hidden = false;
@@ -1285,6 +1365,17 @@
     var r = state.root;
     var n = state.nodes;
 
+    if (n.permRefresh) n.permRefresh.addEventListener('click', async function () {
+      var r = await refreshStatus();
+      await refreshHistory(false);
+      if (r && r.ok) state.api.toast(t('permChecked'), false);
+      else state.api.toast(t('permCheckFail') + ((r && r.msg) ? ((state.lang === 'en' ? ': ' : '：') + r.msg) : ''), true);
+    });
+    // 应用回前台 / 窗口聚焦 / 页面重新可见：自动复检权限与状态（授权后切回即刷新）
+    window.addEventListener('focus', scheduleRecPermRecheck);
+    window.addEventListener('tb-app-active', scheduleRecPermRecheck);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) scheduleRecPermRecheck(); });
+
     n.startBtn.addEventListener('click', function () { onStart(); });
 
     if (n.pauseBtn) n.pauseBtn.addEventListener('click', function () { onPauseToggle(); });
@@ -1363,7 +1454,7 @@
         openSettings(state.errorPerm || 'screen');
         return;
       }
-      if (target.closest('[data-reveal-dir]') || target.closest('[data-open-folder]')) {
+      if (target.closest('[data-open-folder]')) {
         doReveal('');
         return;
       }
@@ -1402,6 +1493,7 @@
       bindEvents();
       applyLang();
       renderAll();
+      loadHotkeys();
       await initialLoad();
     },
 

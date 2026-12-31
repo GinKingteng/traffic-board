@@ -87,16 +87,84 @@
       if (state.api && typeof state.api.toast === 'function') state.api.toast(msg, !!isErr);
     } catch (e) { /* 宿主 toast 异常不影响主流程 */ }
   }
-  function confirmDialog(msg, okText, cancelText) {
+  // 危险确认（P0-5）：自绘弹窗（工具页与快捷面板共用同一套 DOM/CSS，观感与焦点一致）。
+  // 默认焦点在「取消」；Enter 只触发聚焦按钮；Esc 取消；Tab 只在「取消/删除」间循环；
+  // 关闭后焦点回到触发处。标题+正文含对象（日程文本/日期/时间）。
+  function confirmDialog(msg, okText, cancelText, opts) {
+    opts = opts || {};
     return new Promise(function (resolve) {
-      try {
-        if (state.api && typeof state.api.confirm === 'function') {
-          Promise.resolve(state.api.confirm(msg, okText, cancelText)).then(function (v) { resolve(!!v); }, function () { resolve(false); });
+      var title = opts.title || L('请确认', 'Please confirm');
+      var danger = !!opts.danger;
+      var okT = okText || L('确定', 'OK');
+      var cancelT = cancelText || L('取消', 'Cancel');
+      var prevFocus = document.activeElement;
+      var mask = document.createElement('div');
+      mask.className = 'cal-confirm-mask';
+      var card = document.createElement('div');
+      card.className = 'cal-confirm-card';
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+      card.setAttribute('aria-labelledby', 'calConfirmTitle');
+      card.setAttribute('aria-describedby', 'calConfirmMsg');
+      var ttl = document.createElement('div');
+      ttl.className = 'cal-confirm-title';
+      ttl.id = 'calConfirmTitle';
+      ttl.textContent = title;
+      var body = document.createElement('div');
+      body.className = 'cal-confirm-msg';
+      body.id = 'calConfirmMsg';
+      body.textContent = String(msg == null ? '' : msg);
+      var actions = document.createElement('div');
+      actions.className = 'cal-confirm-actions';
+      var no = document.createElement('button');
+      no.type = 'button';
+      no.className = 'cal-btn cal-btn-ghost';
+      no.setAttribute('data-cf', 'cancel');
+      no.textContent = cancelT;
+      var yes = document.createElement('button');
+      yes.type = 'button';
+      yes.className = 'cal-btn ' + (danger ? 'cal-btn-danger' : 'cal-btn-primary');
+      yes.setAttribute('data-cf', 'ok');
+      yes.textContent = okT;
+      actions.appendChild(no);
+      actions.appendChild(yes);
+      card.appendChild(ttl);
+      card.appendChild(body);
+      card.appendChild(actions);
+      mask.appendChild(card);
+      document.body.appendChild(mask);
+      var done = false;
+      function finish(v) {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        if (mask.parentNode) mask.parentNode.removeChild(mask);
+        try { if (prevFocus && document.contains(prevFocus) && prevFocus.focus) prevFocus.focus({ preventScroll: true }); } catch (e) { try { prevFocus.focus(); } catch (e2) {} }
+        resolve(!!v);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape' || e.key === 'Esc') {
+          e.preventDefault(); e.stopPropagation(); finish(false); return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault(); e.stopPropagation();
+          var order = [no, yes];
+          var i = order.indexOf(document.activeElement);
+          var n = i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + order.length) % order.length;
+          try { order[n].focus(); } catch (err) {}
           return;
         }
-        if (typeof window.confirm === 'function') { resolve(window.confirm(msg)); return; }
-      } catch (e) { /* fallthrough */ }
-      resolve(false);
+        if (e.key === 'Enter' || e.key === ' ') {
+          // 只触发当前聚焦按钮；默认焦点是「取消」，直接回车不会删除。
+          if (document.activeElement === no) { e.preventDefault(); e.stopPropagation(); finish(false); return; }
+          if (document.activeElement === yes) { e.preventDefault(); e.stopPropagation(); finish(true); return; }
+        }
+      }
+      no.addEventListener('click', function () { finish(false); });
+      yes.addEventListener('click', function () { finish(true); });
+      mask.addEventListener('mousedown', function (e) { if (e.target === mask) finish(false); });
+      document.addEventListener('keydown', onKey, true);
+      setTimeout(function () { try { no.focus(); } catch (e) {} }, 0);
     });
   }
   function call(action, params) {
@@ -330,11 +398,25 @@
     } catch (e) {}
   }
 
+  // CAL-03：表单内联错误（aria-invalid + 说明）+ 保留 toast；修正后清除
+  function setFormError(msg) {
+    try {
+      var err = state.wrapper && state.wrapper.querySelector('.cal-form-err');
+      var inp = state.wrapper && state.wrapper.querySelector('.cal-input-text');
+      if (err) { err.textContent = msg || ''; err.hidden = !msg; }
+      if (inp) {
+        if (msg) { inp.setAttribute('aria-invalid', 'true'); inp.setAttribute('aria-describedby', 'calFormErr'); }
+        else { inp.removeAttribute('aria-invalid'); inp.removeAttribute('aria-describedby'); }
+      }
+    } catch (e) {}
+  }
+
   function addEvent() {
     if (state.saving || !state.selected) return;
     var text = String(state.draftText || '').trim();
-    if (!text) { toast(L('请输入日程内容', 'Please enter the event text'), true); focusTextInput(); return; }
-    if (text.length > 200) { toast(L('日程内容过长（最多 200 字）', 'Event text is too long (max 200 characters)'), true); return; }
+    if (!text) { setFormError(L('请输入日程内容', 'Please enter the event text')); toast(L('请输入日程内容', 'Please enter the event text'), true); focusTextInput(); return; }
+    if (text.length > 200) { setFormError(L('日程内容过长（最多 200 字）', 'Event text is too long (max 200 characters)')); toast(L('日程内容过长（最多 200 字）', 'Event text is too long (max 200 characters)'), true); return; }
+    setFormError('');
     state.saving = true;
     render();
     call('calendar.events.save', { date: state.selected, time: state.draftTime || '', text: text }).then(function (r) {
@@ -345,6 +427,7 @@
         state.draftText = '';
         state.draftTime = '';
         state.focusText = true;
+        setFormError('');
         toast(L('已添加日程', 'Event added'), false);
       } else {
         toast(errText(r), true);
@@ -359,7 +442,11 @@
 
   function removeEvent(ev) {
     if (!ev || state.deleting) return;
-    confirmDialog(L('删除这条日程？', 'Delete this event?'), L('删除', 'Delete'), L('取消', 'Cancel')).then(function (yes) {
+    var when = String(ev.date || '');
+    when += ev.time ? (' ' + ev.time) : L(' 全天', ' All day');
+    var body = L('将删除以下日程：', 'Delete this event?') + '\n' + String(ev.text || '') + '\n' + when;
+    confirmDialog(body, L('删除', 'Delete'), L('取消', 'Cancel'),
+      { title: L('删除日程', 'Delete event'), danger: true, focusCancel: true }).then(function (yes) {
       if (!yes) return;
       state.deleting = true;
       call('calendar.events.delete', { id: ev.id }).then(function (r) {
@@ -442,7 +529,7 @@
         h('button', { class: 'cal-btn cal-btn-ghost', type: 'button', title: L('上一月', 'Previous month'), 'aria-label': L('上一月', 'Previous month'), onclick: function () { stepMonth(-1); } }, ['‹ ', L('上一月', 'Prev')]),
         h('div', { class: 'cal-pickers' }, [yearSel, h('span', { class: 'cal-picker-sep', 'aria-hidden': 'true' }, L('年', '')), monthSel]),
         h('button', { class: 'cal-btn cal-btn-ghost', type: 'button', title: L('下一月', 'Next month'), 'aria-label': L('下一月', 'Next month'), onclick: function () { stepMonth(1); } }, [L('下一月', 'Next'), ' ›']),
-        h('button', { class: 'cal-btn cal-btn-primary', type: 'button', title: L('回到今天', 'Go to today'), onclick: gotoToday }, L('今天', 'Today'))
+        h('button', { class: 'cal-btn cal-btn-ghost', type: 'button', title: L('回到今天', 'Go to today'), onclick: gotoToday }, L('今天', 'Today'))
       ])
     ]);
   }
@@ -567,8 +654,8 @@
     var festEn = '';
     if (d.lunarFestival) { kind = 'festival'; festZh = d.lunarFestival; festEn = d.lunarFestivalEn || d.lunarFestival; }
     else if (d.festival) { kind = 'festival'; festZh = d.festival; festEn = d.festivalEn || d.festival; }
-    else if (d.solarTerm) { kind = 'term'; festZh = d.solarTerm; festEn = d.solarTermEn || d.solarTerm; }
     else if (d.holiday && d.holiday.isOffDay) { kind = 'holiday'; festZh = d.holiday.name; festEn = d.holiday.nameEn || d.holiday.name; }
+    else if (d.solarTerm) { kind = 'term'; festZh = d.solarTerm; festEn = d.solarTermEn || d.solarTerm; }
     var fest = langNow() === 'en' ? festEn : festZh;
     return { text: fest || lunarLabel, kind: kind };
   }
@@ -808,11 +895,12 @@
           placeholder: L('添加备注或日程', 'Add a note or event'),
           'aria-label': L('日程内容', 'Event text'),
           disabled: state.saving,
-          oninput: function (e) { state.draftText = e.target.value || ''; }
+          oninput: function (e) { state.draftText = e.target.value || ''; setFormError(''); }
         }),
         h('button', { class: 'cal-btn cal-btn-primary cal-event-add', type: 'submit', disabled: state.saving }, state.saving ? L('保存中…', 'Saving...') : L('添加', 'Add'))
       ]),
-      h('div', { class: 'cal-event-form-hint', text: L('最多 200 字 · 日程保存在本机（feature_data/calendar/events.json），时间可留空。', 'Max 200 characters · Events are stored locally (feature_data/calendar/events.json). Time is optional.') })
+      h('div', { class: 'cal-event-form-hint', text: L('最多 200 字 · 日程保存在本机（feature_data/calendar/events.json），时间可留空。', 'Max 200 characters · Events are stored locally (feature_data/calendar/events.json). Time is optional.') }),
+      h('div', { class: 'cal-form-err', id: 'calFormErr', role: 'alert', hidden: 'hidden', text: '' })
     ]);
     evWrap.appendChild(form);
     card.appendChild(evWrap);

@@ -89,10 +89,51 @@
       let n = 0;
       (function tryOnce() {
         if (defOf(id)) { resolve(defOf(id)); return; }
-        if (n++ > 30) { resolve(null); return; }
+        if (n++ > 15) { resolve(null); return; }   // HUB-01：最多等约 800ms
         setTimeout(tryOnce, 50);
       })();
     });
+  }
+
+  // HUB-01：模块加载失败的统一兜底（不暴露内部 message/堆栈），提供「重试」按钮重新挂载；页签与关闭仍可用。
+  function showHubLoadError(pane, id) {
+    if (!pane) return;
+    var box = document.createElement('div');
+    box.className = 'hub-loaderr';
+    box.setAttribute('role', 'alert');
+    box.style.cssText = 'padding:40px 24px;color:#5b667a;font-size:14px;line-height:1.6;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center';
+    var msg = document.createElement('div');
+    msg.textContent = L('面板模块没有加载成功，请关闭后重试', 'The panel module did not load. Close and try again.');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hub-retry';
+    btn.textContent = L('重试', 'Retry');
+    btn.style.cssText = 'height:32px;padding:0 16px;border-radius:9px;border:1px solid #d7deea;background:#fff;color:#1b2333;font-size:13px;font-weight:600;cursor:pointer';
+    btn.addEventListener('click', function () {
+      delete mounted[id];
+      activate(id);
+    });
+    box.appendChild(msg);
+    box.appendChild(btn);
+    pane.innerHTML = '';
+    pane.appendChild(box);
+    try { btn.focus(); } catch (e) {}
+  }
+
+  // HUB-02：面板打开/切页后的默认焦点（翻译=原文输入框；剪贴板=搜索框；日历=页签）
+  function focusDefault(id) {
+    try {
+      if (id === 'translate') {
+        var t = document.getElementById('tbt-input');
+        if (t && !t.disabled) { t.focus(); return; }
+      }
+      if (id === 'clipboard') {
+        var s = document.getElementById('clbSearch');
+        if (s && !s.disabled) { s.focus(); return; }
+      }
+      var tb = document.querySelector('#hubTabs button[data-tab="' + id + '"]');
+      if (tb) tb.focus();
+    } catch (e) {}
   }
 
   async function activate(id) {
@@ -120,12 +161,12 @@
     pane.scrollTop = 0;
     pane.scrollLeft = 0;
     const def = await waitForDef(id);
-    if (!def) { pane.innerHTML = '<div style="padding:40px;color:#8792a6;font-size:14px">' + L('模块没有加载成功，请关闭后重试。', 'The module did not load. Close and try again.') + '</div>'; return; }
+    if (!def) { showHubLoadError(pane, id); return; }
     current = id;
     if (old && old !== id) { try { call('hub.tab', { tab: id }).catch(function () {}); } catch (e) {} }
     if (!mounted[id]) {
       try { await def.mount(pane, api); mounted[id] = true; } catch (e) {
-        pane.innerHTML = '<div style="padding:40px;color:#b03a3a;font-size:14px">' + L('模块加载失败：', 'Failed to load: ') + String(e && e.message || e) + '</div>';
+        showHubLoadError(pane, id);
         return;
       }
     }
@@ -141,16 +182,59 @@
     }
     // 模块异步渲染（列表加载）可能把滚动锚点带偏，下一帧再归零一次。
     requestAnimationFrame(function () { if (current === id) pane.scrollTop = 0; });
+    // HUB-02：切到/打开该页后把键盘焦点放到约定位置（翻译原文框 / 剪贴板搜索框 / 日历页签组）
+    if (current === id) focusDefault(id);
+    // 模块异步渲染可能把刚设好的焦点丢回空白处；此时再补一次。只有焦点仍在 body/document/空 pane 时才补，
+    // 不会抢走用户已经点到输入框/按钮的焦点。用户实测：切到剪贴板后有时不能直接输入。
+    setTimeout(function () {
+      if (current !== id) return;
+      var ae = document.activeElement;
+      if (!ae || ae === document.body || ae === document.documentElement || ae === pane) focusDefault(id);
+    }, 140);
   }
 
   window.__hubActivate = activate;
+  window.__hubMounted = function (id) { return !!mounted[id]; };
+  // 仅自检用：强制某页重新挂载（模拟模块 mount 失败/重试路径）
+  window.__hubTestResetMounted = function (id) {
+    delete mounted[id];
+    var p = document.querySelector('.hub-pane[data-pane="' + id + '"]');
+    if (p) p.innerHTML = '';
+  };
   window.__hubHide = function () {
     const d = defOf(current);
     if (d && mounted[current] && typeof d.onHide === 'function') { try { d.onHide(); } catch (e) {} }
   };
+  // G-05 Esc 逐层：局部层先消费，返回 true 表示已处理（面板保持打开）；false 才允许关闭面板。
+  // 顺序：日历危险确认框 → 剪贴板搜索有词（清空并保焦点）→ 其他输入框（失焦保留文本）→ 无局部层。
+  // 原生 MenuBarHub 的 Esc 监听也调用本函数（页面内 window keydown 用同一逻辑，离屏可直接断言）。
+  window.__hubEscape = function () {
+    var mask = document.querySelector('.cal-confirm-mask');
+    if (mask) {
+      try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); } catch (e) {}
+      return true;
+    }
+    var ae = document.activeElement;
+    var clipSearch = document.getElementById('clbSearch');
+    if (clipSearch && ae === clipSearch) {
+      if (String(clipSearch.value || '').length > 0) {
+        clipSearch.value = '';
+        try { clipSearch.dispatchEvent(new Event('input', { bubbles: true })); } catch (e2) {}
+        try { clipSearch.focus(); } catch (e3) {}
+        return true;
+      }
+      return false; // 搜索为空：无局部层可清，交给面板关闭
+    }
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+      try { ae.blur(); } catch (e4) {}
+      return true; // 失焦、保留已输入文本
+    }
+    return false;
+  };
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' || e.key === 'Esc') {
       e.preventDefault();
+      if (typeof window.__hubEscape === 'function' && window.__hubEscape()) return;
       call('hub.close', {}).catch(function () {});
     }
   });

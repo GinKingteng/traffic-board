@@ -76,6 +76,11 @@
       richTag: '富文本',
       noThumb: '图片（暂无缩略图）',
       moreFiles: '另有 {n} 个文件',
+      more: '更多',
+      copyAria: '复制：{name}',
+      moreAria: '更多操作：{name}',
+      pinAria: '置顶或取消置顶：{name}',
+      delAria: '删除：{name}',
       emptyPreview: '（无文本预览）',
       today: '今天',
       yesterday: '昨天',
@@ -147,6 +152,11 @@
       richTag: 'Rich text',
       noThumb: 'Image (thumbnail unavailable)',
       moreFiles: '+ {n} more files',
+      more: 'More',
+      copyAria: 'Copy: {name}',
+      moreAria: 'More actions: {name}',
+      pinAria: 'Pin or unpin: {name}',
+      delAria: 'Delete: {name}',
       emptyPreview: '(no text preview)',
       today: 'Today',
       yesterday: 'Yesterday',
@@ -525,23 +535,42 @@
       main.appendChild(textPreview(it));
     }
 
+    // CLIP-01：行内只保留 1 个主操作（复制）+「更多」菜单（置顶/删除）；三能力全保留、键盘可达、读屏名含对象。
+    var objName = String(it.name || (kind === 'text' ? String(it.text || '').replace(/\s+/g, ' ').slice(0, 24)
+      : (kind === 'url' ? String(it.url || it.text || '') : t(kind === 'image' ? 'kindImage' : kind === 'files' ? 'kindFiles' : 'kindText')))).trim();
+    if (!objName) objName = t(kind === 'image' ? 'kindImage' : kind === 'files' ? 'kindFiles' : 'kindText');
     var side = make('div', 'clb-row-side');
     var bCopy = make('button', 'clb-btn clb-btn-primary clb-copy', t('copy'));
-    var bPin = make('button', 'clb-btn clb-pin' + (it.favorite ? ' clb-btn-pin-on' : ''), it.favorite ? t('pinned') : t('pin'));
-    var bDel = make('button', 'clb-btn clb-btn-danger clb-del', t('del'));
     bCopy.type = 'button';
+    bCopy.setAttribute('aria-label', tf('copyAria', { name: objName }));
+    bCopy.title = t('copy');
+    var more = make('details', 'clb-morebox');
+    var sum = make('summary', 'clb-morebtn', '⋯');
+    sum.setAttribute('aria-label', tf('moreAria', { name: objName }));
+    sum.title = t('more');
+    var menu = make('div', 'clb-moremenu');
+    menu.setAttribute('role', 'menu');
+    var bPin = make('button', 'clb-moreitem clb-pin' + (it.favorite ? ' clb-btn-pin-on' : ''), it.favorite ? t('pinned') : t('pin'));
+    var bDel = make('button', 'clb-moreitem clb-del clb-more-danger', t('del'));
     bPin.type = 'button';
     bDel.type = 'button';
+    bPin.setAttribute('role', 'menuitem');
+    bDel.setAttribute('role', 'menuitem');
     bPin.setAttribute('aria-pressed', it.favorite ? 'true' : 'false');
+    bPin.setAttribute('aria-label', tf('pinAria', { name: objName }));
+    bDel.setAttribute('aria-label', tf('delAria', { name: objName }));
+    menu.appendChild(bPin);
+    menu.appendChild(bDel);
+    more.appendChild(sum);
+    more.appendChild(menu);
     side.appendChild(bCopy);
-    side.appendChild(bPin);
-    side.appendChild(bDel);
+    side.appendChild(more);
     row.appendChild(main);
     row.appendChild(side);
 
     bCopy.addEventListener('click', function (ev) { ev.stopPropagation(); doCopy(it, row); });
-    bPin.addEventListener('click', function (ev) { ev.stopPropagation(); doPin(it, row); });
-    bDel.addEventListener('click', function (ev) { ev.stopPropagation(); doDelete(it, row); });
+    bPin.addEventListener('click', function (ev) { ev.stopPropagation(); more.open = false; doPin(it, row); });
+    bDel.addEventListener('click', function (ev) { ev.stopPropagation(); more.open = false; doDelete(it, row); });
     main.addEventListener('click', function (ev) {
       if (ev.target && ev.target.closest && ev.target.closest('button')) return;
       doCopy(it, row);

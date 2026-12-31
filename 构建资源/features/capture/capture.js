@@ -6,11 +6,12 @@
   var DICT = {
     zh: {
       title: '截图与长截图',
-      desc: '框选区域或整屏截图，自动进入深度标注编辑器；支持滚动长截图、置顶贴图与 OCR 识字。快捷键：⌥A 区域截图 · ⌥L 长截图。',
+      desc: '框选区域或整屏截图，自动进入深度标注编辑器；支持手动滚动长截图、置顶贴图与 OCR 识字（提取文字）。快捷键：⌥A 区域截图 · ⌥L 长截图。',
       chipScreen: '屏幕录制',
       chipAx: '辅助功能',
       granted: '已授权',
       notGranted: '未授权',
+      axOptional: '可选，不影响截图',
       secShot: '截图',
       secShotDesc: '框选区域或截取整屏，完成后自动打开标注编辑器',
       btnRegion: '立即区域截图',
@@ -18,7 +19,7 @@
       btnAllScreens: '截取所有屏幕',
       runHintShot: '点击按钮立即开始；框选时按 Esc 或右键取消。',
       longDir: '滚动方向',
-      runHintLong: '点击「开始长截图」后，在屏幕上框选要滚动的区域。',
+      runHintLong: '点击「开始长截图」后，在屏幕上框选区域；随后请自行上下滚动，完成后点浮动条上的「完成」或回车保存。',
       shotNote: '框选时按 Esc 或右键可取消。截图会先保存到本地截图库，可在下方「最近截图」中再次打开、复制或 OCR。编辑器里：回车或点「完成」= 复制到剪贴板并关闭；「保存」= 存到下面设置的保存文件夹；关闭窗口或按 Esc = 取消、不保存。',
       secSave: '保存',
       secSaveDesc: '「完成」默认只复制到剪贴板并关闭；「保存」直接存进下面的文件夹（自动命名，同名自动加 -2/-3，不覆盖已有文件）。',
@@ -35,20 +36,16 @@
       saveDirChooseCancel: '已取消，保存目录未改',
       saveDirResetDone: '已恢复默认保存目录',
       secLong: '长截图',
-      secLongDesc: '选择方向后框选区域，自动分段滚动并拼接',
+      secLongDesc: '选择方向后框选区域，自行上下滚动（可来回回看），程序自动拼接',
       modeVertical: '竖向',
       modeHorizontal: '横向',
-      modeAuto: '自动',
       btnLong: '开始长截图',
       longDone: '完成并拼接',
       longCancel: '取消',
-      longNote: '自动滚动需要「辅助功能」权限；未授权时会改为手动滚动模式：请在选区内自行滚动，程序定时截图并自动拼接。完成后点浮动条上的「完成」保存（本 App 前台按回车）；Esc 是取消、不保存。',
+      longNote: '请在选区内自行滚动，可上下来回滚动；程序定时截图并拼接（不重复、不丢块）。完成后点浮动条上的「完成」或回车保存；Esc 取消、不保存。长截图完全由你控制滚动，不需要辅助功能权限。',
       longFrames: '已合成帧数',
       longModeLabel: '模式',
-      longManualTag: '手动滚动',
-      longAutoTag: '自动滚动',
       longMsg_selecting: '请在屏幕上框选长截图区域（Esc 或右键取消）',
-      longMsg_countdown: '即将开始采集…',
       longMsg_capturing: '正在采集并拼接…',
       longMsg_finishing: '正在拼接结果…',
       longMsg_done: '长截图完成',
@@ -67,6 +64,7 @@
       copyText: '复制文字',
       ocrTrans: '翻译', ocrTransTitle: '译文', ocrTransBusy: '正在翻译…', ocrTransFail: '翻译失败，请检查网络后重试',
       ocrTransSame: '译文与原文相同：目标语言与源语言相同，可在工具箱 › 翻译里更换',
+      retry: '重试', ocrShowSource: '查看原文', ocrShowResult: '查看译文', ocrTransTarget: '目标语言',
       close: '关闭',
       msgOcrDone: '识别完成',
       msgOcrNoText: '未识别到文字',
@@ -78,8 +76,8 @@
       secPerm: '权限与状态',
       permScreen: '屏幕录制',
       permAx: '辅助功能',
-      permScreenHint: '截图、长截图需要此权限；首次使用请按系统提示授权，若已授权仍提示未授权请重启 App。',
-      permAxHint: '仅用于长截图自动滚动；未授权时自动降级为手动滚动。',
+      permScreenHint: '截图、长截图需要此权限。首次使用请先点一次「区域截图」触发系统授权弹窗；若系统设置列表里还没有本应用，点列表下方「+」加入；已授权仍提示未授权请重启 App。',
+      permAxHint: '可选，不影响截图与长截图（长截图是手动滚动）。只在你想于其他应用里按全局 Esc 取消长截图、或使用单键被动快捷键时才需要授权。',
       permRefresh: '重新检测',
       permOpenScreen: '打开屏幕录制设置',
       permOpenAx: '打开辅助功能设置',
@@ -95,7 +93,8 @@
       msgOpenEditorFail: '打开标注编辑器失败',
       msgCancelled: '已取消截图',
       msgCaptureFail: '截图失败',
-      msgScreenAll: '已截取所有屏幕并存入历史',
+      msgScreenAll: '已截取所有屏幕共 {n} 张：第 1 张已打开标注编辑器，其余 {m} 张已存入「最近截图」',
+      msgScreenAllOne: '已截取所有屏幕（1 张），已打开标注编辑器',
       msgScreenOne: '截图完成，已打开标注编辑器',
       msgLongRunning: '已有长截图任务在进行中',
       secHistory: '最近截图',
@@ -106,7 +105,7 @@
       noThumb: '无缩略图',
       hOpen: '打开',
       hCopy: '复制',
-      hOcr: 'OCR',
+      hOcr: '提取文字',
       hDelete: '删除',
       confirmDeleteTitle: '删除截图',
       confirmDelete: '删除这条截图记录？截图库文件与缩略图会一并删除，此操作不可撤销。',
@@ -118,15 +117,17 @@
       msgDeleteFail: '删除失败',
       msgOpenFail: '打开失败',
       msgHistOpen: '已打开标注编辑器',
+      histPartial: '已截断',
       histPathLabel: '截图库'
     },
     en: {
       title: 'Screenshot & Long Capture',
-      desc: 'Select a region or capture the whole screen, then annotate in the editor. Also supports scrolling long capture, pin-on-top and OCR. Shortcuts: ⌥A screenshot · ⌥L long capture.',
+      desc: 'Select a region or capture the whole screen, then annotate in the editor. Also supports scrolling long capture, pin-on-top and OCR (Extract Text). Shortcuts: ⌥A screenshot · ⌥L long capture.',
       chipScreen: 'Screen Recording',
       chipAx: 'Accessibility',
       granted: 'Granted',
       notGranted: 'Not granted',
+      axOptional: 'Optional; not needed for capture',
       secShot: 'Screenshot',
       secShotDesc: 'Capture a region or the full screen, then opens the annotation editor',
       btnRegion: 'Capture Region Now',
@@ -134,7 +135,7 @@
       btnAllScreens: 'Capture All Screens',
       runHintShot: 'Click a button to start now; press Esc or right-click to cancel while selecting.',
       longDir: 'Scroll direction',
-      runHintLong: 'Click "Start Long Capture", then select the area to scroll on screen.',
+      runHintLong: 'Click "Start Long Capture", then select the area on screen; scroll up and down yourself, then click Done on the floating bar or press Return to save.',
       shotNote: 'Press Esc or right-click to cancel while selecting. Captures are saved to the local library and can be reopened, copied or OCRed from Recent Screenshots below. In the editor: Return or Done = copy to the clipboard and close; Save = write into the save folder below; closing the window or pressing Esc = cancel, nothing saved.',
       secSave: 'Saving',
       secSaveDesc: 'Done copies to the clipboard and closes. Save writes straight into the folder below (auto-named; duplicates get -2/-3, never overwriting).',
@@ -151,20 +152,16 @@
       saveDirChooseCancel: 'Canceled; the save folder is unchanged',
       saveDirResetDone: 'Save folder reset to default',
       secLong: 'Long Capture',
-      secLongDesc: 'Pick a direction, select an area, then auto-scroll and stitch',
+      secLongDesc: 'Pick a direction, select an area, then scroll up and down yourself (back and forth is fine) to stitch',
       modeVertical: 'Vertical',
       modeHorizontal: 'Horizontal',
-      modeAuto: 'Auto',
       btnLong: 'Start Long Capture',
       longDone: 'Finish & Stitch',
       longCancel: 'Cancel',
-      longNote: 'Auto-scrolling needs Accessibility permission. Without it the app switches to manual mode: scroll inside the selection yourself; frames are captured and stitched automatically. Click "Done" on the floating bar to save (or press Return while this app is frontmost). Esc cancels without saving.',
+      longNote: 'Scroll inside the selection yourself; you can scroll up and down as needed. Frames are captured and stitched without duplicates or gaps. Click Done on the floating bar or press Return to save; Esc cancels without saving. Scrolling is entirely under your control; no Accessibility permission is needed.',
       longFrames: 'Frames stitched',
       longModeLabel: 'Mode',
-      longManualTag: 'Manual scroll',
-      longAutoTag: 'Auto scroll',
       longMsg_selecting: 'Select the long-capture area on screen (Esc or right-click to cancel)',
-      longMsg_countdown: 'Capture is about to start…',
       longMsg_capturing: 'Capturing and stitching…',
       longMsg_finishing: 'Stitching result…',
       longMsg_done: 'Long capture finished',
@@ -183,6 +180,7 @@
       copyText: 'Copy Text',
       ocrTrans: 'Translate', ocrTransTitle: 'Translation', ocrTransBusy: 'Translating…', ocrTransFail: 'Translation failed; check your network and retry',
       ocrTransSame: 'Same as the source: target language equals the detected source; change it in Toolbox › Translate',
+      retry: 'Retry', ocrShowSource: 'Show original', ocrShowResult: 'Show translation', ocrTransTarget: 'Target language',
       close: 'Close',
       msgOcrDone: 'Recognition complete',
       msgOcrNoText: 'No text recognized',
@@ -194,8 +192,8 @@
       secPerm: 'Permissions & Status',
       permScreen: 'Screen Recording',
       permAx: 'Accessibility',
-      permScreenHint: 'Required for screenshots and long capture. Grant it when macOS prompts; if it still shows not granted after granting, restart the app.',
-      permAxHint: 'Only for auto-scrolling in long capture; falls back to manual scrolling when not granted.',
+      permScreenHint: 'Required for screenshots and long capture. On first use, take a region screenshot once to trigger the system permission prompt. If this app is not listed in System Settings, add it with “+”; if it still shows as not granted after granting, restart the app.',
+      permAxHint: 'Optional; not needed for screenshots or long capture (long capture scrolls manually). Grant it only if you want a global Esc to cancel long capture while another app is active, or if you use passive single-key hotkeys.',
       permRefresh: 'Check Again',
       permOpenScreen: 'Open Screen Recording Settings',
       permOpenAx: 'Open Accessibility Settings',
@@ -211,7 +209,8 @@
       msgOpenEditorFail: 'Failed to open the annotation editor',
       msgCancelled: 'Capture cancelled',
       msgCaptureFail: 'Capture failed',
-      msgScreenAll: 'Captured all screens and saved to the library',
+      msgScreenAll: 'Captured all screens ({n} in total): the first is open in the editor, the other {m} were saved to Recent Screenshots',
+      msgScreenAllOne: 'Captured all screens (1 image); it is open in the editor',
       msgScreenOne: 'Capture complete; annotation editor opened',
       msgLongRunning: 'A long capture is already in progress',
       secHistory: 'Recent Screenshots',
@@ -222,7 +221,7 @@
       noThumb: 'No thumbnail',
       hOpen: 'Open',
       hCopy: 'Copy',
-      hOcr: 'OCR',
+      hOcr: 'Extract Text',
       hDelete: 'Delete',
       confirmDeleteTitle: 'Delete Screenshot',
       confirmDelete: 'Delete this screenshot record? The library file and thumbnail will be removed too. This cannot be undone.',
@@ -234,6 +233,7 @@
       msgDeleteFail: 'Delete failed',
       msgOpenFail: 'Failed to open',
       msgHistOpen: 'Annotation editor opened',
+      histPartial: 'Truncated',
       histPathLabel: 'Library'
     }
   };
@@ -285,7 +285,6 @@
     '        <div class="cap-seg" id="capLongMode" role="group">',
     '          <button type="button" class="cap-seg-btn active" data-mode="vertical" data-t="modeVertical">竖向</button>',
     '          <button type="button" class="cap-seg-btn" data-mode="horizontal" data-t="modeHorizontal">横向</button>',
-    '          <button type="button" class="cap-seg-btn" data-mode="auto" data-t="modeAuto">自动</button>',
     '        </div>',
     '        <button type="button" class="cap-big primary" id="capLongBtn">' + ICONS.long + '<span data-t="btnLong">开始长截图</span></button>',
     '      </div>',
@@ -317,9 +316,15 @@
     '          <button type="button" class="cap-btn small" id="capOcrTransBtn" data-t="ocrTrans">翻译</button>',
     '          <button type="button" class="cap-btn small ghost" id="capOcrCloseBtn" data-t="close">关闭</button>',
     '        </div>',
+    '        <div class="cap-ocrerror" id="capOcrError" role="alert" hidden>',
+    '          <span id="capOcrErrorText"></span>',
+    '          <button type="button" class="cap-btn small" id="capOcrRetry" hidden data-t="retry">重试</button>',
+    '        </div>',
     '        <textarea class="cap-ocrtext" id="capOcrText" readonly spellcheck="false" aria-label="识别结果"></textarea>',
     '        <div class="cap-occtrans" id="capOcrTrans" hidden>',
     '          <div class="cap-ocrhead"><span class="cap-ocrtitle" data-t="ocrTransTitle">译文</span><span class="cap-ocrmeta" id="capOcrTransMeta"></span><span style="flex:1"></span>',
+    '            <select class="cap-ocrlang" id="capOcrTransLang" aria-label="目标语言"></select>',
+    '            <button type="button" class="cap-btn small" id="capOcrToggle">查看原文</button>',
     '            <button type="button" class="cap-btn small" id="capOcrTransCopyBtn" data-t="copyText">复制文字</button></div>',
     '          <textarea class="cap-ocrtext" id="capOcrTransText" readonly spellcheck="false" aria-label="译文"></textarea>',
     '        </div>',
@@ -352,10 +357,9 @@
     '      <div class="cap-perm-sys" id="capPermSys"></div>',
     '    </div>',
     '    <div class="cap-perm-actions">',
-    '      <button type="button" class="cap-btn primary" id="capPermReqBtn" data-t="permRequestScreen">申请屏幕录制权限</button>',
+    '      <button type="button" class="cap-btn primary" id="capPermMainBtn" hidden></button>',
     '      <button type="button" class="cap-btn" id="capPermRefreshBtn" data-t="permRefresh">重新检测</button>',
-    '      <button type="button" class="cap-btn" id="capPermScreenBtn" data-t="permOpenScreen">打开屏幕录制设置</button>',
-    '      <button type="button" class="cap-btn" id="capPermAxBtn" data-t="permOpenAx">打开辅助功能设置</button>',
+    '      <button type="button" class="cap-btn" id="capPermAxBtn" data-t="permOpenAx" hidden>打开辅助功能设置</button>',
     '    </div>',
     '  </section>',
     '  <section class="cap-card cap-history">',
@@ -385,6 +389,10 @@
     captureBusy: false,
     ocrBusy: false,
     ocr: null,
+    ocrKind: '',
+    ocrNoticeKind: '',
+    ocrShowSource: false,
+    ocrTransLang: '',
     longMode: 'vertical',
     longState: 'idle',
     longMessage: '',
@@ -473,15 +481,37 @@
 
   /* ---------- 语言 ---------- */
 
+  // H-17：说明里的快捷键从 hotkeys.get 取当前键位，不写死（改键后重进页面/刷新即变）
+  var hotkeyLabels = {};
+  function loadHotkeys() {
+    try {
+      if (!S.api || typeof S.api.call !== 'function') return;
+      S.api.call('hotkeys.get', {}).then(function (r) {
+        if (r && r.ok !== false && Array.isArray(r.items)) {
+          r.items.forEach(function (it) { if (it && it.id && it.label) hotkeyLabels[it.id] = it.label; });
+          applyLang();
+        }
+      }).catch(function () {});
+    } catch (e) {}
+  }
   function applyLang() {
     var root = S.root;
     if (!root) return;
     var nodes = root.querySelectorAll('[data-t]');
     for (var i = 0; i < nodes.length; i++) nodes[i].textContent = t(nodes[i].getAttribute('data-t'));
+    var descEl = root.querySelector('.cap-desc');
+    if (descEl) {
+      var dt = descEl.textContent || '';
+      var ka = hotkeyLabels['capture.region'] || '⌥A', kl = hotkeyLabels['capture.long'] || '⌥L';
+      descEl.textContent = dt.replace('⌥A', ka).replace('⌥L', kl);
+    }
     var empty = S.els.histEmpty;
     if (empty) empty.textContent = t('histEmpty');
     if (S.els.ocrText) S.els.ocrText.setAttribute('aria-label', t('ocrTitle'));
     if (S.els.ocrTransText) S.els.ocrTransText.setAttribute('aria-label', t('ocrTransTitle'));
+    if (S.els.ocrTransLang) S.els.ocrTransLang.setAttribute('aria-label', t('ocrTransTarget'));
+    if (S.els.ocrRetry) S.els.ocrRetry.textContent = t('retry');
+    if (S.els.ocrToggle && S.ocrTrans) S.els.ocrToggle.textContent = S.ocrShowSource ? t('ocrShowResult') : t('ocrShowSource');
     renderStatus();
     renderHistory();
     renderLongBar();
@@ -501,24 +531,40 @@
     var axOk = !!st.accessibility;
     e.chipScreen.textContent = t('chipScreen') + sep() + (screenOk ? granted : denied);
     e.chipScreen.className = 'cap-chip ' + (screenOk ? 'ok' : 'warn');
-    e.chipAx.textContent = t('chipAx') + sep() + (axOk ? granted : denied);
-    e.chipAx.className = 'cap-chip ' + (axOk ? 'ok' : 'warn');
+    // P2-04：辅助功能是可选项（长截图已纯手动滚动，不再需要它）。只有屏幕录制已授权时，页首才把未授权的
+    // 辅助功能显示成「可选，不影响截图」；屏幕录制也没授权时保持「未授权」不改变原有提示。
+    var axLabel = axOk ? granted : (screenOk ? t('axOptional') : denied);
+    e.chipAx.textContent = t('chipAx') + sep() + axLabel;
+    e.chipAx.className = 'cap-chip ' + (axOk ? 'ok' : (screenOk ? 'opt' : 'warn'));
     e.permScreen.textContent = screenOk ? granted : denied;
     e.permScreen.className = 'cap-pill ' + (screenOk ? 'ok' : 'warn');
     e.permAx.textContent = axOk ? granted : denied;
     e.permAx.className = 'cap-pill ' + (axOk ? 'ok' : 'warn');
-    // 缺权限时在页首直接给一个按钮，一点就进系统设置对应面板（不用滚到页面底部找权限卡）
+    // 缺屏幕录制权限时在页首直接给一个按钮，一点就进系统设置对应面板（不用滚到页面底部找权限卡）。
+    // P2-04：只缺辅助功能不再给「去系统设置授权」按钮（可选，不影响截图/长截图）。
     if (e.permBtn) {
-      var needKind = !screenOk ? 'screen' : (!axOk ? 'accessibility' : '');
+      var needKind = !screenOk ? 'screen' : '';
       e.permBtn.hidden = !needKind;
       if (needKind) {
         e.permBtn.setAttribute('data-kind', needKind);
         e.permBtn.textContent = t(needKind === 'screen' ? 'permGoScreen' : 'permGoAx');
       }
     }
-    // 两个权限都就绪时，权限卡收起来（状态在页头小徽标里）；缺权限才展示整卡
+    // 权限卡按钮收敛（P0-4）：主按钮只在缺屏幕录制时出现（P2-04：只缺可选辅助功能时不显示阻塞入口），
+    // 次按钮固定「重新检测」；两个都缺时保留「打开辅助功能设置」作次要入口，否则隐藏。
+    if (e.permMainBtn) {
+      var mainKind = !screenOk ? 'screen' : '';
+      e.permMainBtn.hidden = !mainKind;
+      if (mainKind) {
+        e.permMainBtn.setAttribute('data-kind', mainKind);
+        e.permMainBtn.textContent = t(mainKind === 'screen' ? 'permOpenScreen' : 'permOpenAx');
+      }
+    }
+    if (e.permAxBtn) e.permAxBtn.hidden = !(!screenOk && !axOk);
+    // P2-04：只有屏幕录制未授权才展示阻塞式权限卡；屏幕录制已授权（即使辅助功能未授权）就把整卡收起来，
+    // 页首徽标仍给出「辅助功能：可选，不影响截图」的可选提示。
     var cr = S.root && S.root.querySelector ? S.root.querySelector('.cap-root') : null;
-    if (cr) cr.classList.toggle('cap-perm-ok', screenOk && axOk);
+    if (cr) cr.classList.toggle('cap-perm-ok', screenOk);
     var sys = st.platform || '';
     if (S.dataDir) sys += (sys ? '  ·  ' : '') + t('msgViewDir') + sep() + S.dataDir;
     e.permSys.textContent = sys;
@@ -550,6 +596,18 @@
     } catch (e) {
       toast(errMsg(e, t('msgCaptureFail')), true);
     }
+  }
+
+  var S_permTimer = 0;
+  function schedulePermRecheck() {
+    if (!S.root || !document.body.contains(S.root)) return;
+    if (S_permTimer) clearTimeout(S_permTimer);
+    S_permTimer = setTimeout(function () {
+      S_permTimer = 0;
+      if (!S.root || !document.body.contains(S.root)) return;
+      refreshStatus();
+      refreshLongOnce();
+    }, 250);
   }
 
   async function doPermRefresh() {
@@ -620,6 +678,17 @@
     if (S.captureBusy) return;
     setCaptureBusy(true);
     setStatus(t('msgCapturing'), false);
+    // P1-09：先记下「本次触发前」的整屏结果序号（原生 capture.status.lastScreenShot.seq），
+    // 之后再轮询拿到更大的 seq，才提示「共 N 张」，避免把上一次的结果当成本次。
+    var beforeSeq = 0;
+    try {
+      var st0 = await call('capture.status', {});
+      if (st0 && st0.ok !== false) {
+        S.status = st0;
+        var ls0 = st0.lastScreenShot || {};
+        beforeSeq = Number(ls0.seq) || 0;
+      }
+    } catch (e0) { /* 读不到基线时按 0 处理，下面仍以 seq 递增判断本次结果 */ }
     try {
       var res = await call('capture.quick', { mode: scope === 'all' ? 'screenAll' : 'screen' });
       setStatus('', false);
@@ -630,6 +699,7 @@
         if (res.code === 'permission') refreshStatus();
       } else {
         afterNativeShot();
+        waitForScreenNotice(scope, beforeSeq);
       }
     } catch (e) {
       var m2 = errMsg(e, t('msgCaptureFail'));
@@ -639,10 +709,45 @@
     setCaptureBusy(false);
   }
 
+  // P1-09：所有屏幕截图时，原生在隐藏窗口完成截屏并把张数写进 capture.status.lastScreenShot（seq 递增）。
+  // 轮询到本次结果（seq > 触发前基线）后提示：共 N 张、已打开第 1 张、其余已存入「最近截图」；
+  // 单屏/当前屏只提示「已打开标注编辑器」，不显示「所有屏幕」文案。
+  function waitForScreenNotice(scope, beforeSeq) {
+    var isAll = scope === 'all';
+    var tries = 0;
+    function tick() {
+      tries += 1;
+      call('capture.status', {}).then(function (st) {
+        if (!st || st.ok === false) { if (tries < 30) setTimeout(tick, 250); return; }
+        S.status = st;
+        if (st.dataDir) S.dataDir = st.dataDir;
+        var info = st.lastScreenShot || {};
+        var seq = Number(info.seq) || 0;
+        if (seq > beforeSeq) {
+          renderStatus();
+          var n = Number(info.count) || 1;
+          var mine = String(info.scope || '') === (isAll ? 'all' : 'current');
+          if (mine) {
+            if (isAll) {
+              toast(n > 1
+                ? t('msgScreenAll').replace('{n}', String(n)).replace('{m}', String(n - 1))
+                : t('msgScreenAllOne'), false);
+            } else {
+              toast(t('msgScreenOne'), false);
+            }
+          }
+          return;
+        }
+        if (tries < 30) setTimeout(tick, 250);
+      }).catch(function () { if (tries < 30) setTimeout(tick, 250); });
+    }
+    setTimeout(tick, 200);
+  }
+
   /* ---------- 长截图 ---------- */
 
   function isLongActive() {
-    return ['selecting', 'countdown', 'capturing', 'finishing'].indexOf(S.longState) >= 0;
+    return ['selecting', 'capturing', 'finishing'].indexOf(S.longState) >= 0;
   }
 
   function stopLongPolling() {
@@ -669,7 +774,7 @@
     } catch (e) { /* 轮询失败忽略，下次重试 */ }
   }
 
-  function applyLongStatus(st) {
+  function applyLongStatus(st, fromRefresh) {
     if (!st || st.ok === false) return;
     var state = st.state || st.status || 'idle';
     if (S.longHideTimer) { clearTimeout(S.longHideTimer); S.longHideTimer = null; }
@@ -677,7 +782,7 @@
     S.longFrames = Number(st.frames) || 0;
     S.longMessage = st.message || '';
     S.longManual = !!st.manual;
-    if (st.mode === 'vertical' || st.mode === 'horizontal' || st.mode === 'auto') S.longMode = st.mode;
+    if (st.mode === 'vertical' || st.mode === 'horizontal') S.longMode = st.mode; else if (st.mode === 'auto') S.longMode = 'vertical';
     if (state === 'idle') {
       stopLongPolling();
       renderLongBar();
@@ -701,6 +806,17 @@
         } else {
           toast(st.message || t('longCancelToast'), false);
         }
+      }
+      // V6：重新进入工具页时（fromRefresh）完成/失败/已取消状态只提示一次，不再恢复旧完成条；
+      // 正在轮询时保留原来的 6 秒自动隐藏行为。
+      if (fromRefresh) {
+        if (S.longHideTimer) { clearTimeout(S.longHideTimer); S.longHideTimer = null; }
+        S.longState = 'idle';
+        S.longMessage = '';
+        S.longFrames = 0;
+        renderLongBar();
+        setCaptureBusy(S.captureBusy);
+        return;
       }
       var finState = state;
       S.longHideTimer = setTimeout(function () {
@@ -727,11 +843,11 @@
     e.longBar.className = 'cap-longbar' + (state === 'failed' ? ' bad' : (state === 'done' ? ' ok' : ''));
     var msg = S.longMessage || t('longMsg_' + state) || state;
     e.longMsg.textContent = msg;
-    var modeKey = { vertical: 'modeVertical', horizontal: 'modeHorizontal', auto: 'modeAuto' }[S.longMode] || 'modeAuto';
-    var parts = [t('longFrames') + ' ' + S.longFrames, t('longModeLabel') + ' ' + t(modeKey), S.longManual ? t('longManualTag') : t('longAutoTag')];
+    var modeKey = { vertical: 'modeVertical', horizontal: 'modeHorizontal' }[S.longMode] || 'modeVertical';
+    var parts = [t('longFrames') + ' ' + S.longFrames, t('longModeLabel') + ' ' + t(modeKey)];
     e.longMeta.textContent = parts.join('  ·  ');
     e.longDoneBtn.hidden = state !== 'capturing';
-    e.longCancelBtn.hidden = !(state === 'selecting' || state === 'countdown' || state === 'capturing');
+    e.longCancelBtn.hidden = !(state === 'selecting' || state === 'capturing');
     if (e.longBtn) e.longBtn.disabled = S.captureBusy || isLongActive();
     var segBtns = e.longMode ? e.longMode.querySelectorAll('.cap-seg-btn') : [];
     for (var i = 0; i < segBtns.length; i++) {
@@ -794,7 +910,7 @@
     try {
       var st = await call('capture.longStatus', {});
       if (st && st.ok !== false) {
-        applyLongStatus(st);
+        applyLongStatus(st, true);
         if (isLongActive()) startLongPolling();
       }
     } catch (e) { /* ignore */ }
@@ -802,27 +918,91 @@
 
   /* ---------- OCR ---------- */
 
+  var OCR_TRANS_LANGS = [
+    ['zh-CN', '简体中文', 'Simplified Chinese'], ['zh-TW', '繁體中文', 'Traditional Chinese'],
+    ['en', '英语', 'English'], ['ja', '日语', 'Japanese'], ['ko', '韩语', 'Korean'],
+    ['fr', '法语', 'French'], ['de', '德语', 'German'], ['es', '西班牙语', 'Spanish'],
+    ['ru', '俄语', 'Russian'], ['pt', '葡萄牙语', 'Portuguese'], ['it', '意大利语', 'Italian'],
+    ['ar', '阿拉伯语', 'Arabic'], ['th', '泰语', 'Thai'], ['vi', '越南语', 'Vietnamese']
+  ];
+
+  function ensureOcrLangOptions() {
+    var sel = S.els.ocrTransLang;
+    if (!sel || sel.options.length) return;
+    OCR_TRANS_LANGS.forEach(function (x) {
+      var o = document.createElement('option');
+      o.value = x[0]; o.textContent = S.lang === 'en' ? x[2] : x[1];
+      sel.appendChild(o);
+    });
+  }
+
+  function clearOcrError() {
+    var e = S.els;
+    if (e.ocrError) { e.ocrError.hidden = true; e.ocrError.classList.remove('is-empty'); }
+    if (e.ocrErrorText) e.ocrErrorText.textContent = '';
+    if (e.ocrRetry) e.ocrRetry.hidden = true;
+    S.ocrNoticeKind = '';
+  }
+
+  // 空结果/失败/翻译失败都留在卡内（#capOcrRes），不只靠 toast；配套「重试 / Retry」
+  function showOcrNotice(kind, msg) {
+    var e = S.els;
+    if (!e.ocrError) return;
+    S.ocrNoticeKind = kind;
+    if (e.ocrErrorText) e.ocrErrorText.textContent = msg || '';
+    e.ocrError.hidden = false;
+    e.ocrError.classList.toggle('is-empty', kind === 'empty');
+    if (e.ocrRetry) { e.ocrRetry.hidden = false; e.ocrRetry.textContent = t('retry'); }
+  }
+
+  function applyOcrToggle() {
+    var e = S.els;
+    if (!e.ocrTrans || !e.ocrTransText || !S.ocrTrans) return;
+    var showSource = !!S.ocrShowSource;
+    e.ocrTrans.hidden = false;
+    e.ocrTransText.hidden = showSource;
+    e.ocrText.hidden = !showSource;
+    if (e.ocrToggle) {
+      e.ocrToggle.hidden = false;
+      e.ocrToggle.textContent = showSource ? t('ocrShowResult') : t('ocrShowSource');
+      e.ocrToggle.setAttribute('aria-pressed', showSource ? 'true' : 'false');
+    }
+  }
+
   function renderOcr() {
     var e = S.els;
     if (!e.ocrRes) return;
-    if (!S.ocr) { e.ocrRes.hidden = true; return; }
+    if (!S.ocr) { e.ocrRes.hidden = true; clearOcrError(); return; }
     var r = S.ocr;
     e.ocrRes.hidden = false;
+    ensureOcrLangOptions();
     e.ocrText.value = r.text || '';
+    e.ocrText.hidden = false;
     var pct = Math.round((Number(r.confidence) || 0) * 100);
     var count = Number(r.lineCount) || (r.lines ? r.lines.length : 0);
     e.ocrMeta.textContent = count + (S.lang === 'en' ? ' lines · avg confidence ' : ' 行 · 平均置信度 ') + pct + '%';
     e.ocrCopyBtn.disabled = !r.text;
     if (e.ocrTrans) e.ocrTrans.hidden = true;
     if (e.ocrTransBtn) e.ocrTransBtn.disabled = !r.text;
+    if (e.ocrToggle) e.ocrToggle.hidden = true;
     S.ocrTrans = null;
+    S.ocrShowSource = false;
+  }
+
+  function showOcrFailed(kind, msg) {
+    // 失败/空：结果区照样打开，卡内显示原因或空态 + 重试（编辑器面板同样行为）
+    S.ocr = { ok: true, text: '', lineCount: 0, confidence: 0 };
+    renderOcr();
+    showOcrNotice(kind, msg);
   }
 
   function handleOcrResult(res) {
+    clearOcrError();
     if (res && res.ok) {
       S.ocr = res;
       renderOcr();
       if (!res.text) {
+        showOcrNotice('empty', t('msgOcrNoText'));
         setStatus(t('msgOcrNoText'), true);
         toast(t('msgOcrNoText'), true);
       } else {
@@ -833,38 +1013,46 @@
       setStatus(t('msgOcrCancelled'), false);
     } else {
       var m = errMsg(res, t('msgOcrFail'));
+      showOcrFailed('ocr', m);
       setStatus(m, true);
       toast(m, true);
     }
   }
 
+  function handleOcrFailure(e) {
+    var m = errMsg(e, t('msgOcrFail'));
+    showOcrFailed('ocr', m);
+    setStatus(m, true);
+    toast(m, true);
+  }
+
+  function retryOcr() {
+    if (S.ocrBusy) return;
+    if (S.ocrNoticeKind === 'translate' && S.ocr && S.ocr.text) { doOcrTrans(); return; }
+    if (S.ocrKind === 'clip') doOcrClipboard(); else doOcrPick();
+  }
+
   async function doOcrPick() {
     if (S.ocrBusy) return;
+    S.ocrKind = 'pick';
     setOcrBusy(true);
     setStatus(t('msgOcrRunning'), false);
     try {
       var res = await call('capture.ocrPick', {});
       handleOcrResult(res);
-    } catch (e) {
-      var m = errMsg(e, t('msgOcrFail'));
-      setStatus(m, true);
-      toast(m, true);
-    }
+    } catch (e) { handleOcrFailure(e); }
     setOcrBusy(false);
   }
 
   async function doOcrClipboard() {
     if (S.ocrBusy) return;
+    S.ocrKind = 'clip';
     setOcrBusy(true);
     setStatus(t('msgOcrRunning'), false);
     try {
       var res = await call('capture.ocrClipboard', {});
       handleOcrResult(res);
-    } catch (e) {
-      var m = errMsg(e, t('msgOcrFail'));
-      setStatus(m, true);
-      toast(m, true);
-    }
+    } catch (e) { handleOcrFailure(e); }
     setOcrBusy(false);
   }
 
@@ -882,21 +1070,36 @@
   async function doOcrTrans() {
     if (!S.ocr || !S.ocr.text || S.ocrTransBusy) return;
     S.ocrTransBusy = true;
+    clearOcrError();
     var btn = S.els.ocrTransBtn;
     if (btn) { btn.disabled = true; btn.textContent = t('ocrTransBusy'); }
+    var req = { text: S.ocr.text, from: 'auto' };
+    if (S.ocrTransLang) req.to = S.ocrTransLang;
     try {
-      var tr = await call('capture.translate', { text: S.ocr.text, from: 'auto' });
+      var tr = await call('capture.translate', req);
       if (tr && tr.ok) {
         S.ocrTrans = tr;
-        if (S.els.ocrTrans) S.els.ocrTrans.hidden = false;
+        if (tr.to) {
+          S.ocrTransLang = tr.to;
+          ensureOcrLangOptions();
+          if (S.els.ocrTransLang) S.els.ocrTransLang.value = tr.to;
+        }
         if (S.els.ocrTransText) S.els.ocrTransText.value = tr.text || '';
         var sameText = String(tr.text || '').replace(/\s+/g, '').toLowerCase() === String(S.ocr.text || '').replace(/\s+/g, '').toLowerCase();
         if (S.els.ocrTransMeta) S.els.ocrTransMeta.textContent = sameText ? t('ocrTransSame') : ((tr.from ? tr.from : '') + (tr.to ? (' → ' + tr.to) : ''));
         if (S.els.ocrTransCopyBtn) S.els.ocrTransCopyBtn.disabled = !tr.text;
+        S.ocrShowSource = false;
+        applyOcrToggle();
       } else {
-        toast((tr && tr.msg) || t('ocrTransFail'), true);
+        var tm = (tr && tr.msg) || t('ocrTransFail');
+        showOcrNotice('translate', tm);
+        toast(tm, true);
       }
-    } catch (e) { toast(errMsg(e, t('ocrTransFail')), true); }
+    } catch (e) {
+      var tm2 = errMsg(e, t('ocrTransFail'));
+      showOcrNotice('translate', tm2);
+      toast(tm2, true);
+    }
     S.ocrTransBusy = false;
     if (btn) { btn.disabled = !(S.ocr && S.ocr.text); btn.textContent = t('ocrTrans'); }
   }
@@ -959,7 +1162,15 @@
       name.title = it.name || '';
       var meta = document.createElement('div');
       meta.className = 'cap-hmeta';
+      // P2-03：长截图到长度/帧数上限等被截断时，原生在历史项写 "partial": true；这里追加醒目的「已截断」标记。
+      // 旧数据/普通截图没有该字段，按完整截图显示（兼容）。
       meta.textContent = fmtTime(it.createdAt) + '  ·  ' + (it.width || 0) + '×' + (it.height || 0) + '  ·  ' + fmtSize(it.bytes);
+      if (it.partial) {
+        var htag = document.createElement('span');
+        htag.className = 'cap-htag';
+        htag.textContent = '  ·  ' + t('histPartial');
+        meta.appendChild(htag);
+      }
       var btns = document.createElement('div');
       btns.className = 'cap-hbtns';
       btns.appendChild(makeHBtn('open', t('hOpen'), 'primary', id));
@@ -1113,12 +1324,16 @@
     e.ocrTransText = $('capOcrTransText');
     e.ocrTransCopyBtn = $('capOcrTransCopyBtn');
     e.ocrCloseBtn = $('capOcrCloseBtn');
+    e.ocrError = $('capOcrError');
+    e.ocrErrorText = $('capOcrErrorText');
+    e.ocrRetry = $('capOcrRetry');
+    e.ocrTransLang = $('capOcrTransLang');
+    e.ocrToggle = $('capOcrToggle');
     e.permScreen = $('capPermScreen');
     e.permAx = $('capPermAx');
     e.permSys = $('capPermSys');
-    e.permReqBtn = $('capPermReqBtn');
+    e.permMainBtn = $('capPermMainBtn');
     e.permRefreshBtn = $('capPermRefreshBtn');
-    e.permScreenBtn = $('capPermScreenBtn');
     e.permAxBtn = $('capPermAxBtn');
     e.histCount = $('capHistCount');
     e.histPath = $('capHistPath');
@@ -1144,7 +1359,7 @@
       var b = ev.target && ev.target.closest ? ev.target.closest('.cap-seg-btn') : null;
       if (!b || b.disabled) return;
       var mode = b.getAttribute('data-mode');
-      if (mode !== 'vertical' && mode !== 'horizontal' && mode !== 'auto') return;
+      if (mode !== 'vertical' && mode !== 'horizontal') return;
       S.longMode = mode;
       renderLongBar();
       updateModeSeg();
@@ -1155,11 +1370,25 @@
     if (e.permBtn) e.permBtn.addEventListener('click', function () { doOpenSettings(e.permBtn.getAttribute('data-kind') || 'screen'); });
     if (e.ocrTransBtn) e.ocrTransBtn.addEventListener('click', doOcrTrans);
     if (e.ocrTransCopyBtn) e.ocrTransCopyBtn.addEventListener('click', doOcrTransCopy);
-    e.ocrCloseBtn.addEventListener('click', function () { S.ocr = null; renderOcr(); });
-    e.permReqBtn.addEventListener('click', doPermRequest);
-    e.permRefreshBtn.addEventListener('click', doPermRefresh);
-    e.permScreenBtn.addEventListener('click', function () { doOpenSettings('screen'); });
-    e.permAxBtn.addEventListener('click', function () { doOpenSettings('accessibility'); });
+    if (e.ocrRetry) e.ocrRetry.addEventListener('click', retryOcr);
+    if (e.ocrToggle) e.ocrToggle.addEventListener('click', function () {
+      if (!S.ocrTrans) return;
+      S.ocrShowSource = !S.ocrShowSource;
+      applyOcrToggle();
+    });
+    if (e.ocrTransLang) e.ocrTransLang.addEventListener('change', function () {
+      if (!S.ocr || !S.ocr.text || S.ocrBusy || S.ocrTransBusy) return;
+      S.ocrTransLang = e.ocrTransLang.value;
+      doOcrTrans();  // H-16：选目标语言只重译，不重跑 OCR
+    });
+    e.ocrCloseBtn.addEventListener('click', function () { S.ocr = null; S.ocrShowSource = false; renderOcr(); });
+    if (e.permMainBtn) e.permMainBtn.addEventListener('click', function () { doOpenSettings(e.permMainBtn.getAttribute('data-kind') || 'screen'); });
+    if (e.permRefreshBtn) e.permRefreshBtn.addEventListener('click', doPermRefresh);
+    if (e.permAxBtn) e.permAxBtn.addEventListener('click', function () { doOpenSettings('accessibility'); });
+    // 应用回前台 / 窗口重新获得焦点 / 页面重新可见：自动复检权限与状态（授权后切回 ≤2s 内刷新）
+    window.addEventListener('focus', schedulePermRecheck);
+    window.addEventListener('tb-app-active', schedulePermRecheck);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) schedulePermRecheck(); });
     if (e.saveDirPickBtn) e.saveDirPickBtn.addEventListener('click', function () {
       e.saveDirPickBtn.disabled = true;
       call('capture.chooseSaveDir', {}).then(function (r) {
@@ -1261,6 +1490,7 @@
     renderLongBar();
     await Promise.all([refreshStatus(), refreshHistory(), loadPrefs()]);
     await refreshLongOnce();
+    loadHotkeys();
   }
 
   function onShow() {

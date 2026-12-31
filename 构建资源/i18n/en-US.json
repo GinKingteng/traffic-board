@@ -323,7 +323,7 @@
     "py.services.stopped": "Temporarily stopped {0} third-party background service(s){1}; restored automatically when you open the app",
     "py.services.unknown": "Unknown service switch action",
     "py.services.willStop": "Will temporarily stop {0} third-party background service(s){1} (restored automatically when you open the app)",
-    "py.share.badPin": "Wrong passcode. Please scan again",
+    "py.share.badPin": "Wrong passcode. Check the passcode on the host computer and try again.",
     "py.share.emptyList": "The shared list is already empty",
     "py.share.fileMissing": "File not found",
     "py.share.fileRemoved": "This file was removed from the shared list",
@@ -857,7 +857,29 @@
     "set.capture.ask.desc": "Off (default): Save writes straight into the folder above with no dialog.",
     "set.capture.done.title": "Also save a file when Done",
     "set.capture.done.desc": "Off (default): Done only copies to the clipboard and closes the editor; on: Done also saves a PNG into the folder above.",
-    "set.capture.saveFail": "Could not save settings"
+    "set.capture.saveFail": "Could not save settings",
+    "set.menubar.launcherIcon": "Launcher icon",
+    "set.menubar.launcherDesc": "Show the Launcher icon in the menu bar; click to open or close the Launcher.",
+    "set.menubar.hubPrefix": "Quick Panel: ",
+    "set.menubar.hubSuffix": " (Calendar · Clipboard · Translate)",
+    "set.menubar.recover": "If all five icons are hidden, the Launcher and Quick Panel shortcuts still work; reopening the app restores them.",
+    "share.timedOut": "Timed out starting. Turn it off and try again.",
+    "share.readFailRetry": "Failed to read status; retrying automatically…",
+    "share.startTimeout": "Timed out starting. Turn it off and try again.",
+    "status.ax.traffic": "Traffic total and recording status",
+    "set.menubar.allHidden": "All menu bar icons are hidden. Use the shortcuts (Launcher, Quick Panel) or reopen the app to restore them.",
+    "kRefreshBusy": "Refreshing…",
+    "share.copyPin": "Copy address + passcode",
+    "share.pinLabel": "Passcode: ",
+    "share.portLabel": " · port ",
+    "share.copyPinHead": "Liuguang · File Transfer",
+    "share.copyPinAddr": "Address: ",
+    "share.copyPinPass": "Passcode: ",
+    "share.copyPinLink": "Link (with passcode): ",
+    "share.copyPinHint": "Open the address above in another computer's browser and enter the passcode to upload/download files.",
+    "share.copyPinOk": "Address and passcode copied",
+    "share.copyPinFail": "Copy failed; copy manually",
+    "share.copyFileBtn": "\">Copy</button>"
   },
   "swift": {
     "about.appName": "Liuguang Shizhang",
@@ -929,7 +951,11 @@
     "update.noVersion": "The website manifest is missing a version number",
     "window.title": "Liuguang Shizhang",
     "share.starting": "Starting file transfer…",
-    "share.startTimeout": "File transfer did not start in time. Try again; if it keeps failing, check whether ports 8765–8776 are in use by another app.",
-    "share.warnNoLan": "Not connected to a LAN / Wi‑Fi (or no LAN address is available), so your phone cannot connect. Connect to Wi‑Fi, then click Restart."
+    "share.startTimeout": "Timed out starting. Turn it off and try again.",
+    "share.warnNoLan": "Not connected to a LAN / Wi‑Fi (or no LAN address is available), so your phone cannot connect. Connect to Wi‑Fi, then click Restart.",
+    "status.ax.traffic": "Traffic total and recording status",
+    "share.copyFileOk": "Copied. Press ⌘V in Finder to paste a copy",
+    "share.copyFileFail": "Copy failed",
+    "share.copyFileMissing": "The file is missing or was moved"
   }
 }

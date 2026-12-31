@@ -27,7 +27,11 @@ final class HotkeyCenter {
         Def(id: "capture.long", zh: "长截图", en: "Long capture", keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(optionKey)),
         Def(id: "recorder", zh: "录屏", en: "Record", keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey)),
         Def(id: "launcher", zh: "启动台", en: "Launcher", keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)),
-        Def(id: "quickpanel", zh: "快捷面板", en: "Quick panel", keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey))
+        Def(id: "quickpanel", zh: "快捷面板", en: "Quick panel", keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey)),
+        // 显示/隐藏全部钉图：默认 ⌥⇧P。隐藏全部后钉图都 orderOut、无处右键，必须有一条
+        // 全局可达的恢复路径；注册在统一管理里也就跟着有冲突重试、改键与状态显示。
+        Def(id: "capture.pins", zh: "显示/隐藏全部钉图", en: "Show/Hide All Pins",
+            keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | shiftKey))
     ]
 
     private var current: [String: Binding] = [:]
@@ -65,6 +69,12 @@ final class HotkeyCenter {
         if (b.modifiers & strong) != 0 { return false }
         if HotkeyCenter.functionKeyCodes.contains(b.keyCode) { return false }
         return true
+    }
+
+    /// 纯功能键绑定（F1–F20 且未加 ⌘/⌥/⌃）：不受文本输入焦点抑制，随时触发。
+    private func isPureFunctionKey(_ b: Binding) -> Bool {
+        let strong = UInt32(cmdKey | optionKey | controlKey)
+        return (b.modifiers & strong) == 0 && HotkeyCenter.functionKeyCodes.contains(b.keyCode)
     }
 
     private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
@@ -126,12 +136,9 @@ final class HotkeyCenter {
                     EventParamType(typeEventHotKeyID), nil,
                     MemoryLayout<EventHotKeyID>.size, nil, &hkID)
                 if err == noErr, let key = mgr.eventMap[hkID.id], let h = mgr.handlers[key] {
-                    DispatchQueue.main.async {
-                        // 正在输入文字时不要吞掉 ⌥A/L/R/Space/F：既不截图/录屏，也不突然弹启动台。
-                        // 先看网页上报的焦点（覆盖主窗口内输入框），再查系统焦点（覆盖其他应用）。
-                        if mgr.webTextInputFocused || mgr.systemTextInputFocused() { return }
-                        h()
-                    }
+                    // 用户 2026-12-31：快捷键要像浮引一样「任意桌面、任意位置都能触发」——
+                    // Carbon 全局热键不再看输入焦点/前台应用/Space，按下即执行。
+                    DispatchQueue.main.async { h() }
                 }
                 return noErr
             }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handlerRef)
@@ -258,6 +265,30 @@ final class HotkeyCenter {
         ensureLoaded()
         handlers[id] = handler
         if refs[id] == nil && !failed.contains(id) { _ = registerOne(id) }
+    }
+
+    // MARK: 应用内自检钩子（仅 LIUGUANG_SELFTEST 使用；不经过系统键盘事件）
+
+    /// 该绑定当前是否真的注册成功（Carbon ref / 被动监听器存在）。
+    func selfTestIsActive(id: String) -> Bool {
+        ensureLoaded()
+        return refs[id] != nil || localMonitors[id] != nil
+    }
+
+    /// 当前生效的按键组合（keyCode, modifiers）。
+    func selfTestBinding(id: String) -> (keyCode: UInt32, modifiers: UInt32)? {
+        ensureLoaded()
+        guard let b = current[id] else { return nil }
+        return (b.keyCode, b.modifiers)
+    }
+
+    /// 模拟按下该绑定：调用与全局热键相同的 handler（验证模块接线与状态切换）。
+    @discardableResult
+    func selfTestFire(id: String) -> Bool {
+        ensureLoaded()
+        guard let h = handlers[id] else { return false }
+        h()
+        return true
     }
 
     // MARK: 给界面用
@@ -500,11 +531,14 @@ final class HotkeyCenter {
                 "globalMonitor": globalMonitors[id] != nil,
                 "paused": paused]
     }
-    /// 与监听器相同的触发判定（不含事件键码匹配）：用于验证输入焦点时不触发。
+    /// 与监听器相同的触发判定（不含事件键码匹配）。
+    /// Carbon 热键（含 ⌘/⌥/⌃ 或纯功能键）不受输入焦点影响：任意应用、任意桌面都可触发；
+    /// 被动监听的无修饰单键仍在输入框聚焦时不触发（防吞字）。
     func selfTestWouldTrigger(id: String) -> Bool {
         ensureLoaded()
-        guard !paused, current[id] != nil, handlers[id] != nil else { return false }
-        return !(webTextInputFocused || systemTextInputFocused())
+        guard !paused, let b = current[id], handlers[id] != nil else { return false }
+        if isPassiveBinding(b) { return !(webTextInputFocused || systemTextInputFocused()) }
+        return true
     }
     var selfTestTextFocusSources: [String] { return Array(webTextFocusSources).sorted() }
 }

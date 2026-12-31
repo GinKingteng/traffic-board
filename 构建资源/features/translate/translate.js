@@ -35,8 +35,8 @@
     zh: {
       title: '翻译',
       subtitle: '中英日韩法德西俄等多语种互译；支持粘贴文本、快捷翻译与复制结果。',
-      privacyTag: '联网说明',
-      privacyText: '翻译需联网：你输入的文本会发送到公开翻译服务（首选 Google 翻译，不可用时回退 MyMemory）。请勿输入密码、密钥或其他敏感信息；本应用不会保存你的翻译内容。',
+      privacyTag: '本机与联网说明',
+      privacyText: '本机翻译可用时，你输入的文本只在本机处理，不会离开你的 Mac。系统不支持、未安装对应语言包或本机翻译失败时，会自动改用在线服务（首选 Google 翻译，不可用时回退 MyMemory），此时文本会发送到公开翻译服务。请勿输入密码、密钥或其他敏感信息；本应用不会保存你的翻译内容。',
       sourceLabel: '源语言',
       targetLabel: '目标语言',
       swap: '交换',
@@ -52,7 +52,7 @@
       translate: '翻译',
       translating: '翻译中…',
       statusIdle: '',
-      statusLoading: '正在请求公开翻译服务…',
+      statusLoading: '正在翻译…',
       statusOk: '翻译完成。',
       outputEmpty: '译文会显示在这里。',
       loadingLine: '正在翻译，请稍候…',
@@ -88,13 +88,15 @@
       infoSwapTooLong: '已交换语言；译文超过 5000 字符，未移入原文区。',
       providerGoogle: 'Google 翻译',
       providerMyMemory: 'MyMemory',
+      providerApple: '本机翻译（Apple）',
+      localFallbackNote: '本机翻译不可用，已使用在线服务',
       providerUnknown: '公开翻译服务'
     },
     en: {
       title: 'Translate',
       subtitle: 'Translate between Chinese, English, Japanese, Korean, French, German, Spanish, Russian and more. Paste, use the shortcut, and copy the result.',
-      privacyTag: 'Network notice',
-      privacyText: 'Translation needs internet: the text you enter is sent to public translation services (Google Translate first; MyMemory as fallback). Do not enter passwords, keys, or other sensitive information. This app does not save your translation content.',
+      privacyTag: 'On-device & network notice',
+      privacyText: 'When on-device translation is available, the text you enter is processed only on this Mac and does not leave it. If the system is unsupported, a language pack is missing, or on-device translation fails, an online service is used automatically (Google Translate first; MyMemory as fallback), and the text is sent to those public services. Do not enter passwords, keys, or other sensitive information. This app does not save your translation content.',
       sourceLabel: 'From',
       targetLabel: 'To',
       swap: 'Swap',
@@ -110,7 +112,7 @@
       translate: 'Translate',
       translating: 'Translating…',
       statusIdle: '',
-      statusLoading: 'Requesting a public translation service…',
+      statusLoading: 'Translating…',
       statusOk: 'Translation complete.',
       outputEmpty: 'The translation will appear here.',
       loadingLine: 'Translating, please wait…',
@@ -146,6 +148,8 @@
       infoSwapTooLong: 'Languages swapped, but the translation exceeds 5000 characters and was not moved into the source box.',
       providerGoogle: 'Google Translate',
       providerMyMemory: 'MyMemory',
+      providerApple: 'On-device (Apple)',
+      localFallbackNote: 'On-device translation unavailable; used an online service',
       providerUnknown: 'public translation service'
     }
   };
@@ -180,7 +184,7 @@
     lang: 'zh',
     from: 'auto',
     to: 'zh-CN',
-    prefs: { defaultTarget: 'zh-CN', showHint: true },
+    prefs: { defaultTarget: 'zh-CN', showHint: true, preferLocal: true },
     appliedDefault: null,
     busy: false,
     seq: 0,
@@ -243,6 +247,7 @@
   function providerName(p) {
     if (p === 'google') return text('providerGoogle');
     if (p === 'mymemory') return text('providerMyMemory');
+    if (p === 'apple') return text('providerApple');
     return text('providerUnknown');
   }
 
@@ -670,6 +675,8 @@
         text: res.text,
         provider: typeof res.provider === 'string' ? res.provider : 'google',
         fallback: !!res.fallback,
+        local: res.local === true,
+        localFallback: !!res.localFallback,
         detected: typeof res.detected === 'string' ? res.detected : '',
         detectedEstimated: !!res.detectedEstimated,
         from: typeof res.from === 'string' ? res.from : from,
@@ -785,6 +792,7 @@
       }
       parts.push(text('providerLabel') + colon() + providerName(r.provider));
       if (r.fallback) parts.push(text('fallbackNote'));
+      if (r.localFallback) parts.push(text('localFallbackNote'));
       e.meta.textContent = parts.join(' · ');
       return;
     }
@@ -854,14 +862,17 @@
 
     let def = state.prefs.defaultTarget || 'zh-CN';
     let hint = state.prefs.showHint !== false;
+    let preferLocal = state.prefs.preferLocal !== false;
     if (res && res.ok) {
       const d = normLang(res.defaultTarget || '');
       if (TARGET_CODES.indexOf(d) >= 0) def = d;
       if (typeof res.showHint === 'boolean') hint = res.showHint;
+      if (typeof res.preferLocal === 'boolean') preferLocal = res.preferLocal;
     }
     const prevApplied = state.appliedDefault;
     state.prefs.defaultTarget = def;
     state.prefs.showHint = hint;
+    state.prefs.preferLocal = preferLocal;
 
     if (force || prevApplied === null) {
       state.appliedDefault = def;
@@ -895,7 +906,7 @@
       state.to = 'zh-CN';
       state.result = null;
       state.status = { kind: 'idle' };
-      state.prefs = { defaultTarget: 'zh-CN', showHint: true };
+      state.prefs = { defaultTarget: 'zh-CN', showHint: true, preferLocal: true };
       state.appliedDefault = null;
 
       root.classList.add('tb-translate');
@@ -976,6 +987,46 @@
         },
         async set(value, api) {
           const r = await api.call('translate.setPrefs', { showHint: !!value });
+          if (!r || !r.ok) throw new Error((r && r.msg) || '保存失败');
+          if (state.mounted && state.api) {
+            await refreshPrefs(false);
+            applyTexts();
+            syncControls();
+          }
+          return true;
+        }
+      },
+      {
+        id: 'translate.preferLocal',
+        label: {
+          zh: '优先使用本机离线翻译（Apple，macOS 15 及以上；不可用时自动走在线）',
+          en: 'Prefer on-device translation (Apple, macOS 15+; falls back to online automatically)'
+        },
+        desc: {
+          zh: '开启后优先用 Apple Translation 在本机翻译，文本不出本机；系统不支持、未安装对应语言包或本机翻译失败时自动改用在线服务。需在「系统设置 → 通用 → 语言与地区」的翻译语言里下载对应语言。',
+          en: 'Uses Apple Translation on this Mac first so the text stays on-device; if the system is unsupported, a language pack is missing, or on-device translation fails, the online service is used automatically. Download languages in System Settings → General → Language & Region → Translation.'
+        },
+        type: 'toggle',
+        default: true,
+        // 可选钩子（host.js）：不支持 Apple Translation 的系统不显示这一项。
+        async available(api) {
+          try {
+            const r = await api.call('translate.localStatus', {});
+            return !!(r && r.available);
+          } catch (e) {
+            return false;
+          }
+        },
+        async get(api) {
+          try {
+            const r = await api.call('translate.getPrefs', {});
+            return !r || r.preferLocal !== false;
+          } catch (e) {
+            return true;
+          }
+        },
+        async set(value, api) {
+          const r = await api.call('translate.setPrefs', { preferLocal: !!value });
           if (!r || !r.ok) throw new Error((r && r.msg) || '保存失败');
           if (state.mounted && state.api) {
             await refreshPrefs(false);

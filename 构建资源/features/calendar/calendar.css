@@ -12,6 +12,11 @@
   --cal-red: #d94f38;
   --cal-red-soft: #fff0eb;
   --cal-red-line: #ffd8cd;
+  /* 2026-12-31：周末/节假日「要明显」——比原色更实的底 + 深红文字（白底 5.4:1）*/
+  --cal-weekend-bg: #e8effb;
+  --cal-weekend-bg-hover: #dde7f8;
+  --cal-holiday-bg: #ffe3da;
+  --cal-red-ink: #bf3626;
   --cal-work: #5d6b85;
   --cal-work-soft: #edf1f8;
   --cal-amber: #a86812;
@@ -48,6 +53,10 @@
   --cal-red: #ff927b;
   --cal-red-soft: #3b2622;
   --cal-red-line: #5a332c;
+  --cal-weekend-bg: #2b3652;
+  --cal-weekend-bg-hover: #323f5f;
+  --cal-holiday-bg: #4a2b25;
+  --cal-red-ink: #ffa089;
   --cal-work: #b8c2d6;
   --cal-work-soft: #2a3349;
   --cal-amber: #f0b45a;
@@ -65,8 +74,8 @@
   background: linear-gradient(135deg, #3f56c9 0%, #3349b5 55%, #2b5fa8 100%);
   box-shadow: 0 6px 18px rgba(0, 0, 0, .32);
 }
-.cal-root.cal-dark .cal-day.is-off { background: rgba(255, 143, 120, .065); }
-.cal-root.cal-dark .cal-day.is-off:hover { background: rgba(255, 143, 120, .11); }
+.cal-root.cal-dark .cal-day.is-off { background: var(--cal-holiday-bg); }
+.cal-root.cal-dark .cal-day.is-off:hover { background: #553029; }
 .cal-root.cal-dark .cal-day.is-off.is-selected { background: var(--cal-blue-soft); }
 .cal-root.cal-dark .cal-year-item.is-next { background: #263153; border-color: #4a63c9; }
 
@@ -252,15 +261,33 @@
 /* 星期头 */
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; padding: 0 2px 6px; }
 .cal-weekday {
+  position: relative;
   text-align: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--cal-muted);
-  padding: 4px 0;
+  padding: 4px 0 7px;
   letter-spacing: .3px;
   white-space: nowrap;
 }
-.cal-weekday.is-weekend { color: var(--cal-red); opacity: .9; }
+.cal-weekday.is-weekend {
+  color: var(--cal-red-ink);
+  background: var(--cal-weekend-bg);
+  border-radius: 7px;
+}
+/* 周末：除颜色外的第二个可辨特征（色弱也能看出） */
+.cal-weekday.is-weekend::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 12px;
+  height: 2px;
+  margin-left: -6px;
+  border-radius: 2px;
+  background: var(--cal-red-ink);
+  opacity: .8;
+}
 
 /* 日期格 */
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
@@ -282,6 +309,8 @@
 .cal-blank { pointer-events: none; }
 .cal-day { cursor: pointer; color: var(--cal-ink); transition: background .15s, border-color .15s, box-shadow .15s; }
 .cal-day:hover { background: var(--cal-surface-2); border-color: var(--cal-line-strong); }
+.cal-day.is-weekend { background: var(--cal-weekend-bg); }
+.cal-day.is-weekend:hover { background: var(--cal-weekend-bg-hover); }
 .cal-day:focus-visible { outline: 2px solid var(--cal-blue); outline-offset: -1px; }
 .cal-cell-top { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-height: 26px; }
 .cal-solar {
@@ -298,7 +327,7 @@
   color: var(--cal-ink);
   flex: none;
 }
-.cal-day.is-weekend .cal-solar { color: var(--cal-red); }
+.cal-day.is-weekend .cal-solar { color: var(--cal-red-ink); }
 .cal-day.is-makeup .cal-solar,
 .cal-day.is-makeup.is-weekend .cal-solar { color: var(--cal-work); }
 .cal-day.is-today .cal-solar {
@@ -321,7 +350,8 @@
   line-height: 1;
   letter-spacing: .2px;
 }
-.cal-badge-off { background: var(--cal-red-soft); color: var(--cal-red); border: 1px solid var(--cal-red-line); }
+.cal-badge-off { background: var(--cal-red-ink); color: #fff; border: 1px solid transparent; }
+.cal-root.cal-dark .cal-badge-off { color: #1c2334; }
 .cal-badge-work { background: var(--cal-work-soft); color: var(--cal-work); border: 1px solid var(--cal-line-strong); }
 .cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cal-blue); display: inline-block; flex: none; }
 .cal-lunar {
@@ -337,8 +367,20 @@
 .cal-lunar.is-holiday { color: var(--cal-red); font-weight: 600; }
 .cal-lunar.is-term { color: var(--cal-blue); font-weight: 600; }
 
-.cal-day.is-off { background: rgba(255, 243, 238, .7); }
-.cal-day.is-off:hover { background: #fff2ec; }
+.cal-day.is-off { background: var(--cal-holiday-bg); }
+.cal-day.is-off::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--cal-red-ink);
+}
+.cal-day.is-off:hover { background: #ffd9cd; }
+.cal-root.cal-dark .cal-day.is-off:hover { background: #553029; }
+.cal-day.is-off .cal-lunar { color: var(--cal-red-ink); font-weight: 600; }
 .cal-day.is-selected {
   background: var(--cal-blue-soft);
   border-color: var(--cal-blue);
@@ -568,3 +610,18 @@
 .cal-side { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .cal-side > .cal-year { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .cal-side .cal-year-list { grid-template-columns: minmax(0, 1fr); max-height: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+
+/* 危险确认弹窗（日历工具页 + 快捷面板共用；默认焦点在取消） */
+.cal-confirm-mask { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(8, 18, 38, .38); }
+.cal-confirm-card { width: min(360px, 100%); background: #fff; color: #1b2333; border: 1px solid #d6deec; border-radius: 14px; box-shadow: 0 18px 50px rgba(10, 20, 50, .28); padding: 16px 16px 12px; box-sizing: border-box; }
+.cal-confirm-title { font-size: 14.5px; font-weight: 700; margin-bottom: 8px; }
+.cal-confirm-msg { font-size: 13px; line-height: 1.55; color: #4a566c; white-space: pre-line; word-break: break-word; max-height: 160px; overflow: auto; }
+.cal-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.cal-confirm-actions .cal-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid #d6deec; background: #fff; color: #3d4759; font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; }
+.cal-confirm-actions .cal-btn:focus-visible { outline: 2px solid #4160e8; outline-offset: 1px; }
+.cal-confirm-actions .cal-btn-danger { background: #d94f38; border-color: #d94f38; color: #fff; font-weight: 600; box-shadow: 0 2px 8px rgba(217, 79, 56, .25); }
+.cal-confirm-actions .cal-btn-danger:hover { filter: brightness(1.06); }
+
+.cal-form-err { margin: 6px 2px 0; font-size: 12px; line-height: 1.5; color: #b42318; }
+.cal-form-err[hidden] { display: none; }

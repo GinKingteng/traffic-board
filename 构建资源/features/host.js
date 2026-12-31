@@ -334,6 +334,19 @@
   }
 
   function makeSettingRow(item){
+    if(item.type === "note"){
+      // 静态说明行（无控件）：如启动台收录范围；标题与正文常驻显示，不折叠进「?」
+      const row = el("div", "set-row tb-setting-note");
+      const main = el("div", "set-row-main");
+      const title = el("div", "set-row-title");
+      const desc = el("div", "set-row-desc");
+      title.textContent = labelOf(item.title || item.label);
+      desc.textContent = labelOf(item.desc || item.description) || "";
+      desc.style.whiteSpace = "pre-line";
+      desc.classList.remove("tb-quiet-hidden");
+      main.appendChild(title); main.appendChild(desc); row.appendChild(main);
+      return row;
+    }
     const row = el("div", "set-row");
     const main = el("div", "set-row-main");
     const title = el("div", "set-row-title");
@@ -404,6 +417,15 @@
     }
     async function refresh(){
       try{
+        // 可选可见性钩子：item.available(api) 返回 false 时隐藏该设置行。
+        // 不定义 available 的设置项行为不变。
+        if(typeof item.available === "function"){
+          let shown = false;
+          try{ shown = !!(await item.available(api)); }catch(e){ shown = false; }
+          row.hidden = !shown;
+          row.style.display = shown ? "" : "none";
+          if(!shown) return;
+        }
         const r = await item.get(api);
         const v = (r && typeof r === "object" && "value" in r) ? r.value : r;
         applyValue(v);
@@ -840,7 +862,7 @@
         currentMeta = null;
       }catch(err){
         console.error("[feature] script failed", m.id, err);
-        try{ toast("模块脚本加载失败：" + m.id, true); }catch(e){}
+        try{ toast((currentLangCode === "en" ? "Module script failed to load: " : "模块脚本加载失败：") + m.id, true); }catch(e){}
       }
     });
     // 自定义页签的恢复交给模板：模板等 TBHost.ready() 后再按完整页签表恢复，

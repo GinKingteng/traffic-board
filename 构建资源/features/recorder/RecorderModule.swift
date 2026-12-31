@@ -170,6 +170,46 @@ private final class RecorderFinishBox {
 // MARK: - 交互窗口（非 12.3 专属）
 
 /// 可成为 key 的无边框覆盖窗口（用于 Esc / 鼠标拖拽选区）。
+/// REC-05：自绘 HUD 控件的可访问元素（VoiceOver 可读出并激活）。
+private final class RecorderA11yElement: NSAccessibilityElement {
+    var onPress: (() -> Void)?
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return true
+    }
+}
+
+private func recA11yButton(label: String, owner: NSView, rect: NSRect, press: @escaping () -> Void) -> RecorderA11yElement {
+    let e = RecorderA11yElement()
+    e.setAccessibilityRole(.button)
+    e.setAccessibilityLabel(label)
+    e.setAccessibilityParent(owner)
+    let local = owner.convert(rect, to: nil)
+    e.setAccessibilityFrame(owner.window?.convertToScreen(local) ?? local)
+    e.onPress = press
+    return e
+}
+
+private func recA11yStaticText(label: String, owner: NSView, rect: NSRect) -> NSAccessibilityElement {
+    let e = NSAccessibilityElement()
+    e.setAccessibilityRole(.staticText)
+    e.setAccessibilityLabel(label)
+    e.setAccessibilityParent(owner)
+    let local = owner.convert(rect, to: nil)
+    e.setAccessibilityFrame(owner.window?.convertToScreen(local) ?? local)
+    return e
+}
+
+private func recA11ySnap(_ view: NSView, children: [Any]) -> [String: Any] {
+    let kids: [[String: Any]] = children.map { c in
+        if let e = c as? NSAccessibilityElement {
+            return ["role": e.accessibilityRole()?.rawValue ?? "", "label": e.accessibilityLabel() ?? ""]
+        }
+        return ["role": "", "label": ""]
+    }
+    return ["role": view.accessibilityRole()?.rawValue ?? "", "label": view.accessibilityLabel() ?? "", "children": kids]
+}
+
 private final class RecorderOverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -195,9 +235,27 @@ private final class RecorderOverlayView: NSView {
         self.displayID = displayID
         self.zh = zh
         super.init(frame: frame)
+        setupA11y()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func setupA11y() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        let label = zh ? "录制区域选择：请框选录屏范围，或按回车键录制整屏，Esc 取消" : "Recording area selection: select the area to record, or press Return to record the whole screen; Esc to cancel"
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(label)
+        let cancel = recA11yButton(label: zh ? "取消录制" : "Cancel recording", owner: self,
+                                   rect: NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height)) { [weak self] in
+            self?.onCancelled?()
+        }
+        setAccessibilityChildren([cancel])
+    }
+
+    func a11ySnapshot() -> [String: Any] {
+        return recA11ySnap(self, children: (accessibilityChildren() as? [Any]) ?? [])
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -293,14 +351,14 @@ private final class RecorderOverlayView: NSView {
         if tooSmall {
             hint = zh ? "选区太小，请重新拖拽选择" : "Area too small. Drag again to select."
         } else {
-            hint = zh ? "拖拽选择录制区域，按 Esc 取消" : "Drag to select the recording area. Press Esc to cancel."
+            hint = zh ? "请框选录屏范围  ·  按回车键录制整屏  ·  Esc 取消" : "Select the area to record  ·  Press Return to record the whole screen  ·  Esc to cancel"
         }
-        drawBubble(hint, centerX: bounds.midX, topY: 40, fill: NSColor(calibratedWhite: 0.07, alpha: 0.84))
+        drawBubble(hint, centerX: bounds.midX, topY: 64, fill: NSColor(calibratedWhite: 0.07, alpha: 0.88), fontSize: 20)
     }
 
-    private func drawBubble(_ text: String, centerX: CGFloat, topY: CGFloat, fill: NSColor) {
+    private func drawBubble(_ text: String, centerX: CGFloat, topY: CGFloat, fill: NSColor, fontSize: CGFloat = 13) {
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
             .foregroundColor: NSColor.white
         ]
         let str = text as NSString
@@ -322,6 +380,8 @@ private final class RecorderOverlayView: NSView {
 private final class RecorderAreaSelector {
     private var windows: [NSWindow] = []
     private var keyMonitor: Any?
+    private var globalKeyMonitor: Any?
+    private var savedPolicy: NSApplication.ActivationPolicy?
     private let completion: (RecorderSelectionResult) -> Void
     private var finished = false
 
@@ -360,19 +420,40 @@ private final class RecorderAreaSelector {
                 self?.finish(.cancelled)
                 return nil
             }
+            if event.keyCode == 36 || event.keyCode == 76 {   // 回车：不框选 → 录整屏（鼠标所在屏幕）
+                self?.finishFullScreen()
+                return nil
+            }
             return event
         }
+        // 2026-12-31（实录验证后改）：先临时降级为 accessory 并激活（在当前 Space 生效），再 orderFront 窗口；
+        // 先建窗再激活会把窗口归到 App 起始桌面 Space（实测退出全屏后才看到选区）。
+        let prev = NSApp.activationPolicy()
+        if prev != .accessory { savedPolicy = prev; _ = NSApp.setActivationPolicy(.accessory) }
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         for win in windows { win.orderFrontRegardless() }
         if let keyWindow = windows.last ?? windows.first {
             keyWindow.makeKey()
             keyWindow.makeFirstResponder(keyWindow.contentView)
         }
-        if #available(macOS 14.0, *) {
-            app.activate()
-        } else {
-            app.activate(ignoringOtherApps: true)
+        // （旧注释）不激活 App（app.activate()/ignoringOtherApps 都会把用户从当前桌面切回 App 起始桌面）。
+        // 窗口 canJoinAllSpaces+fullScreenAuxiliary+orderFrontRegardless 已在当前桌面显示，鼠标 acceptsFirstMouse 可直接框选；
+        // 未激活时 Esc 用全局监听（有辅助功能权限时生效）。
+        if globalKeyMonitor == nil {
+            globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                if event.keyCode == 53 { DispatchQueue.main.async { self?.finish(.cancelled) } }
+                else if event.keyCode == 36 || event.keyCode == 76 { DispatchQueue.main.async { self?.finishFullScreen() } }
+            }
         }
         _ = wasActive
+    }
+
+    /// 不框选直接回车：录鼠标所在屏幕的整屏（用户 2026-12-31 要求：录屏不沿用截图选区，自己框选或默认整屏）。
+    private func finishFullScreen() {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        guard let sc = screen, let did = recDisplayID(for: sc), did != 0 else { finish(.cancelled); return }
+        finish(.selected(displayID: did, rect: CGRect(origin: .zero, size: sc.frame.size)))
     }
 
     func cancel() {
@@ -396,6 +477,11 @@ private final class RecorderAreaSelector {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
         }
+        if let m = globalKeyMonitor {
+            NSEvent.removeMonitor(m)
+            globalKeyMonitor = nil
+        }
+        if let p = savedPolicy { savedPolicy = nil; _ = NSApp.setActivationPolicy(p) }
         for win in windows { win.orderOut(nil); win.close() }
         windows.removeAll()
         if notify { completion(result) }
@@ -403,11 +489,29 @@ private final class RecorderAreaSelector {
 }
 
 private final class RecorderCountdownView: NSView {
-    var seconds: Int = 3 { didSet { needsDisplay = true } }
-    var zh: Bool = true
+    var seconds: Int = 3 { didSet { updateA11y(); needsDisplay = true } }
+    var zh: Bool = true { didSet { updateA11y() } }
     var onCancel: (() -> Void)?
     private var cancelRect: NSRect {
         NSRect(x: (bounds.width - 116) / 2, y: bounds.height - 48, width: 116, height: 32)
+    }
+
+    func updateA11y() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        let n = max(0, seconds)
+        let label = zh ? "录制倒计时：还剩 \(n) 秒开始录制" : "Recording countdown: \(n) seconds until recording starts"
+        setAccessibilityLabel(label)
+        let cancel = recA11yButton(label: zh ? "取消录制" : "Cancel recording", owner: self, rect: cancelRect) { [weak self] in
+            self?.onCancel?()
+        }
+        let num = recA11yStaticText(label: zh ? "还剩 \(n) 秒" : "\(n) seconds left", owner: self,
+                                    rect: NSRect(x: (bounds.width - 80) / 2, y: 30, width: 80, height: 76))
+        setAccessibilityChildren([num, cancel])
+    }
+
+    func a11ySnapshot() -> [String: Any] {
+        return recA11ySnap(self, children: (accessibilityChildren() as? [Any]) ?? [])
     }
 
     override var isFlipped: Bool { true }
@@ -486,24 +590,61 @@ private final class RecorderCountdownPanel {
         get { view.onCancel }
         set { view.onCancel = newValue }
     }
-    func update(seconds: Int) { view.seconds = seconds }
+    func update(seconds: Int) { view.seconds = seconds; view.updateA11y() }
+    var a11ySnapshot: [String: Any] { view.a11ySnapshot() }
     func show() { panel.orderFrontRegardless() }
     func close() { panel.orderOut(nil); panel.close() }
 }
 
 /// 独立置顶录制控制条：计时 + 暂停/继续 + 停止；可拖动，非激活面板，主窗口关闭后仍可操作。
 private final class RecorderControlBarView: NSView {
-    var elapsed: TimeInterval = 0
-    var paused = false
-    var finishing = false
-    var preparing = false
-    var zh = true
+    var elapsed: TimeInterval = 0 { didSet { updateA11y() } }
+    var paused = false { didSet { updateA11y() } }
+    var finishing = false { didSet { updateA11y() } }
+    var saved = false { didSet { updateA11y() } }
+    var preparing = false { didSet { updateA11y() } }
+    var zh = true { didSet { updateA11y() } }
     var onStop: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onCancel: (() -> Void)?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// REC-05：把自绘按钮/计时暴露成可访问元素（名称 + 角色 + 激活动作）。
+    func updateA11y() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        let timeStr = recFormatDuration(elapsed)
+        var summary: String
+        var kids: [Any] = []
+        if finishing {
+            if saved {
+                summary = zh ? "录制已保存" : "Recording saved"
+                kids.append(recA11yStaticText(label: zh ? "已保存" : "Saved", owner: self, rect: bounds))
+            } else {
+                summary = zh ? "正在保存录制" : "Saving the recording"
+                kids.append(recA11yStaticText(label: zh ? "正在保存…" : "Saving…", owner: self, rect: bounds))
+            }
+        } else if preparing {
+            summary = (zh ? "正在准备录制" : "Preparing to record") + " · " + timeStr
+            let cancelLabel = zh ? "取消录制" : "Cancel recording"
+            kids.append(recA11yButton(label: cancelLabel, owner: self, rect: stopRect) { [weak self] in self?.onCancel?() })
+        } else {
+            summary = (paused ? (zh ? "录制已暂停" : "Recording paused") : (zh ? "正在录制" : "Recording")) + " · " + timeStr
+            kids.append(recA11yStaticText(label: zh ? "已录制 \(Int(elapsed.rounded())) 秒" : "\(Int(elapsed.rounded())) seconds recorded",
+                                          owner: self, rect: NSRect(x: 30, y: 0, width: 90, height: bounds.height)))
+            let pauseLabel = paused ? (zh ? "继续" : "Resume") : (zh ? "暂停" : "Pause")
+            kids.append(recA11yButton(label: pauseLabel, owner: self, rect: pauseRect) { [weak self] in self?.onTogglePause?() })
+            kids.append(recA11yButton(label: zh ? "停止" : "Stop", owner: self, rect: stopRect) { [weak self] in self?.onStop?() })
+        }
+        setAccessibilityLabel(summary)
+        setAccessibilityChildren(kids)
+    }
+
+    func a11ySnapshot() -> [String: Any] {
+        return recA11ySnap(self, children: (accessibilityChildren() as? [Any]) ?? [])
+    }
 
     private var stopRect: NSRect {
         NSRect(x: bounds.width - 12 - 62, y: (bounds.height - 32) / 2, width: 62, height: 32)
@@ -548,7 +689,9 @@ private final class RecorderControlBarView: NSView {
 
         let midY = bounds.midY
         let dotColor: NSColor
-        if finishing || preparing {
+        if finishing && saved {
+            dotColor = NSColor(calibratedRed: 0.20, green: 0.72, blue: 0.42, alpha: 1)
+        } else if finishing || preparing {
             dotColor = NSColor(calibratedRed: 0.31, green: 0.43, blue: 0.97, alpha: 1)
         } else if paused {
             dotColor = NSColor(calibratedRed: 1.0, green: 0.72, blue: 0.25, alpha: 1)
@@ -567,7 +710,7 @@ private final class RecorderControlBarView: NSView {
         (timeStr as NSString).draw(at: NSPoint(x: 34, y: midY - ts.height / 2), withAttributes: timeAttrs)
 
         if finishing {
-            let text = zh ? "正在保存…" : "Saving…"
+            let text = saved ? (zh ? "已保存" : "Saved") : (zh ? "正在保存…" : "Saving…")
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13, weight: .medium),
                 .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.82)
@@ -618,6 +761,8 @@ private final class RecorderControlBarView: NSView {
 private final class RecorderControlPanel {
     private let panel: NSPanel
     private let view: RecorderControlBarView
+    /// 录屏控制条窗口号：录制过滤只排除这一个窗口（不再排除整个本 App，启动台/日历等才能被录进去）。
+    var windowNumber: Int { panel.windowNumber }
 
     init(screen: NSScreen, zh: Bool, elapsed: TimeInterval, paused: Bool) {
         let size = NSSize(width: 292, height: 54)
@@ -659,13 +804,22 @@ private final class RecorderControlPanel {
         set { view.onCancel = newValue }
     }
 
-    func update(elapsed: TimeInterval, paused: Bool, finishing: Bool, preparing: Bool = false) {
+    func update(elapsed: TimeInterval, paused: Bool, finishing: Bool, preparing: Bool = false, saved: Bool = false) {
         view.elapsed = elapsed
-        view.paused = paused
+        view.saved = saved
         view.finishing = finishing
         view.preparing = preparing
+        view.paused = paused
         view.window?.invalidateCursorRects(for: view)
         view.needsDisplay = true
+        view.updateA11y()
+    }
+
+    var a11ySnapshot: [String: Any] { view.a11ySnapshot() }
+    var snapshot: [String: Any] {
+        return ["elapsed": view.elapsed, "paused": view.paused, "finishing": view.finishing,
+                "preparing": view.preparing, "saved": view.saved, "label": view.accessibilityLabel() ?? "",
+                "children": view.a11ySnapshot()["children"] ?? []]
     }
 
     func show() { panel.orderFrontRegardless() }
@@ -1076,6 +1230,11 @@ final class RecorderModule: FeatureModule {
     private var sessionBox: AnyObject?
     private var settingsCache: [String: Any]?
     private var lastSavedResult: [String: Any] = [:]
+    private var lastSavedHudShownAt: Date?
+    private var lastSavingHudShownAt: Date?
+    private var lastSavedHudClosedAt: Date?
+    private var lastSavedHudShown = false
+    private var lastSavedHudDurationMs: Double = 0
 
     @available(macOS 12.3, *)
     private var activeSession: RecorderSession? {
@@ -1114,11 +1273,16 @@ final class RecorderModule: FeatureModule {
         }
     }
     private func hotkeyFailure(_ r: [String: Any]) {
+        let code = (r["code"] as? String) ?? ""
+        let silent = ["longInProgress", "recorderBusy", "canceled", "cancelled"].contains(code)
         // 应用内自检运行时不要弹模态框（会卡住自检）；把原因记下来写进报告。
         if SelfTest.isActive {
-            SelfTest.lastHotkeyFailure = (r["msg"] as? String) ?? (r["code"] as? String) ?? "unknown"
+            SelfTest.lastHotkeyFailure = (r["msg"] as? String) ?? (code.isEmpty ? "unknown" : code)
+            SelfTest.lastHotkeyFailureSuppressed = silent
             return
         }
+        // CAP-04：长截图进行中/录制中互斥只轻提示，不弹「录屏没有开始」alert。
+        if silent { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = recL("录屏没有开始或未能保存", "Recording did not start or save")
@@ -1165,6 +1329,8 @@ final class RecorderModule: FeatureModule {
             sel.cancel()
         }
         phase = .idle
+        // 退出兜底：释放录屏会话的 CaptureHold（正常路径已在结束/取消/fail 时释放，重复调用幂等）。
+        CaptureHold.end("recorder")
     }
 
     @available(macOS 12.3, *)
@@ -1185,6 +1351,8 @@ final class RecorderModule: FeatureModule {
             stopWarning = nil
             controlTimer?.invalidate()
             controlTimer = nil
+            controlPanel?.update(elapsed: elapsed, paused: false, finishing: true, preparing: false, saved: false)
+            lastSavingHudShownAt = Date()
             let box = RecorderFinishBox()
             finishBox = box
             session.onUnexpectedStop = nil
@@ -1262,39 +1430,92 @@ final class RecorderModule: FeatureModule {
 
     // MARK: 开始
 
-    /// 按给定选区（Cocoa 屏幕坐标 [x, y, w, h]）直接开始区域录制；
-    /// 声音、画质、指针等沿用录屏页里保存的设置，至少留 1 秒倒计时让上一个界面收起。
+    /// 2026-12-31 用户明确：录屏不能沿用上一步截图/长截图的选区（否则录出来的范围永远是上次截图的区域）。
+    /// 改为与全局热键一致：让用户自己框选；不框选直接回车 = 录制整屏。传入的 rect 一律忽略。
     private func startAt(params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
-        guard let nums = params["rect"] as? [NSNumber], nums.count == 4 else {
-            reply(failure(code: "invalid.rect", msg: recL("缺少录制区域。", "Missing recording area.")))
-            return
-        }
-        let r = NSRect(x: CGFloat(truncating: nums[0]), y: CGFloat(truncating: nums[1]),
-                       width: CGFloat(truncating: nums[2]), height: CGFloat(truncating: nums[3]))
-        guard r.width > 20, r.height > 20 else {
-            reply(failure(code: "invalid.rect", msg: recL("录制区域太小。", "The recording area is too small.")))
-            return
-        }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(r) }),
-              let did = recDisplayID(for: screen) else {
-            reply(failure(code: "target.notFound", msg: recL("未找到要录制的显示器。", "No display was found to record.")))
-            return
-        }
-        let localX = r.minX - screen.frame.minX
-        let localY = screen.frame.maxY - r.maxY     // 录屏的选区矩形是屏幕内左上角起算
+        let fromEditor = (params["fromEditor"] as? Bool) == true
         var p = savedSettings()
         p["mode"] = "area"
-        p["rect"] = ["x": Double(localX), "y": Double(localY),
-                     "width": Double(r.width), "height": Double(r.height),
-                     "displayID": Int(did)]
-        let cd = recParamInt(p, "countdown") ?? 3
-        // 按保存值来：保存的是 0 秒（不倒数）就立即开始，不再强行钳成 1 秒。
-        p["countdown"] = max(0, min(10, cd))
+        p.removeValue(forKey: "rect")
         handleStart(params: p) { [weak self] res in
-            if (res["ok"] as? Bool) == false { DispatchQueue.main.async { self?.hotkeyFailure(res) } }
+            if (res["ok"] as? Bool) == false && !fromEditor { DispatchQueue.main.async { self?.hotkeyFailure(res) } }
             reply(res)
         }
     }
+
+    /// 用户 2026-12-30 17:00 明确要求：录屏进行中也要能截图/长截图（演示截图功能），
+    /// 不再拒绝；保留方法供调用方与自检使用（恒为 nil）。
+    func captureBlockReason() -> String? {
+        return nil
+    }
+
+    /// 仅自检：模拟处于某个阶段（不真正开始录制），用于验证互斥的四个阶段分支。
+    private var selftestPhaseOverride: String?
+    func selfTestSetPhaseOverride(_ name: String?) { selftestPhaseOverride = name }
+
+    // MARK: 自检辅助：REC-04/05
+
+    func selfTestSetOutputDirectory(_ path: String?) {
+        selftestOutputDirOverride = path.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    /// W3 音频/权限路径的代码级检查：真实系统状态 + 版本判断 + 权限提示文案（不触发任何 TCC 弹窗）。
+    func selfTestAudioPathInfo() -> [String: Any] {
+        let st = AVCaptureDevice.authorizationStatus(for: .audio)
+        var d: [String: Any] = [
+            "microphoneStatus": micStatusString(),
+            "microphoneAuthorized": st == .authorized,
+            "systemAudioSupported": systemAudioSupported,
+            "systemAudioRequires": "macOS 13.0+",
+            "canRecord": canRecord,
+            "os": ProcessInfo.processInfo.operatingSystemVersionString,
+            "micPermissionMessage": micPermissionMessage(),
+            "screenPermissionMessage": screenPermissionMessage()
+        ]
+        if st == .notDetermined {
+            d["note"] = "notDetermined：开启麦克风开始录制会触发 AVCaptureDevice.requestAccess 系统弹窗；自检不代点、不触发"
+        }
+        return d
+    }
+
+    /// 当前控制条（真实可见的那一个）的快照：saved/finishing/preparing/elapsed/label/children。
+    var selfTestControlHud: [String: Any] { controlPanel?.snapshot ?? [:] }
+    var selfTestControlPanelAlive: Bool { controlPanel != nil }
+    var selfTestSavedHud: [String: Any] {
+        var d: [String: Any] = ["shown": lastSavedHudShown, "shownAt": lastSavedHudShownAt?.timeIntervalSince1970 ?? 0]
+        if let c = lastSavedHudClosedAt {
+            d["closedAt"] = c.timeIntervalSince1970
+            d["durationMs"] = lastSavedHudDurationMs
+        }
+        return d
+    }
+    /// REC-05：用自检构造的 HUD 视图（不依赖正在录屏）检查各状态的可访问名称/角色/可激活动作。
+    func selfTestHudA11yProbe() -> [String: Any] {
+        let bar = RecorderControlBarView(frame: NSRect(x: 0, y: 0, width: 292, height: 54))
+        bar.zh = true
+        bar.elapsed = 12.3
+        bar.paused = false; bar.finishing = false; bar.preparing = false; bar.saved = false
+        bar.updateA11y()
+        let recording = bar.a11ySnapshot()
+        bar.paused = true
+        let paused = bar.a11ySnapshot()
+        bar.paused = false; bar.preparing = true
+        let preparing = bar.a11ySnapshot()
+        bar.preparing = false; bar.finishing = true; bar.saved = false
+        let saving = bar.a11ySnapshot()
+        bar.saved = true
+        let saved = bar.a11ySnapshot()
+        let cd = RecorderCountdownView(frame: NSRect(x: 0, y: 0, width: 220, height: 190))
+        cd.seconds = 3
+        cd.updateA11y()
+        let countdown = cd.a11ySnapshot()
+        let ov = RecorderOverlayView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), displayID: 1, zh: true)
+        let overlay = ov.a11ySnapshot()
+        return ["recording": recording, "paused": paused, "preparing": preparing, "saving": saving, "saved": saved,
+                "countdown": countdown, "overlay": overlay]
+    }
+    /// REC-05：真实录制中当前控制条的可访问元素快照。
+    var selfTestControlHudA11y: [String: Any] { controlPanel?.a11ySnapshot ?? [:] }
 
     /// 给其他模块预检用（例如截图编辑器点「录屏」）：不要先关编辑器再发现录屏器忙/没权限。
     func startBlockReason() -> String? {
@@ -1310,6 +1531,14 @@ final class RecorderModule: FeatureModule {
     }
 
     private func handleStart(params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+        // CAP-04：长截图（含倒计时/采集/选区）进行中不开始录屏；给轻提示，不弹失败 alert。
+        if CaptureModule.shared.hasActiveLongSession {
+            let msg = recL("长截图进行中，请先完成或取消", "A long capture is already in progress")
+            CaptureModule.shared.showCaptureHint(msg)
+            SelfTest.lastRecorderBlockedByLong = msg
+            reply(failure(code: "longInProgress", msg: msg))
+            return
+        }
         guard phase == .idle else {
             let msg: String
             if phase == .finishing {
@@ -1405,6 +1634,8 @@ final class RecorderModule: FeatureModule {
                 return
             }
             // 没有预选区域：打开交互式框选
+            // 框选期间也保留启动台/日历（不因录屏窗口/遮罩拿焦点而自动收起）。
+            CaptureHold.begin("recorder")
             phase = .selecting
             let gen = startGeneration
             selector = RecorderAreaSelector(zh: isZh()) { [weak self] result in
@@ -1427,6 +1658,7 @@ final class RecorderModule: FeatureModule {
                     self.phase = .idle
                     self.beginCountdown(RecorderTarget(screen: s, displayID: displayID, localRect: clamped, options: options))
                 case .cancelled:
+                    CaptureHold.end("recorder")
                     self.phase = .idle
                     self.lastError = ""
                     self.replyPendingStart(["ok": false, "code": "canceled", "canceled": true, "msg": recL("已取消选区", "Area selection canceled")])
@@ -1446,6 +1678,8 @@ final class RecorderModule: FeatureModule {
 
     @available(macOS 12.3, *)
     private func beginCountdown(_ target: RecorderTarget) {
+        // 倒计时阶段就保留启动台/日历（owner 幂等，框选/预选区入口可能已登记）。
+        CaptureHold.begin("recorder")
         pendingTarget = target
         let seconds = target.options.countdown
         if seconds <= 0 {
@@ -1478,6 +1712,8 @@ final class RecorderModule: FeatureModule {
 
     @available(macOS 12.3, *)
     private func beginCapture(_ target: RecorderTarget) {
+        // 录制期间保留启动台/日历：开启 captureHold，录屏的 SCContentFilter 仍只排除控制条窗口。
+        CaptureHold.begin("recorder")
         phase = .preparing
         let gen = startGeneration
         let options = target.options
@@ -1521,18 +1757,19 @@ final class RecorderModule: FeatureModule {
                     return
                 }
                 let pid = getpid()
-                let ownApps = content.applications.filter { app in
-                    app.processID == pid || (!ownBundle.isEmpty && app.bundleIdentifier == ownBundle)
-                }
+                // 2026-12-31 用户实测「打开启动台没有录到」：原来把整个本 App（excludingApplications ownApps）
+                // 排除在录制外 → 启动台、日历等本 App 自己的界面全被录屏抹掉。改为只排除录屏自己的控制条窗口，
+                // 本 App 的其它窗口（启动台/日历/编辑器…）照常录进去。
                 let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
+                let controlNum = self.controlPanel?.windowNumber ?? 0
+                let ownUIWindows = ownWindows.filter { controlNum != 0 && Int($0.windowID) == controlNum }
                 let filter: SCContentFilter
-                if !ownApps.isEmpty {
-                    filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
-                } else if !ownWindows.isEmpty {
-                    filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                if !ownUIWindows.isEmpty {
+                    filter = SCContentFilter(display: display, excludingWindows: ownUIWindows)
                 } else {
                     filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
                 }
+                _ = ownBundle; _ = ownWindows
                 let config = SCStreamConfiguration()
                 config.width = plan.width
                 config.height = plan.height
@@ -1621,6 +1858,7 @@ final class RecorderModule: FeatureModule {
         controlPanel?.close()
         controlPanel = nil
         phase = .idle
+        CaptureHold.end("recorder")
         CaptureModule.shared.restoreHiddenAppWindows()
         replyPendingStart(failure(code: code, msg: msg))
     }
@@ -1638,12 +1876,14 @@ final class RecorderModule: FeatureModule {
             reply(failure(code: "busy", msg: recL("当前有录制任务正在进行，请先结束或取消后再选择区域。", "A recording task is in progress. Finish or cancel it before selecting an area.")))
             return
         }
+        CaptureHold.begin("recorder")
         phase = .selecting
         let gen = startGeneration
         selector = RecorderAreaSelector(zh: isZh()) { [weak self] result in
             guard let self = self else { return }
             self.selector = nil
             guard self.startGeneration == gen else { return }
+            CaptureHold.end("recorder")
             self.phase = .idle
             switch result {
             case .selected(let displayID, let rect):
@@ -1719,6 +1959,7 @@ final class RecorderModule: FeatureModule {
         currentInfo = nil
         stopWarning = nil
         phase = .idle
+        CaptureHold.end("recorder")
         CaptureModule.shared.restoreHiddenAppWindows()
         replyPendingStart(["ok": false, "code": "canceled", "canceled": true, "stopped": true, "msg": recL("已取消录制", "Recording canceled")])
         reply?(success(["stopped": true, "canceled": true, "saved": false, "msg": recL("已取消录制", "Recording canceled")]))
@@ -1773,7 +2014,8 @@ final class RecorderModule: FeatureModule {
         stopReply = reply
         controlTimer?.invalidate()
         controlTimer = nil
-        controlPanel?.update(elapsed: stopElapsed, paused: false, finishing: true)
+        controlPanel?.update(elapsed: stopElapsed, paused: false, finishing: true, preparing: false, saved: false)
+        lastSavingHudShownAt = Date()
         let box = RecorderFinishBox()
         finishBox = box
         let elapsed = stopElapsed
@@ -1814,8 +2056,9 @@ final class RecorderModule: FeatureModule {
     private func applyFinishResult(_ result: RecorderFinishResult, elapsed: TimeInterval, info: RecorderSessionInfo, warning: String?) {
         controlTimer?.invalidate()
         controlTimer = nil
-        controlPanel?.close()
-        controlPanel = nil
+        // REC-04：成功时控制条先显示「正在保存…」（finishing 阶段已由 updateControlBar 显示），
+        // 存盘完成后保留「已保存 / Saved」≥0.6s 再关闭；失败仍立即关闭控制条并走屏幕级失败提示。
+        let hudPanel = controlPanel
         countdownPanel?.close()
         countdownPanel = nil
         countdownTimer?.invalidate()
@@ -1873,6 +2116,10 @@ final class RecorderModule: FeatureModule {
             lastSavedAt = nil
             lastSavedResult = [:]
             lastError = recL("录制未能保存：\(reason)", "Recording could not be saved: \(reason)")
+            // P0-2：停止/中断后保存失败不能静默（主窗口关闭/录屏页不可见时也要看到）。
+            // 先落 lastError（status/页面会读到），再把屏幕级提示排到主线程（窗口恢复之后）。
+            let failMsg = lastError
+            DispatchQueue.main.async { [weak self] in self?.presentSaveFailure(failMsg) }
         }
         activeSession = nil
         finishBox = nil
@@ -1880,8 +2127,76 @@ final class RecorderModule: FeatureModule {
         currentInfo = nil
         stopWarning = nil
         phase = .idle
+        // 录制结束/保存失败都从这里回到 idle：释放录屏会话的 CaptureHold。
+        CaptureHold.end("recorder")
+        if saved {
+            // 保证「正在保存…」至少可见 0.25s 再切到「已保存」（存盘很快时也能看到先后两态），
+            // 然后「已保存」保留 0.7s（≥0.6s 规范）再关闭控制条。
+            let now = Date()
+            var saveDelay: TimeInterval = 0
+            if let savingAt = lastSavingHudShownAt { saveDelay = max(0, 0.25 - now.timeIntervalSince(savingAt)) }
+            let applySaved: () -> Void = { [weak self] in
+                guard let self = self else { return }
+                self.lastSavedHudShown = true
+                self.lastSavedHudShownAt = Date()
+                self.lastSavedHudClosedAt = nil
+                self.lastSavedHudDurationMs = 0
+                hudPanel?.update(elapsed: elapsed, paused: false, finishing: true, preparing: false, saved: true)
+                let shownAt = self.lastSavedHudShownAt ?? Date()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    guard let self = self else { return }
+                    let closedAt = Date()
+                    self.lastSavedHudClosedAt = closedAt
+                    self.lastSavedHudDurationMs = closedAt.timeIntervalSince(shownAt) * 1000
+                    if self.controlPanel === hudPanel {
+                        hudPanel?.close()
+                        self.controlPanel = nil
+                    }
+                }
+            }
+            if saveDelay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + saveDelay, execute: applySaved)
+            } else {
+                applySaved()
+            }
+        } else {
+            hudPanel?.close()
+            if controlPanel === hudPanel { controlPanel = nil }
+            lastSavedHudShown = false
+        }
         // 从截图编辑器进来的录屏，录完把截图期间隐藏的本应用窗口恢复。
         CaptureModule.shared.restoreHiddenAppWindows()
+    }
+
+    /// 自检注入：走真实失败分支 applyFinishResult（构造结果带 error + 假输出文件），验证 screen-level 反馈入口、
+    /// lastError/status、无空文件/无历史项。SelfTest.isActive 时不弹真 NSAlert，只记 lastRecorderSaveFailure。
+    @available(macOS 12.3, *)
+    func selfTestInjectSaveFailure() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.selfTestInjectSaveFailure() }; return }
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory() + "/ll-selftest-rec-fail-\(getpid()).mp4")
+        try? Data([0x00]).write(to: tmp)
+        SelfTest.lastRecorderSaveFailure = ""
+        let info = RecorderSessionInfo(id: "selftest-rec-fail", path: tmp.path, name: tmp.lastPathComponent,
+                                       mode: "full", quality: "high", width: 0, height: 0,
+                                       systemAudio: false, microphone: false, screenName: "")
+        let res = RecorderFinishResult(url: tmp, error: "自检注入：保存失败（selftest injected save failure）", frames: 12, fileSize: 1)
+        applyFinishResult(res, elapsed: 1.0, info: info, warning: nil)
+    }
+
+    /// 录屏保存失败的屏幕级提示：NSAlert + 好；自检运行时不弹模态框，把文案记进报告。
+    private func presentSaveFailure(_ message: String) {
+        let msg = message.isEmpty ? recL("录制未能保存", "Recording could not be saved") : message
+        if SelfTest.isActive {
+            SelfTest.lastRecorderSaveFailure = msg
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = recL("录制未能保存", "Recording could not be saved")
+        alert.informativeText = msg
+        alert.addButton(withTitle: recL("好", "OK"))
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func stopResultResponse(_ result: RecorderFinishResult, elapsed: TimeInterval, info: RecorderSessionInfo, warning: String?) -> [String: Any] {
@@ -1955,7 +2270,7 @@ final class RecorderModule: FeatureModule {
 
     private func updateControlBar() {
         guard let panel = controlPanel else { return }
-        panel.update(elapsed: elapsedNow(), paused: phase == .paused, finishing: phase == .finishing, preparing: phase == .preparing)
+        panel.update(elapsed: elapsedNow(), paused: phase == .paused, finishing: phase == .finishing, preparing: phase == .preparing, saved: false)
     }
 
     private func elapsedNow() -> TimeInterval {
@@ -2247,7 +2562,11 @@ final class RecorderModule: FeatureModule {
         return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Movies", isDirectory: true)
     }
 
+    /// 仅自检用：把录屏输出目录改到临时隔离目录，避免在用户 Movies 目录留下 4K 测试文件。
+    private var selftestOutputDirOverride: URL?
+
     private func outputDirectoryURL() -> URL {
+        if let o = selftestOutputDirOverride { return o }
         return moviesDirectoryURL().appendingPathComponent(recMoviesFolderName, isDirectory: true)
     }
 

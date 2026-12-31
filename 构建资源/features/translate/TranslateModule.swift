@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import NaturalLanguage
 
 /// 翻译模块（动作前缀 `translate.`）。
 ///
@@ -8,7 +9,9 @@ import AppKit
 ///   失败时回退 MyMemory 公共接口，并在响应里用 `provider` / `fallback` 标明来源。
 /// - 翻译必须联网；用户文本会作为查询参数发送到上述公开服务。本模块不把用户文本写入磁盘、
 ///   不打印到日志，只持久化 `prefs.json`（默认目标语言、是否显示输入占位说明）。
-/// - 未接入 macOS 15+ 的 Translation 框架，界面与说明都明确写“翻译需联网”，不做离线假象。
+/// - 优先走 macOS 15+ 的 Apple Translation 框架做本机离线翻译（`LocalTranslation.swift`）；
+///   系统不支持、语言包未安装、语言不支持或本机翻译失败/超时，自动回退现有在线服务。
+///   可在偏好里关闭「优先本机」（`preferLocal`，默认开）。
 /// - 单次整体超时预算 15 秒（含回退）；文本上限 5000 字符（按 Swift Character 计数）。
 final class TranslateModule: FeatureModule {
     static let shared = TranslateModule()
@@ -27,6 +30,8 @@ final class TranslateModule: FeatureModule {
     private let myMemoryMaxBytes = 480
     /// 传给剪贴板的文本上限，防止异常大的 payload。
     private let maxClipboardChars = 200_000
+    /// 本机离线翻译最多占用的时间；失败/超时后把余下预算留给在线回退。
+    private let localTranslationBudget: TimeInterval = 4
 
     /// 支持的目标语言（Google / MyMemory 均接受的 RFC3066 风格代码）。
     private static let targetLanguages: [String] = [
@@ -76,6 +81,14 @@ final class TranslateModule: FeatureModule {
         case "translate.setPrefs":
             workQueue.async {
                 let result = self.applyPrefsUpdate(params)
+                DispatchQueue.main.async { reply(result) }
+            }
+            return true
+
+        case "translate.localStatus":
+            // 设置页用来决定是否显示「优先使用本机离线翻译」开关。
+            workQueue.async {
+                let result = self.localStatusReply()
                 DispatchQueue.main.async { reply(result) }
             }
             return true
@@ -147,7 +160,8 @@ final class TranslateModule: FeatureModule {
         }
 
         let requestedTo = (toRaw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefsTarget = loadPrefs().defaultTarget
+        let prefs = loadPrefs()
+        let prefsTarget = prefs.defaultTarget
         let to = normalizeLang(requestedTo.isEmpty ? prefsTarget : requestedTo)
         guard Self.targetLanguageSet.contains(to) else {
             return failure("invalid_lang", "不支持的目标语言")
@@ -157,6 +171,37 @@ final class TranslateModule: FeatureModule {
         }
 
         let deadline = Date().addingTimeInterval(overallTimeout)
+        var localFallback = false
+
+        // 0) 本机离线翻译（Apple Translation，macOS 15+；受 preferLocal 开关控制）。
+        //    只在语言包已安装时用；不支持/未安装/失败/超时都静默让位给下面的在线流程。
+        if prefs.preferLocal {
+            var triedLocal = false
+            if #available(macOS 15.0, *) {
+                #if canImport(Translation) && canImport(SwiftUI)
+                let localSource = from == "auto" ? localDetectLanguage(rawText) : from
+                if localSource != "auto", localSource != to {
+                    triedLocal = true
+                    let budget = max(1.0, min(localTranslationBudget, deadline.timeIntervalSinceNow))
+                    if let r = LocalTranslationService.shared.translateIfPossible(
+                        text: rawText, from: localSource, to: to, timeout: budget) {
+                        var out: [String: Any] = [
+                            "ok": true,
+                            "text": r.text,
+                            "provider": "apple",
+                            "fallback": false,
+                            "local": true,
+                            "from": from,
+                            "to": to
+                        ]
+                        if let d = r.detected, !d.isEmpty { out["detected"] = d }
+                        return out
+                    }
+                }
+                #endif
+            }
+            localFallback = triedLocal
+        }
 
         // 1) Google 公共接口（首选）
         var googleError: TranslateError
@@ -168,9 +213,11 @@ final class TranslateModule: FeatureModule {
                 "text": r.text,
                 "provider": "google",
                 "fallback": false,
+                "local": false,
                 "from": from,
                 "to": to
             ]
+            if localFallback { out["localFallback"] = true }
             if let d = r.detected, !d.isEmpty { out["detected"] = d }
             return out
         } catch let e as TranslateError {
@@ -197,9 +244,11 @@ final class TranslateModule: FeatureModule {
                 "text": r.text,
                 "provider": "mymemory",
                 "fallback": true,
+                "local": false,
                 "from": from,
                 "to": to
             ]
+            if localFallback { out["localFallback"] = true }
             if let d = r.detected, !d.isEmpty {
                 out["detected"] = d
                 if r.detectedEstimated { out["detectedEstimated"] = true }
@@ -479,6 +528,49 @@ final class TranslateModule: FeatureModule {
         return bestScore >= threshold ? bestCode : "en"
     }
 
+    // MARK: - 本机离线翻译（macOS 15+）辅助
+
+    /// 给本机翻译用：自动检测源语言。NaturalLanguage 判定更准；判不出时退回已有的
+    /// 脚本/常用词估算（该估算同时仍用于 MyMemory 回退）。
+    private func localDetectLanguage(_ text: String) -> String {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        if let raw = recognizer.dominantLanguage?.rawValue {
+            let n = normalizeLang(raw)
+            if Self.targetLanguageSet.contains(n) { return n }
+        }
+        return normalizeLang(heuristicDetect(text))
+    }
+
+    /// 本机离线翻译的可用性（设置页据此决定是否显示「优先本机」开关）。
+    /// 仅探测系统能力与系统翻译支持的语言，不触发语言包下载、不弹任何界面。
+    private func localStatusReply() -> [String: Any] {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let osVersion = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        var available = false
+        var reason = "os_too_old"
+        var supportedTargets: [String] = []
+        if #available(macOS 15.0, *) {
+            #if canImport(Translation) && canImport(SwiftUI)
+            available = true
+            reason = "ok"
+            supportedTargets = LocalTranslationService.supportedAppTargets(timeout: 2.0)
+            #else
+            reason = "framework_unavailable"
+            #endif
+        }
+        var out: [String: Any] = [
+            "ok": true,
+            "available": available,
+            "osSupported": available,
+            "reason": reason,
+            "osVersion": osVersion,
+            "preferLocal": loadPrefs().preferLocal
+        ]
+        if available { out["supportedTargets"] = supportedTargets }
+        return out
+    }
+
     // MARK: - 语言校验与偏好
 
     private func normalizeLang(_ raw: String) -> String {
@@ -522,8 +614,10 @@ final class TranslateModule: FeatureModule {
     private struct TranslatePrefs {
         var defaultTarget: String
         var showHint: Bool
+        /// 是否优先使用本机离线翻译（macOS 15+）；默认开。旧 prefs.json 没有该键时按 true。
+        var preferLocal: Bool
         var dictionary: [String: Any] {
-            ["defaultTarget": defaultTarget, "showHint": showHint]
+            ["defaultTarget": defaultTarget, "showHint": showHint, "preferLocal": preferLocal]
         }
     }
 
@@ -533,7 +627,7 @@ final class TranslateModule: FeatureModule {
 
     /// 只包含偏好，不含任何翻译内容。文件缺失/损坏时回退默认值。
     private func loadPrefs() -> TranslatePrefs {
-        var prefs = TranslatePrefs(defaultTarget: Self.defaultTarget, showHint: true)
+        var prefs = TranslatePrefs(defaultTarget: Self.defaultTarget, showHint: true, preferLocal: true)
         guard let data = try? Data(contentsOf: prefsFileURL()),
               let obj = try? JSONSerialization.jsonObject(with: data, options: []),
               let dict = obj as? [String: Any] else {
@@ -544,6 +638,7 @@ final class TranslateModule: FeatureModule {
             if Self.targetLanguageSet.contains(n) { prefs.defaultTarget = n }
         }
         if let h = dict["showHint"] as? Bool { prefs.showHint = h }
+        if let p = dict["preferLocal"] as? Bool { prefs.preferLocal = p }
         return prefs
     }
 
@@ -586,6 +681,13 @@ final class TranslateModule: FeatureModule {
                 return failure("invalid_prefs", "占位说明开关格式不正确")
             }
             prefs.showHint = b
+            touched = true
+        }
+        if let raw = params["preferLocal"] {
+            guard let b = raw as? Bool else {
+                return failure("invalid_prefs", "本机翻译开关格式不正确")
+            }
+            prefs.preferLocal = b
             touched = true
         }
         guard touched else { return prefsReply() }

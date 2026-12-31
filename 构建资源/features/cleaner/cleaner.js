@@ -3,8 +3,8 @@
 
   var DICT = {
     zh: {
-      kicker: '软件级清理',
-      title: '只清理应用缓存与日志',
+      kicker: '软件清理',
+      title: '清理 ~/Library/Caches 与 ~/Library/Logs 顶层条目',
       scope: '仅清理 ~/Library/Caches 与 ~/Library/Logs 中的应用缓存和日志，移到废纸篓可恢复，不碰系统文件和用户资料。',
       chipCaches: '~/Library/Caches',
       chipLogs: '~/Library/Logs',
@@ -33,6 +33,9 @@
       itemsUnit: '项',
       selectedPrefix: '已选',
       selectedSize: '合计',
+      selOther: '（其中 {n} 项不在当前筛选）',
+      confirmBreakdown: '其中缓存 {cache} 项、日志 {log} 项',
+      confirmOther: '；{n} 项不在当前筛选',
       kindCache: '缓存',
       kindLog: '日志',
       reveal: '在访达中显示',
@@ -71,7 +74,7 @@
     },
     en: {
       kicker: 'App-level Cleanup',
-      title: 'Clean app caches and logs only',
+      title: 'Clean top-level entries in ~/Library/Caches and ~/Library/Logs',
       scope: 'Only cleans app caches and logs under ~/Library/Caches and ~/Library/Logs. Items are moved to the Trash and can be restored; system files and user data are never touched.',
       chipCaches: '~/Library/Caches',
       chipLogs: '~/Library/Logs',
@@ -100,6 +103,9 @@
       itemsUnit: 'items',
       selectedPrefix: 'Selected',
       selectedSize: 'Total',
+      selOther: ' ({n} not in the current filter)',
+      confirmBreakdown: 'Caches: {cache}, logs: {log}',
+      confirmOther: '; {n} not in the current filter',
       kindCache: 'Cache',
       kindLog: 'Log',
       reveal: 'Reveal in Finder',
@@ -142,8 +148,8 @@
     '<div class="cl-page">',
     '  <section class="cl-hero">',
     '    <div class="cl-hero-main">',
-    '      <div class="cl-kicker" data-i18n="kicker">软件级清理</div>',
-    '      <h2 data-i18n="title">只清理应用缓存与日志</h2>',
+    '      <div class="cl-kicker" data-i18n="kicker">软件清理</div>',
+    '      <h2 data-i18n="title">清理 ~/Library/Caches 与 ~/Library/Logs 顶层条目</h2>',
     '      <p data-i18n="scope"></p>',
     '      <div class="cl-chips">',
     '        <span class="cl-chip" data-i18n="chipCaches">~/Library/Caches</span>',
@@ -213,7 +219,7 @@
     '      <button type="button" class="cl-btn cl-btn-primary" data-empty-scan></button>',
     '    </div>',
     '    <div class="cl-actionbar" data-actionbar hidden>',
-    '      <div class="cl-actionbar-info"><span data-i18n="selectedPrefix"></span> <b data-sel-count>0</b> <span data-i18n="itemsUnit"></span><i></i><span data-i18n="selectedSize"></span> <b data-sel-size>0 B</b></div>',
+    '      <div class="cl-actionbar-info"><span data-i18n="selectedPrefix"></span> <b data-sel-count>0</b> <span data-i18n="itemsUnit"></span><span class="cl-sel-other" data-sel-other hidden></span><i></i><span data-i18n="selectedSize"></span> <b data-sel-size>0 B</b></div>',
     '      <button type="button" class="cl-btn cl-btn-danger" data-clean disabled>',
     '        <span class="cl-spinner" data-clean-spinner hidden></span><span data-clean-label></span>',
     '      </button>',
@@ -636,6 +642,12 @@
 
     n.selCount.textContent = String(state.selectedCount);
     n.selSize.textContent = fmtBytes(state.selectedSize);
+    // CLN-01：跨筛选保留已选，但明确告诉用户有多少项不在当前筛选里
+    var otherN = Math.max(0, state.selectedCount - visSelected);
+    if (n.selOther) {
+      n.selOther.hidden = otherN <= 0;
+      n.selOther.textContent = otherN > 0 ? t('selOther').replace('{n}', String(otherN)) : '';
+    }
     n.actionbar.hidden = !(state.scanned && state.items.length > 0);
     updateControls();
   }
@@ -808,10 +820,22 @@
     var items = selectedItems();
     if (!items.length) return;
     var size = state.selectedSize;
+    // CLN-01：确认框列出缓存/日志两类数量，以及不在当前筛选里的已选数量，避免误清未见项
+    var visNow = visibleItems();
+    var visIds = {};
+    for (var vi = 0; vi < visNow.length; vi++) visIds[visNow[vi].id] = true;
+    var cacheN = 0, logN = 0, otherN = 0;
+    for (var si = 0; si < items.length; si++) {
+      if (items[si].kind === 'log') logN += 1; else cacheN += 1;
+      if (!visIds[items[si].id]) otherN += 1;
+    }
+    var confirmMsg = t('confirmText').replace('{n}', String(items.length)).replace('{size}', fmtBytes(size))
+      + ' ' + t('confirmBreakdown').replace('{cache}', String(cacheN)).replace('{log}', String(logN));
+    if (otherN > 0) confirmMsg += t('confirmOther').replace('{n}', String(otherN));
     var ok = false;
     try {
       ok = await state.api.confirm(
-        t('confirmText').replace('{n}', String(items.length)).replace('{size}', fmtBytes(size)),
+        confirmMsg,
         {
           title: t('confirmTitle'),
           okText: t('confirmOk'),
@@ -974,6 +998,7 @@
       actionbar: q('[data-actionbar]'),
       selCount: q('[data-sel-count]'),
       selSize: q('[data-sel-size]'),
+      selOther: q('[data-sel-other]'),
       clean: q('[data-clean]'),
       cleanSpinner: q('[data-clean-spinner]'),
       cleanLabel: q('[data-clean-label]'),

@@ -39,8 +39,17 @@
   var resizeTimer = null;
   var wheelAcc = 0;
   var searchRenderTimer = null;
-  var wheelLock = false;
   var wheelIdle = null;
+  var wheelCooldownUntil = 0;
+  var scrollSyncRAF = 0;
+  var scrollSyncTimer = null;
+  var forwardActive = false;
+  var forwardIdle = null;
+  var forwardStartLeft = 0;
+  var forwardAcc = 0;
+  var programmaticTarget = null;
+  var programmaticUntil = 0;
+  var snapRestoreTimer = null;
   var lastKeyEscapeAt = 0;
   var pending = new Map();
   var nextCallId = 1;
@@ -469,15 +478,17 @@
       refs.empty.appendChild(h('button', { class: 'lp-btn', type: 'button', 'data-act': 'retry', text: t('重试', 'Retry') }));
     } else if (q) {
       refs.empty.appendChild(h('div', { class: 'lp-empty-title', text: t('没有找到“' + q + '”', 'No results for "' + q + '"') }));
+      refs.empty.appendChild(h('div', { class: 'lp-empty-sub', text: t('试试更短的关键词，或按 Esc 清空搜索', 'Try a shorter keyword, or press Esc to clear the search') }));
     } else {
       refs.empty.appendChild(h('div', { class: 'lp-empty-title', text: t('没有找到应用', 'No apps found') }));
-      refs.empty.appendChild(h('div', { class: 'lp-empty-sub', text: t('请确认“应用程序”文件夹里有可用的 .app 应用。', 'Make sure the Applications folders contain valid .app bundles.') }));
+      refs.empty.appendChild(h('div', { class: 'lp-empty-sub', text: t('启动台会读取 /Applications、~/Applications、/System/Applications（最多两层子目录）里的有效 .app；如果这里为空，请确认这些位置有应用，损坏或重复的包不会收录。', 'The Launcher scans /Applications, ~/Applications and /System/Applications (up to two subfolder levels) for valid .app bundles. If this is empty, make sure apps exist there; damaged or duplicate bundles are skipped.') }));
       refs.empty.appendChild(h('button', { class: 'lp-btn', type: 'button', 'data-act': 'retry', text: t('重新读取', 'Reload') }));
     }
   }
 
   function appCell(app, scope, gid) {
-    var box = h('div', { class: 'lp-icon-box' });
+    // 提示只挂在图标盒/名称上：单元格空白处不再出现 tooltip（命中区只认图标+名称）
+    var box = h('div', { class: 'lp-icon-box', title: app.name });
     if (app.icon) {
       var img = h('img', { class: 'lp-icon', alt: '', draggable: 'false', decoding: 'async' });
       img.src = app.icon;
@@ -493,8 +504,7 @@
       class: 'lp-cell lp-app-cell', role: 'button', tabindex: '-1',
       'data-kind': 'app', 'data-path': app.path, 'data-scope': scope || 'main',
       // 分隔符也随语言：英文下用 ", "，不能用中文全角逗号。
-      'aria-label': app.name + (app.running ? t('，', ', ') + t('运行中', 'running') : ''),
-      title: app.name
+      'aria-label': app.name + (app.running ? t('，', ', ') + t('运行中', 'running') : '')
     };
     if (gid) props['data-gid'] = gid;
     return h('div', props, box, h('div', { class: 'lp-name', text: app.name, title: app.name }));
@@ -519,12 +529,11 @@
         tile.appendChild(mini);
       });
     }
-    var box = h('div', { class: 'lp-icon-box lp-icon-box--folder' }, tile);
+    var box = h('div', { class: 'lp-icon-box lp-icon-box--folder', title: group.name }, tile);
     return h('div', {
       class: 'lp-cell lp-folder-cell', role: 'button', tabindex: '-1',
       'data-kind': 'folder', 'data-gid': group.id,
-      'aria-label': t('文件夹 ', 'Folder ') + group.name + t('，', ', ') + apps.length + t(' 款应用', ' apps'),
-      title: group.name
+      'aria-label': t('文件夹 ', 'Folder ') + group.name + t('，', ', ') + apps.length + t(' 款应用', ' apps')
     }, box, h('div', { class: 'lp-name', text: group.name, title: group.name }));
   }
 
@@ -541,15 +550,73 @@
     refs.dots.replaceChildren(frag);
   }
 
-  function applyPageTransform() {
-    if (refs.track) refs.track.style.transform = 'translate3d(' + (-model.page * 100) + '%,0,0)';
-    if (refs.dots) {
-      Array.prototype.forEach.call(refs.dots.children, function (dot, i) {
-        var on = i === model.page;
-        dot.classList.toggle('is-active', on);
-        dot.setAttribute('aria-current', on ? 'page' : 'false');
-      });
+  function prefersReducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return false; }
+  }
+
+  function syncDots() {
+    if (!refs.dots) return;
+    Array.prototype.forEach.call(refs.dots.children, function (dot, i) {
+      var on = i === model.page;
+      dot.classList.toggle('is-active', on);
+      dot.setAttribute('aria-current', on ? 'page' : 'false');
+    });
+  }
+
+  // 翻页完全交给 .lp-viewport 的原生横向滚动（scroll-snap）。这里只在代码发起翻页时滚动到目标页。
+  // 程序化平滑滚动期间暂关 scroll-snap，避免多页 scrollTo 途中被吸附点截住。
+  function clearProgrammatic() {
+    cancelForwardScroll();
+    programmaticTarget = null;
+    if (snapRestoreTimer) { clearTimeout(snapRestoreTimer); snapRestoreTimer = null; }
+    if (refs.viewport) refs.viewport.classList.remove('is-paging');
+  }
+
+  function syncPageFromScroll() {
+    var vp = refs.viewport;
+    if (!vp || vp.hidden) return;
+    var w = vp.clientWidth || 0;
+    if (!w) return;
+    var pages = model.pages || 1;
+    var p = Math.max(0, Math.min(pages - 1, Math.round(vp.scrollLeft / w)));
+    if (p !== model.page) { model.page = p; syncDots(); }
+  }
+
+  function finishProgrammatic() {
+    if (programmaticTarget == null) return;
+    var target = programmaticTarget;
+    if (snapRestoreTimer) { clearTimeout(snapRestoreTimer); snapRestoreTimer = null; }
+    programmaticTarget = null;
+    var vp = refs.viewport;
+    if (vp) {
+      vp.classList.remove('is-paging');
+      // 平滑滚动未到位（超时/被系统暂停）：即时补齐到目标页，避免页码与滚动位置不一致
+      var w = vp.clientWidth || 0;
+      if (w > 0 && Math.abs(vp.scrollLeft - target * w) > 1) vp.scrollLeft = target * w;
     }
+    syncPageFromScroll();
+  }
+
+  function applyPageTransform(opts) {
+    var vp = refs.viewport;
+    if (vp) {
+      var left = model.page * (vp.clientWidth || 0);
+      var smooth = !!(opts && opts.smooth) && !prefersReducedMotion();
+      if (smooth && Math.abs(vp.scrollLeft - left) > 1 && ('scrollBehavior' in document.documentElement.style)) {
+        programmaticTarget = model.page;
+        programmaticUntil = Date.now() + 900;
+        vp.classList.add('is-paging');
+        clearTimeout(snapRestoreTimer);
+        snapRestoreTimer = setTimeout(finishProgrammatic, 950);
+        try { vp.scrollTo({ left: left, top: 0, behavior: 'smooth' }); }
+        catch (e) { finishProgrammatic(); vp.scrollLeft = left; }
+      } else {
+        clearProgrammatic();
+        if (Math.abs(vp.scrollLeft - left) > 1) vp.scrollLeft = left;
+      }
+    }
+    syncDots();
   }
 
   function setPage(p) {
@@ -557,7 +624,7 @@
     p = Math.max(0, Math.min(pages - 1, p));
     if (p === model.page) { applyPageTransform(); return false; }
     model.page = p;
-    applyPageTransform();
+    applyPageTransform({ smooth: true });
     return true;
   }
 
@@ -583,14 +650,16 @@
     if (loading) refs.loadingText.textContent = t('正在读取应用…', 'Reading apps…');
     refs.viewport.hidden = loading || items.length === 0;
     refs.empty.hidden = loading || items.length > 0;
-    refs.dots.hidden = loading || items.length === 0 || pages <= 1 || !!q;
+    // LAU-02：搜索态多页也显示分页指示（不再因 q 非空而隐藏）；单页/空/加载中仍隐藏
+    refs.dots.hidden = loading || items.length === 0 || pages <= 1;
     refs.searchClear.hidden = !model.search;
     if (!loading && items.length === 0) renderEmpty(q);
     else if (loading) refs.empty.replaceChildren();
     if (loading || items.length === 0) {
       refs.track.replaceChildren();
       refs.dots.replaceChildren();
-      refs.track.style.transform = 'translate3d(0,0,0)';
+      clearProgrammatic();
+      if (refs.viewport) refs.viewport.scrollLeft = 0;
     } else {
       var frag = document.createDocumentFragment();
       for (var p = 0; p < pages; p++) {
@@ -607,7 +676,7 @@
       }
       refs.track.replaceChildren(frag);
       buildDots(pages);
-      applyPageTransform();
+      applyPageTransform();   // 重建后把滚动位置对齐到当前页（即时，不播动画）
     }
     renderFolder();
     applyRovingFocus();
@@ -683,7 +752,9 @@
   function measureLayout() {
     if (!refs.viewport) return false;
     var w = refs.viewport.clientWidth || root.clientWidth || window.innerWidth || 1200;
-    var h = refs.viewport.clientHeight;
+    // .lp-viewport 的热区已延伸到整屏（top/bottom 负偏移），行数/每页数量必须按舞台（.lp-stage）高度算，
+    // 否则会多算出行、改变每页应用数。
+    var h = (refs.stage && refs.stage.clientHeight) || refs.viewport.clientHeight;
     if (!h || h <= 0) {
       h = Math.max(200, (root.clientHeight || window.innerHeight || 700) - 110);
     }
@@ -740,6 +811,7 @@
       closeCtx();
       var changed = measureLayout();
       if (changed) render();
+      else applyPageTransform();   // 宽度变化但布局未变：重新对齐每页宽度，当前页不漂移
       if (model.folderId) renderFolder();
     }, 90);
   }
@@ -785,6 +857,8 @@
       setTimeout(function () {
         try {
           if (opts.mode === 'prompt') { refs.modalInput.focus(); refs.modalInput.select(); }
+          // 危险操作（卸载应用、删除文件夹等）默认焦点落在「取消」：回车不会误确认（与全屏浮层/原生确认一致）。
+          else if (opts.danger || opts.focusCancel) refs.modalCancel.focus();
           else refs.modalOk.focus();
         } catch (e) { /* ignore */ }
       }, 20);
@@ -847,8 +921,8 @@
   }
 
   function openApp(path) {
+    if (!path) return;
     var app = appByPath(path);
-    if (!app) return;
     var now = Date.now();
     if (openGuard[path] && now - openGuard[path] < 1500) return;
     openGuard[path] = now;
@@ -1072,6 +1146,7 @@
     }
     openModal({
       mode: 'prompt', title: title, initial: initial,
+      desc: t('文件夹只是启动台里的归类，不会移动磁盘上的应用；名称最多 40 字。', 'Folders only group apps in the Launcher; apps on disk are not moved. Names can be up to 40 characters.'),
       placeholder: t('例如：工作、影音、开发', 'e.g. Work, Media, Dev'),
       okText: t('创建', 'Create'), cancelText: t('取消', 'Cancel'),
       validate: function (val) { return validateGroupName(val, null); }
@@ -1399,6 +1474,29 @@
     else closeOverlay();
   }
 
+  // 命中区只认图标盒/名称本身（或其内部元素）。140×134 单元格的空白不是交互区：
+  // 悬停放大、按下轻缩、点击、右键、拖拽起点都以此为准（键盘焦点环/拖放落点解析不受影响）。
+  // 合成事件（测试/自动化）target 可能是 .lp-cell，此时按坐标落在图标盒/名称矩形内再判定。
+  function isItemArtHit(e, cell) {
+    var t = e && e.target;
+    if (t && t.closest && t.closest('.lp-icon-box, .lp-name')) return true;
+    if (!cell) return false;
+    var x = e ? e.clientX : 0, y = e ? e.clientY : 0;
+    if (!x && !y) return false;
+    var r;
+    var box = cell.querySelector('.lp-icon-box');
+    if (box) {
+      r = box.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+    var nm = cell.querySelector('.lp-name');
+    if (nm) {
+      r = nm.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+    return false;
+  }
+
   function handleCell(cell) {
     if (!cell) return;
     if (cell.dataset.kind === 'folder') { openFolder(cell.dataset.gid); return; }
@@ -1426,6 +1524,22 @@
     }
   }
 
+  // 顶部栏/圆点栏的空白已通过 pointer-events:none 穿透给 .lp-viewport（为了整屏都能原生横滑），
+  // 点击/右键命中的会是 .lp-page。这里按原来的命中区域还原语义：这些空白不算背景 blankClick。
+  function inChromeBand(e, includeDots) {
+    var y = e && e.clientY;
+    if (typeof y !== 'number') return false;
+    if (refs.top && refs.top.getBoundingClientRect) {
+      var t = refs.top.getBoundingClientRect();
+      if (y >= t.top && y <= t.bottom) return true;
+    }
+    if (includeDots && refs.dots && !refs.dots.hidden && refs.dots.getBoundingClientRect) {
+      var d = refs.dots.getBoundingClientRect();
+      if (y >= d.top && y <= d.bottom) return true;
+    }
+    return false;
+  }
+
   function onRootClick(e) {
     var target = e.target;
     if (refs.modal && !refs.modal.hidden) {
@@ -1442,14 +1556,15 @@
     if (actEl && root.contains(actEl)) { handleAct(actEl, e); return; }
     if (model.folderId) {
       var fcell = target.closest ? target.closest('.lp-cell') : null;
-      if (fcell && refs.folderPanel.contains(fcell)) { handleCell(fcell); return; }
+      if (fcell && refs.folderPanel.contains(fcell) && isItemArtHit(e, fcell)) { handleCell(fcell); return; }
       if (target.closest && target.closest('.lp-folder-panel')) return;
       closeFolder();
       return;
     }
     var cell = target.closest ? target.closest('.lp-cell') : null;
-    if (cell) { handleCell(cell); return; }
+    if (cell && isItemArtHit(e, cell)) { handleCell(cell); return; }
     if (target.closest && target.closest('.lp-top,.lp-dots,.lp-folder-layer')) return;
+    if (inChromeBand(e, true)) return;
     blankClick();
   }
 
@@ -1458,7 +1573,7 @@
     var target = e.target;
     if (model.folderId) {
       var fc = target.closest ? target.closest('.lp-cell[data-kind="app"]') : null;
-      if (fc && refs.folderPanel.contains(fc)) {
+      if (fc && refs.folderPanel.contains(fc) && isItemArtHit(e, fc)) {
         e.preventDefault();
         try { fc.focus({ preventScroll: true }); } catch (e2) { /* ignore */ }
         openAppMenu(fc.dataset.path, e.clientX, e.clientY);
@@ -1466,7 +1581,7 @@
       return;
     }
     var cell = target.closest ? target.closest('.lp-cell') : null;
-    if (cell) {
+    if (cell && isItemArtHit(e, cell)) {
       e.preventDefault();
       try { cell.focus({ preventScroll: true }); } catch (e2) { /* ignore */ }
       if (cell.dataset.kind === 'folder') openFolderMenu(cell.dataset.gid, e.clientX, e.clientY);
@@ -1474,6 +1589,7 @@
       return;
     }
     if (target.closest && target.closest('.lp-top')) return;
+    if (inChromeBand(e, false)) return;
     e.preventDefault();
     openBgMenu(e.clientX, e.clientY);
   }
@@ -1795,6 +1911,7 @@
     if (ctxOpen || (refs.modal && !refs.modal.hidden)) return;
     var cell = e.target && e.target.closest ? e.target.closest('.lp-cell') : null;
     if (!cell) return;
+    if (!isItemArtHit(e, cell)) return;   // 从格子空白按下不拖动图标
     var kind = cell.dataset.kind;
     if (kind !== 'app' && kind !== 'folder') return;
     if (model.search.trim()) return;
@@ -1816,7 +1933,7 @@
   function onPointerMove(e) {
     if (!dragInfo || e.pointerId !== dragInfo.pointerId) return;
     if (!dragInfo.active) {
-      if (Math.abs(e.clientX - dragInfo.startX) < 6 && Math.abs(e.clientY - dragInfo.startY) < 6) return;
+      if (Math.abs(e.clientX - dragInfo.startX) < 10 && Math.abs(e.clientY - dragInfo.startY) < 10) return;
       dragInfo.active = true;
       model.drag = { path: dragInfo.path, scope: dragInfo.scope, gid: dragInfo.gid };
       dragInfo.cell.classList.add('is-dragging');
@@ -1988,31 +2105,112 @@
     }
   }
 
-  // ---------- 滚轮翻页 ----------
-  function resetWheelIdle() {
-    clearTimeout(wheelIdle);
-    wheelIdle = setTimeout(function () { wheelLock = false; wheelAcc = 0; }, 200);
+  // ---------- 横向翻页 = 原生滚动；这里只做垂直鼠标滚轮兜底 ----------
+  // 横向触控板手势一律不拦截（不 preventDefault），交给 .lp-viewport 的原生 scroll-snap：
+  // WebKit 自己处理 phase/惯性/橡皮筋/吸附与手势排队。只监听 passive，不吞任何后续事件。
+  // 垂直方向（鼠标滚轮）容器本身不可滚，作为分页兜底；不锁定整段动画，连续档位按顺序翻页。
+  function applyScrollSync() {
+    var vp = refs.viewport;
+    if (!vp || vp.hidden) return;
+    if (programmaticTarget != null) {
+      var w = vp.clientWidth || 0;
+      var arrived = w > 0 && Math.abs(vp.scrollLeft - programmaticTarget * w) <= 1;
+      if (!arrived && Date.now() < programmaticUntil) return;   // 平滑翻页途中：页码/圆点以目标页为准
+      finishProgrammatic();
+      return;
+    }
+    syncPageFromScroll();
+  }
+
+  // scroll 事件用 rAF 合并（每帧最多一次；不读布局、不重建 DOM）。
+  // rAF 在窗口不可见/离屏时可能暂停：80ms 兜底保证页码/圆点仍能同步（可见时不会走到兜底）。
+  function onViewportScroll() {
+    if (!scrollSyncRAF && !scrollSyncTimer) {
+      scrollSyncRAF = requestAnimationFrame(function () {
+        scrollSyncRAF = 0;
+        if (scrollSyncTimer) { clearTimeout(scrollSyncTimer); scrollSyncTimer = null; }
+        applyScrollSync();
+      });
+      scrollSyncTimer = setTimeout(function () {
+        scrollSyncTimer = null;
+        if (scrollSyncRAF) { cancelAnimationFrame(scrollSyncRAF); scrollSyncRAF = 0; }
+        applyScrollSync();
+      }, 80);
+    }
+  }
+
+  // 指针直接落在搜索框/圆点按钮等交互控件上时，横向手势仍会命中控件而非 .lp-viewport（顶部/圆点容器的空白处
+  // 已通过 pointer-events:none 穿透到滚动容器）：这里把位移转交给同一个 .lp-viewport。
+  // 逐事件跟随、不 preventDefault、不锁；期间临时关吸附，停手后恢复 mandatory 由浏览器吸附。
+  // 不再限制「单次手势最多跨一页」：松手后由吸附落到最近页，长滑可以连续跨页，更接近原生。
+  function cancelForwardScroll() {
+    if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+    forwardActive = false;
+    forwardAcc = 0;
+    if (refs.viewport) refs.viewport.classList.remove('is-forwarding');
+  }
+
+  function endForwardScroll() {
+    if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+    if (!forwardActive) return;
+    forwardActive = false;
+    forwardAcc = 0;
+    if (refs.viewport) refs.viewport.classList.remove('is-forwarding');
+    onViewportScroll();   // 恢复吸附后同步页码（随后的 scroll 事件也会同步）
+  }
+
+  function forwardHorizontal(dx, k) {
+    var vp = refs.viewport;
+    if (!vp) return;
+    var w = vp.clientWidth || 0;
+    if (!w) return;
+    if (!forwardActive) {
+      forwardActive = true;
+      forwardStartLeft = vp.scrollLeft;
+      forwardAcc = 0;
+      vp.classList.add('is-forwarding');
+    }
+    clearTimeout(forwardIdle);
+    // 触控板惯性阶段的 wheel 事件会持续到来，80ms 无事件才认为手势结束；只缩短停手→吸附的等待。
+    forwardIdle = setTimeout(endForwardScroll, 80);
+    var pages = model.pages || 1;
+    var lo = 0;
+    var hi = Math.max(0, (pages - 1) * w);
+    forwardAcc += dx * k;
+    vp.scrollLeft = Math.max(lo, Math.min(hi, forwardStartLeft + forwardAcc));
   }
 
   function onWheel(e) {
     if (!visible || model.folderId || modalState || ctxOpen) return;
-    if (e.ctrlKey) return;
+    if (e.ctrlKey) return;   // 触控板捏合缩放
     var dx = e.deltaX || 0, dy = e.deltaY || 0;
-    var dominant = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-    var k = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 360 : 1);
-    var delta = dominant * k;
-    if (wheelLock) {
-      if (e.cancelable) e.preventDefault();
-      resetWheelIdle();
+    // 横向（或偏横向）手势：完全不处理，不阻止默认行为，让原生滚动接手。
+    if (Math.abs(dx) > 0 && Math.abs(dx) >= Math.abs(dy) * 0.5) {
+      if (programmaticTarget != null) clearProgrammatic();   // 新原生手势打断程序化平滑翻页
+      wheelAcc = 0;
+      var kk = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 360 : 1);
+      if (refs.viewport && !refs.viewport.contains(e.target)) {
+        // 指针在顶部搜索区/底部圆点等非滚动区域：把横向位移交给同一滚动容器（可复现、不吞事件）
+        forwardHorizontal(dx, kk);
+      } else if (forwardActive) {
+        endForwardScroll();   // 回到滚动区：交还原生滚动
+      }
       return;
     }
-    if (e.cancelable) e.preventDefault();
-    wheelAcc += delta;
-    resetWheelIdle();
+    if (!dy) return;
+    if (forwardActive) endForwardScroll();
+    var now = Date.now();
+    if (now < wheelCooldownUntil) return;   // 只合并过密的垂直档位，不拦截事件
+    var k = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 360 : 1);
+    var d = dy * k;
+    if (wheelAcc && (d > 0) !== (wheelAcc > 0)) wheelAcc = 0;   // 方向反转重新累计
+    wheelAcc += d;
+    clearTimeout(wheelIdle);
+    wheelIdle = setTimeout(function () { wheelAcc = 0; }, 180);
     if (Math.abs(wheelAcc) >= 36) {
       var dir = wheelAcc > 0 ? 1 : -1;
       wheelAcc = 0;
-      if (turnPage(dir)) wheelLock = true;
+      if (turnPage(dir)) wheelCooldownUntil = now + 140;
     }
   }
 
@@ -2023,11 +2221,39 @@
     root.addEventListener('focusin', onRootFocusIn);
     root.addEventListener('input', onRootInput);
     root.addEventListener('pointerdown', onPointerDown);
+    // LAU-04：按下轻缩（只在命中图标/名称时；整格空白不触发）——与浮层版一致
+    root.addEventListener('pointerdown', function (e) {
+      var c = e.target && e.target.closest && e.target.closest('.lp-cell');
+      if (c && c.dataset.kind !== 'spacer' && isItemArtHit(e, c)) c.classList.add('is-pressed');
+    }, true);
+    var clearPressed = function () {
+      Array.prototype.forEach.call(root.querySelectorAll('.lp-cell.is-pressed'), function (c) { c.classList.remove('is-pressed'); });
+    };
+    root.addEventListener('pointerup', clearPressed, true);
+    root.addEventListener('pointercancel', clearPressed, true);
+    document.addEventListener('pointerup', clearPressed, true);
     root.addEventListener('pointermove', onPointerMove);
+    // 名称 hover 同步放大图标（由 JS 加 class，不依赖 :has；macOS 12 也生效）
+    root.addEventListener('pointerover', function (e) {
+      var n = e.target && e.target.closest && e.target.closest('.lp-name');
+      if (!n) return;
+      var cell = n.closest('.lp-cell');
+      var ic = cell && cell.querySelector('.lp-icon-box');
+      if (ic) ic.classList.add('is-name-hover');
+    });
+    root.addEventListener('pointerout', function (e) {
+      var n = e.target && e.target.closest && e.target.closest('.lp-name');
+      if (!n) return;
+      if (e.relatedTarget && n.contains(e.relatedTarget)) return;
+      var cell = n.closest('.lp-cell');
+      var ic = cell && cell.querySelector('.lp-icon-box');
+      if (ic) ic.classList.remove('is-name-hover');
+    });
     root.addEventListener('pointerup', onPointerUp);
     root.addEventListener('pointercancel', onPointerCancel);
     root.addEventListener('click', onSuppressAfterDrag, true);
-    root.addEventListener('wheel', onWheel, { passive: false });
+    if (refs.viewport) refs.viewport.addEventListener('scroll', onViewportScroll, { passive: true });
+    root.addEventListener('wheel', onWheel, { passive: true });
   }
 
   function bindGlobalEvents() {
@@ -2116,6 +2342,7 @@
     if (!mounted || !root) return;
     var changed = measureLayout();
     if (changed) render();
+    else applyPageTransform();
     focusSearchSoon();
     if (!model.loaded) {
       if (!model.loading) fetchList({ full: true });
@@ -2155,6 +2382,13 @@
 
   var settings = [
     {
+      id: 'launcherScanScope',
+      type: 'note',
+      label: { zh: '启动台收录范围', en: 'Launcher scan scope' },
+      desc: { zh: '读取 /Applications、~/Applications、/System/Applications（最多两层子目录）里的有效 .app；损坏或重复的包不会收录。',
+              en: 'Scans /Applications, ~/Applications and /System/Applications (up to two subfolder levels) for valid .app bundles; damaged or duplicate bundles are skipped.' }
+    },
+    {
       id: 'showDockIcon',
       label: { zh: '在程序坞显示「流光拾账」图标', en: 'Show Liuguang Shizhang icon in Dock' },
       desc: { zh: '默认开启。开启后主程序图标出现在程序坞，点击打开看板主窗口。启动台另有独立入口「流光启动台」图标（随主程序启动并常驻程序坞，点击直接打开启动台）。关闭后只保留菜单栏图标（打开启动台时仍会临时显示）。',
@@ -2176,28 +2410,6 @@
         } catch (e) { return false; }
       }
     },
-    {
-      id: 'showMenuBarIcon',
-      label: { zh: '显示启动台菜单栏图标', en: 'Show Launcher menu bar icon' },
-      desc: { zh: '默认开启。菜单栏会出现启动台图标：左键点击打开/收起启动台浮层，右键可打开启动台或隐藏此图标。',
-        en: 'On by default. A launcher icon appears in the menu bar: left-click toggles the Launcher overlay, right-click opens the launcher or hides this icon.' },
-      type: 'toggle',
-      default: true,
-      async get(a) {
-        try {
-          var r = await a.call('launcher.prefs.get', {});
-          if (r && r.prefs && typeof r.prefs.showMenuBarIcon === 'boolean') return r.prefs.showMenuBarIcon;
-        } catch (e) { /* ignore */ }
-        return true;
-      },
-      async set(v, a) {
-        try {
-          var r = await a.call('launcher.prefs.set', { showMenuBarIcon: !!v });
-          settingsToast(a, r, v ? '已显示启动台菜单栏图标' : '已隐藏启动台菜单栏图标');
-          return !!(r && r.ok !== false);
-        } catch (e) { return false; }
-      }
-    }
   ];
 
   function registerFeature() {

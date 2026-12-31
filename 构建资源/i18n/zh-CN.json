@@ -48,7 +48,7 @@
     "py.services.stopped": "已临时收起 {0} 个第三方后台服务{1}；打开对应软件会自动放回",
     "py.services.unknown": "未知的服务开关操作",
     "py.services.willStop": "将临时收起 {0} 个第三方后台服务{1}（打开软件自动放回）",
-    "py.share.badPin": "口令不对，请重新扫码",
+    "py.share.badPin": "口令不对，请对照电脑上的口令重试",
     "py.share.emptyList": "共享列表已经是空的",
     "py.share.fileMissing": "文件不存在",
     "py.share.fileRemoved": "这个文件已从共享列表移除",
@@ -582,7 +582,29 @@
     "set.capture.ask.desc": "关闭（默认）：保存直接写到上面的文件夹，不弹选择框。",
     "set.capture.done.title": "完成时同时保存一份文件",
     "set.capture.done.desc": "关闭（默认）：「完成」只复制到剪贴板并关闭编辑器；开启后同时保存一份 PNG 到上面的文件夹。",
-    "set.capture.saveFail": "设置保存失败"
+    "set.capture.saveFail": "设置保存失败",
+    "set.menubar.launcherIcon": "启动台图标",
+    "set.menubar.launcherDesc": "显示启动台菜单栏图标；点击打开/收起启动台。",
+    "set.menubar.hubPrefix": "快捷面板：",
+    "set.menubar.hubSuffix": "（日历 · 剪贴板 · 翻译）",
+    "set.menubar.recover": "五项全部隐藏后仍可用快捷键（启动台、快捷面板）或重新打开应用恢复。",
+    "share.timedOut": "启动超时，请关闭后重试",
+    "share.readFailRetry": "状态读取失败，正在自动重试…",
+    "share.startTimeout": "启动超时，请关闭后重试",
+    "status.ax.traffic": "流量总量与记录状态",
+    "set.menubar.allHidden": "菜单栏图标已全部隐藏；仍可用快捷键（启动台、快捷面板）或重新打开应用恢复。",
+    "kRefreshBusy": "正在刷新…",
+    "share.copyPin": "复制地址+口令",
+    "share.pinLabel": "口令：",
+    "share.portLabel": " · 端口 ",
+    "share.copyPinHead": "流光拾账 · 文件互传",
+    "share.copyPinAddr": "地址：",
+    "share.copyPinPass": "口令：",
+    "share.copyPinLink": "链接（含口令）：",
+    "share.copyPinHint": "在另一台电脑的浏览器打开上面的地址，输入口令即可上传/下载文件。",
+    "share.copyPinOk": "地址和口令已复制",
+    "share.copyPinFail": "复制失败，请手动复制",
+    "share.copyFileBtn": "\">拷贝</button>"
   },
   "swift": {
     "about.appName": "流光拾账",
@@ -654,7 +676,11 @@
     "update.noVersion": "官网清单缺少版本号",
     "window.title": "流光拾账",
     "share.starting": "正在启动文件互传…",
-    "share.startTimeout": "文件互传启动超时，请重试；若仍失败，请检查端口 8765–8776 是否被其他程序占用。",
-    "share.warnNoLan": "未连接局域网 / Wi‑Fi（或没有可用的局域网地址），手机现在无法连接。请先连接 Wi‑Fi，再点「重新开启」。"
+    "share.startTimeout": "启动超时，请关闭后重试",
+    "share.warnNoLan": "未连接局域网 / Wi‑Fi（或没有可用的局域网地址），手机现在无法连接。请先连接 Wi‑Fi，再点「重新开启」。",
+    "status.ax.traffic": "流量总量与记录状态",
+    "share.copyFileOk": "已拷贝，可在访达中按 ⌘V 粘贴一份副本",
+    "share.copyFileFail": "拷贝失败",
+    "share.copyFileMissing": "文件不存在或已被移走"
   }
 }

@@ -305,7 +305,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 16px;
+  padding: 4px 12px;
   border: 1px solid var(--clb-line);
   border-radius: var(--clb-radius);
   background: var(--clb-card);
@@ -324,14 +324,15 @@
 .clb-row.is-busy { opacity: .6; pointer-events: none; }
 .clb-row-main { flex: 1 1 auto; min-width: 0; cursor: pointer; }
 .clb-row-main:focus-visible { outline: 2px solid var(--clb-blue); outline-offset: 2px; border-radius: 8px; }
-.clb-row-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+.clb-row-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 1px; }
 .clb-kind {
   display: inline-block;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
   background: var(--clb-blue-soft);
   color: var(--clb-blue);
-  font-size: 11.5px;
+  font-size: 10px;
+  line-height: 1.3;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -360,10 +361,10 @@
   line-height: 1.3;
   white-space: nowrap;
 }
-.clb-time { margin-left: auto; font-size: 12px; color: var(--clb-muted); white-space: nowrap; }
+.clb-time { margin-left: auto; font-size: 10.5px; color: var(--clb-muted); white-space: nowrap; }
 .clb-preview {
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 11.5px;
+  line-height: 1.35;
   color: var(--clb-ink);
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -371,11 +372,11 @@
 .clb-text-preview {
   white-space: pre-wrap;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.clb-sub { margin-top: 5px; font-size: 12px; line-height: 1.45; color: var(--clb-muted); overflow-wrap: anywhere; }
+.clb-sub { margin-top: 2px; font-size: 11px; line-height: 1.3; color: var(--clb-muted); overflow-wrap: anywhere; }
 .clb-url-host { font-size: 14px; font-weight: 600; color: var(--clb-ink); overflow-wrap: anywhere; }
 .clb-url-full { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: var(--clb-muted); word-break: break-all; }
 .clb-img-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -392,8 +393,25 @@
 .clb-file { display: flex; flex-direction: column; gap: 2px; padding: 3px 0; min-width: 0; }
 .clb-file-name { font-size: 13.5px; font-weight: 500; color: var(--clb-ink); word-break: break-all; }
 .clb-file-path { font-size: 11.5px; line-height: 1.4; color: var(--clb-muted); word-break: break-all; }
-.clb-row-side { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; flex: none; width: auto; }
-.clb-row-side .clb-btn { width: auto; padding: 7px 10px; font-size: 12.5px; white-space: nowrap; }
+.clb-row-side { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; flex: none; width: auto; }
+.clb-row-side .clb-btn { width: auto; padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
+/* CLIP-01：行内「更多」菜单（置顶/删除收进去，行高保持 ≤56） */
+.clb-morebox { position: relative; flex: none; }
+.clb-morebox > summary { list-style: none; width: 30px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--clb-line); border-radius: 8px; background: #fff; color: var(--clb-ink2, #5b667a); font-size: 16px; font-weight: 700; cursor: pointer; user-select: none; }
+.clb-morebox > summary::-webkit-details-marker { display: none; }
+.clb-morebox > summary:hover { background: #f3f5fb; }
+.clb-morebox > summary:focus-visible { outline: 2px solid var(--clb-blue); outline-offset: 2px; }
+.clb-morebox[open] > summary { background: #eef2fb; border-color: var(--clb-blue); }
+.clb-morebox:not([open]) .clb-moremenu { display: none; }
+.clb-moremenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 132px; padding: 4px;
+  display: flex; flex-direction: column; background: #fff; border: 1px solid var(--clb-line); border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(20, 30, 60, .18); }
+.clb-moreitem { display: flex; align-items: center; min-height: 32px; width: 100%; padding: 6px 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--clb-ink, #1b2333); font-size: 12.5px; text-align: left; cursor: pointer; white-space: nowrap; }
+.clb-moreitem:hover, .clb-moreitem:focus-visible { background: #eef2fb; outline: none; }
+.clb-more-danger { color: #b42318; }
+.clb-moreitem.clb-btn-pin-on { color: var(--clb-blue); font-weight: 600; }
 
 /* ---------- 空状态 / 加载更多 ---------- */
 .clb-empty {

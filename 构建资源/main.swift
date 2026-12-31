@@ -16,7 +16,7 @@ func lgBluetoothPowerGet() -> Int32
 @_silgen_name("IOBluetoothPreferenceSetControllerPowerState")
 func lgBluetoothPowerSet(_ state: Int32)
 
-let kVersion = "1.2.1"
+let kVersion = "1.2.2"
 let kLabel = "com.liuliangkanban.app"
 let kHome = NSHomeDirectory()
 // 0.10.0：数据目录可用环境变量覆盖（测试隔离用；正常启动不设置）
@@ -563,6 +563,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             // 0.9.63：左键直接开面板，不再先弹一层菜单。状态、开关、维护入口
             // 全部搬进「设置」页；右键只留退出，守住「关窗不退出」这条约定。
             btn.toolTip = tr("status.tooltip")
+            // MB-01：固定可读名称（tooltip 保留）；读数更新时在下方同步带当前读数。
+            btn.setAccessibilityLabel(tr("status.ax.traffic"))
             btn.title = " " + tr("status.reading")
             btn.target = self
             btn.action = #selector(statusBarClicked(_:))
@@ -700,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         add((en ? "Launcher" : "启动台") + "  " + hc.label(for: "launcher"), #selector(openLauncherFromMainMenu))
         add((en ? "Calendar…" : "日历…") + "  " + hc.label(for: "quickpanel"), #selector(openQuickCalendar))
         add(en ? "Clipboard…" : "剪贴板…", #selector(openQuickClipboard))
-        add(en ? "Translate…" : "文本翻译…", #selector(openQuickTranslate))
+        add(en ? "Translate…" : "翻译…", #selector(openQuickTranslate))
         menu.addItem(.separator())
         add((en ? "Screenshot" : "区域截图") + "  " + hc.label(for: "capture.region"), #selector(menuQuickScreenshot))
         add((en ? "Long Capture" : "长截图") + "  " + hc.label(for: "capture.long"), #selector(menuQuickLong))
@@ -906,6 +908,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if NSApp.isActive { usageSystemAsleep = false; usageScreenIsLocked = false }
         usageSyncVisibility()
         refreshIfStale()
+        // P0-4：应用回前台/窗口重新获得焦点时通知页面（截图、录屏页据此自动复检权限与状态）。
+        if NSApp.isActive {
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('tb-app-active')); true", completionHandler: nil)
+        }
     }
 
     // MARK: - 使用统计 v2：活跃区间的窗口 / 系统状态通知
@@ -1117,7 +1123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         "getProcesses", "stopResidual", "serviceSwitch", "powerMode", "getStatus",
         "getAutostart", "setAutostart", "resetAutostart",
         "fileShareStart", "fileShareStop", "fileShareStatus", "fileShareAdd", "fileShareReveal",
-        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore",
+        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore", "fileShareCopyFile",
         "releaseServices", "restoreManaged", "residentSwitch",
         "getApps", "uninstallApp",
         "setCurrentTab",
@@ -1146,7 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // 这几个由 Swift 原生处理（要弹选文件面板 / 生成二维码 / 管理进程），不转发给 Python
     private let nativeActions: Set<String> = [
         "fileShareStart", "fileShareStop", "fileShareStatus", "fileShareAdd", "fileShareReveal",
-        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore",
+        "fileShareRemove", "fileShareClear", "fileShareRestart", "fileShareRestore", "fileShareCopyFile",
         "setCurrentTab",
         "refreshNow", "openDataFolder", "quitAppAction", "appAutostartToggle",
         // 0.9.65：官网/更新按钮改由原生处理（之前漏进 nativeActions，被转发给
@@ -1489,6 +1495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "fileShareStatus":  return shareStatus()
         case "fileShareAdd":     return addShareFiles()
         case "fileShareReveal":  return revealShare(payload["name"] as? String)
+        case "fileShareCopyFile": return copyShareFile(payload["name"] as? String)
         case "fileShareRemove":  return removeShareFile(payload["name"] as? String)
         case "fileShareClear":   return clearShareFiles()
         case "fileShareRestore": return restoreShareFiles(payload)
@@ -1911,9 +1918,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                                                   withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(atPath: kSupport,
                                                   withIntermediateDirectories: true)
-        let chars = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+        // 口令：只用小写字母 + 数字（去掉 i/l/o/0/1 这些容易看混的），6 位好记好输入；校验不区分大小写。
+        let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
         var token = ""
-        for _ in 0..<8 { token.append(chars.randomElement()!) }
+        for _ in 0..<6 { token.append(chars.randomElement()!) }
         shareToken = token
 
         let p = Process()
@@ -2101,6 +2109,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return jsonReply(["ok": true])
     }
 
+    /// 拷贝共享文件：把文件本身写进系统剪贴板（等价于访达里对文件按 ⌘C），可在访达任意位置 ⌘V 粘贴出副本。
+    private func copyShareFile(_ name: String?) -> String {
+        guard let n = name, !n.isEmpty else { return jsonReply(["ok": false, "msg": tr("share.copyFileFail")]) }
+        let safe = (n as NSString).lastPathComponent
+        let p = (kShareDir as NSString).appendingPathComponent(safe)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue else {
+            return jsonReply(["ok": false, "msg": tr("share.copyFileMissing")])
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let ok = pb.writeObjects([URL(fileURLWithPath: p) as NSURL])
+        return jsonReply(ok ? ["ok": true, "msg": tr("share.copyFileOk")] : ["ok": false, "msg": tr("share.copyFileFail")])
+    }
+
     /// 0.9.62：后台把共享目录里图片的缩略图备好。网页只读缓存，不生成、不卡顿；
     /// 新加的文件最迟下一次 20 秒刷新就能看到图。
     private func warmShareThumbs() {
@@ -2174,6 +2197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                                   "hiddenCount": hidden.count]
         if shareStarting { out["starting"] = true }
         if !shareLastError.isEmpty { out["error"] = shareLastError }
+        // XFER-01：12 秒超时（或自检强制）——页面据此显示超时并可点「关闭」清掉半启动服务
+        if !running && !shareStarting && shareLastError == tr("share.startTimeout") { out["timedOut"] = true }
         var loopback = false
         if running {
             let st = readShareState()
@@ -2195,6 +2220,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
         }
         return jsonReply(out)
+    }
+
+    // MARK: 自检辅助（仅 LIUGUANG_SELFTEST 调用；普通启动不触发）
+
+    /// 自检：直接走 App 自己的白名单动作（与网页按钮同一条 runAction 路径）。
+    func selfTestRunAction(_ name: String, _ payload: [String: Any] = [:]) -> [String: Any] {
+        // 原生动作（互传/窗口等）走 runNativeAction；纯 python 转发动作走 runAction（与网页按钮同一分发）。
+        let s: String
+        if nativeActions.contains(name) {
+            s = runNativeAction(name, payload: payload)
+        } else {
+            s = runAction(name, payload: payload)
+        }
+        let d = s.data(using: .utf8) ?? Data()
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? ["ok": false, "msg": s]
+    }
+
+    /// 自检：流量总量状态项的 AX 名称/tooltip（MB-01）。
+    func selfTestMenuBarAX() -> [String: Any] {
+        var d: [String: Any] = ["expectedLabel": tr("status.ax.traffic")]
+        if let b = statusItem.button {
+            d["label"] = b.accessibilityLabel() ?? ""
+            d["toolTip"] = b.toolTip ?? ""
+            d["title"] = b.title
+        }
+        return d
+    }
+
+    /// 自检：强制「启动中且已超过 12 秒」状态，验证原生超时返回 timedOut/error 与页面「可点关闭」。
+    func selfTestForceShareStartTimeout() {
+        shareStarting = true
+        shareStartAt = Date().addingTimeInterval(-13)
+        shareLastError = ""
+        shareURL = ""
+        sharePort = 0
+        shareToken = "selftest"
     }
 
     private func runAction(_ name: String, payload: [String: Any]) -> String {

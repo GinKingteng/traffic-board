@@ -18,6 +18,10 @@ html, body {
   height: 100%;
   overflow: hidden;
   isolation: isolate;
+  /* 分页滚动热区的上下延伸量：必须与 .lp-top / .lp-dots 的实际高度一致（见 .lp-viewport / .lp-page）。
+     页签版默认 68/46；全屏浮层在下方 .lo-root.lp-root 覆盖为 104/130。 */
+  --lp-top-h: 68px;
+  --lp-dots-h: 46px;
   color: #fff;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -63,13 +67,29 @@ html, body {
 .lp-root button { font-family: inherit; }
 .lp-root input { font-family: inherit; }
 
-/* 全屏浮层：参考 LaunchOS，整屏盖住菜单栏与程序坞；搜索条在顶部居中、网格顶行按参考上移、紧接搜索条下方（padding-top 26px），
-   页码点停在屏幕底部上方（约 119pt）。 */
-.lo-root .lp-top { padding-top: 60px; }
+/* 全屏浮层：窗口是整屏 frame + 层级 19（低于 Dock 20 / 菜单栏 24），菜单栏与 Dock 叠在启动台之上保持可见；
+   模糊壁纸仍铺满整屏（两者背后也是虚化壁纸，与参考图一致）。内容按屏幕 visibleFrame 的上下内缩量让位：
+   --lo-inset-top / --lo-inset-bottom 由原生按当前屏幕注入（LauncherModule.applyOverlayInsets），
+   默认 38/90 是参考机 1920×1243 的实测值（菜单栏 38、程序坞 90）；未注入时保持参考布局不变。
+   搜索条在顶部居中、网格顶行紧接搜索条下方（padding-top 26px），页码点停在程序坞上方（参考机约 y=1125）。 */
+.lo-root .lp-top { padding-top: calc(var(--lo-inset-top) + 22px); }
+.lo-root.lp-root {
+  --lo-inset-top: 38px;
+  --lo-inset-bottom: 90px;
+  /* .lo-root .lp-top = (insetTop + 22) + 34(搜索条) + 10；.lp-dots = 24(圆点) + (insetBottom + 16)。
+     参考机：104 / 130。滚动热区沿用这两个高度，与上面两处 padding 同步变化。 */
+  --lp-top-h: calc(var(--lo-inset-top) + 66px);
+  --lp-dots-h: calc(var(--lo-inset-bottom) + 40px);
+}
 .lo-root .lp-searchbar { width: clamp(210px, 12.5vw, 260px); }
-.lo-root .lp-page { align-items: flex-start; padding-top: 26px; }
+.lo-root .lp-page {
+  align-items: flex-start;
+  /* 页面顶 + 滚动容器上延量 = 原「舞台顶 + 26px」的网格起点；底部再留出圆点栏高度。 */
+  padding-top: calc(var(--lp-top-h) + 26px);
+  padding-bottom: var(--lp-dots-h);
+}
 .lo-root .lp-grid { align-content: flex-start; }
-.lo-root .lp-dots { height: auto; min-height: 46px; padding-bottom: 106px; }
+.lo-root .lp-dots { height: auto; min-height: 46px; padding-bottom: calc(var(--lo-inset-bottom) + 16px); }
 .lp-root button:focus-visible { outline: 2px solid rgba(255, 255, 255, .65); outline-offset: 2px; }
 
 /* 顶部搜索 */
@@ -82,7 +102,11 @@ html, body {
   justify-content: center;
   gap: 10px;
   padding: 24px 24px 10px;
+  /* 空白处不接收指针：让横滑命中下方铺满整屏的 .lp-viewport（原生滚动）；
+     搜索框/按钮等直接子元素单独恢复 pointer-events:auto。 */
+  pointer-events: none;
 }
+.lp-top > * { pointer-events: auto; }
 .lp-searchbar {
   position: relative;
   display: flex;
@@ -174,13 +198,36 @@ html, body {
   position: relative;
   z-index: 2;
 }
-.lp-viewport { position: absolute; inset: 0; overflow: hidden; }
+/* 翻页 = 原生横向滚动 + CSS scroll-snap（零依赖，触控板 phase/惯性/橡皮筋/吸附/排队由 WebKit 处理）。
+   滚动热区覆盖整屏：.lp-viewport 用负的 top/bottom 延伸到顶部搜索区与底部圆点下方，
+   顶部栏/圆点容器 pointer-events:none（只有搜索框、按钮、圆点自己接收指针），
+   空白处横滑命中的就是真正的滚动容器，由 WebKit 原生处理，不再经 JS 转发。
+   JS 只同步页码/圆点并用 scrollTo 做程序化跳转，不再用 transform 过渡或 wheel 锁。 */
+.lp-viewport {
+  position: absolute;
+  top: calc(-1 * var(--lp-top-h));
+  right: 0;
+  bottom: calc(-1 * var(--lp-dots-h));
+  left: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.lp-viewport::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* 程序化平滑翻页期间临时关闭吸附：避免多页 scrollTo 途中被吸附点截住（只覆盖动画期间） */
+.lp-viewport.is-paging { scroll-snap-type: none; }
+/* 指针直接落在搜索框/圆点按钮上横滑时，位移转交本容器；手势期间关吸附，停手后恢复由浏览器吸附 */
+.lp-viewport.is-forwarding { scroll-snap-type: none; }
+/* 方案 C（混合分页，默认关闭）：JS 开关打开后去掉原生吸附，由原生 NSEvent phase 闸门丢弃惯性、
+   松手后 JS 用 transform 收尾 240ms 再同帧交还 scrollLeft。关闭时不加该 class，保持 x mandatory。 */
+.lp-viewport.lp-hybrid-paging { scroll-snap-type: none; }
 .lp-track {
   display: flex;
   width: 100%;
   height: 100%;
-  transition: transform .36s cubic-bezier(.22, .78, .2, 1);
-  will-change: transform;
 }
 .lp-page {
   flex: 0 0 100%;
@@ -190,6 +237,13 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 页面是整屏高（滚动容器已延伸到全屏），用等量 padding 把内容区还原成舞台高度：
+     页签版上下 = 顶部栏/圆点栏高度；全屏浮层在 .lo-root .lp-page 覆盖顶部（+26）与底部。 */
+  padding-top: var(--lp-top-h);
+  padding-bottom: var(--lp-dots-h);
+  /* 每页独立布局/绘制，缩小失效与重排范围；不再用 scroll-snap-stop:always（一次手势会被硬停在单页）。 */
+  contain: layout paint;
+  scroll-snap-align: start;
 }
 .lp-grid {
   display: grid;
@@ -210,7 +264,8 @@ html, body {
   width: var(--lp-pitch, 140px);
   height: var(--lp-cell-h, 134px);
   padding-top: 0;
-  cursor: pointer;
+  /* 空白格不是交互区：指针用默认箭头，手型只在图标盒/名称上 */
+  cursor: default;
   outline: none;
 }
 .lp-cell::before {
@@ -250,10 +305,19 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 8px 14px rgba(4, 8, 30, .30));
-  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
+  border-radius: 22.5%;
+  /* 不用 filter: drop-shadow：它让每个图标多一次离屏合成 + 高斯模糊，翻页滚入新瓦片时很贵；
+     box-shadow 用同一张绘制缓存，圆角与 .lp-icon 的 22.5% 对齐，观感等价。 */
+  box-shadow: 0 8px 14px rgba(4, 8, 30, .30);
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1);
 }
-.lp-cell:hover .lp-icon-box { transform: scale(1.08); will-change: transform; }
+/* 悬停放大只认图标盒本身；名称悬停时同步放大图标（:has 不支持时仅图标盒自身生效） */
+.lp-icon-box:hover { transform: scale(1.05); }
+/* 名称悬停放大图标：由 JS 在名称 pointerover/out 时加/去 .is-name-hover，不依赖 :has（兼容 macOS 12 / Safari 15.0–15.3）。 */
+.lp-icon-box.is-name-hover { transform: scale(1.05); }
+.lp-cell.is-pressed .lp-icon-box { transform: scale(.985); }
+.lp-cell > .lp-icon-box,
+.lp-cell > .lp-name { cursor: pointer; }
 .lp-icon {
   width: 100%;
   height: 100%;
@@ -301,7 +365,11 @@ html, body {
 }
 
 /* 文件夹缩略图（九宫格） */
-.lp-icon-box--folder { filter: drop-shadow(0 10px 16px rgba(5, 10, 45, .28)); }
+.lp-icon-box--folder {
+  border-radius: 25%;
+  /* 与 .lp-folder-tile 的 25% 圆角对齐；不再用昂贵的 drop-shadow filter。 */
+  box-shadow: 0 10px 16px rgba(5, 10, 45, .28);
+}
 .lp-folder-tile {
   width: 100%;
   height: 100%;
@@ -352,7 +420,10 @@ html, body {
   gap: 0;
   height: 46px;
   padding-bottom: 12px;
+  /* 空白处不接收指针：让横滑命中下方铺满整屏的 .lp-viewport；只有圆点按钮自己接收指针。 */
+  pointer-events: none;
 }
+.lp-dots > * { pointer-events: auto; }
 .lp-dot {
   position: relative;
   width: 24px;
@@ -542,8 +613,8 @@ html, body {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 28px;
-  padding: 5px 11px;
+  min-height: 32px;
+  padding: 7px 11px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -556,6 +627,24 @@ html, body {
 .lp-ctx-item:disabled { opacity: .38; cursor: default; }
 .lp-ctx-danger:not(:disabled) { color: #ff8f8f; }
 .lp-ctx-sep { height: 1px; margin: 5px 6px; background: rgba(255, 255, 255, .12); }
+.lp-ctx-subwrap { position: relative; }
+.lp-ctx-has-sub { justify-content: space-between; }
+.lp-ctx-arrow { opacity: .55; margin-left: 12px; font-size: 15px; line-height: 1; }
+.lp-ctx-sub {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: -6px;
+  min-width: 190px;
+  max-width: 300px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(27, 35, 51, .98);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .45);
+}
+.lp-ctx-sub.is-left { left: auto; right: calc(100% + 4px); }
 .lp-ctx-label {
   padding: 7px 11px 3px;
   font-size: 10.5px;
@@ -669,7 +758,7 @@ html, body {
   background: rgba(255, 255, 255, .16);
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .7);
 }
-.lp-cell.is-dragover .lp-icon-box { transform: scale(1.08); }
+.lp-cell.is-dragover .lp-icon-box { transform: scale(1.04); }
 .lp-cell.is-drop::before {
   opacity: 1;
   background: rgba(255, 255, 255, .18);
@@ -698,7 +787,8 @@ html, body {
   transform-origin: center;
   transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .18s cubic-bezier(.2, .8, .2, 1);
 }
-.lo-root.lp-root.is-open { opacity: 1; transform: scale(1); }
+/* 入场结束后用 none 而不是 scale(1)：不留一个常驻的全屏 transform 合成层。 */
+.lo-root.lp-root.is-open { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .lo-root.lp-root { transition: none; transform: none; opacity: 1; }
   .lp-track, .lp-icon-box, .lp-cell::before, .lp-dot::before, .lp-searchbar, .lp-glass-btn,

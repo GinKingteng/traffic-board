@@ -285,6 +285,8 @@
 .cap-chip{background:#f3f5fa;color:var(--cap-ink2);font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:8px;gap:5px}
 .cap-chip::before{width:6px;height:6px;box-shadow:none;background:#22b573}
 .cap-chip.warn::before{background:#e0a03a}
+/* P2-04：辅助功能「可选，不影响截图」的页首徽标用中性灰点，不再用警告色 */
+.cap-chip.opt::before{background:#9aa4b8}
 .cap-grid{gap:12px;margin-bottom:12px}
 .cap-card{padding:14px 16px 13px;border-radius:14px}
 .cap-card-head{margin-bottom:10px}
@@ -298,6 +300,8 @@
 .cap-longrow .cap-big{flex:0 1 auto;min-height:44px}
 .cap-runhint{display:none}  /* 2026-12-29：按钮下面的操作提示句删掉——按 Esc 取消、框选后干什么都已在「?」帮助与按钮文案里 */
 .cap-root.cap-perm-ok .cap-perm{display:none}
+/* P2-03：历史项「已截断」标记（partial），在元信息里以醒目一点的颜色显示 */
+.cap-hmeta .cap-htag{color:var(--cap-amber-ink);font-weight:700}
 
 /* OCR 结果文本框可聚焦选取文字：outline:none 与全局焦点规则同权重且后注入，会盖掉焦点环；
    这里单独补回来，键盘 Tab 到它时能看见焦点。 */
@@ -305,6 +309,22 @@
 
 /* OCR 结果里的就地译文：与识别结果同卡片，上面一条分隔线 */
 .cap-occtrans { border-top: 1px solid var(--cap-line); margin-top: 8px; }
+.cap-occtrans[hidden], .cap-ocrtext[hidden] { display: none; }
+/* 空结果/失败/翻译失败留在卡内：错误条 + 重试按钮（CAP-03 / H-16） */
+.cap-ocrerror {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+  font-size: 12px; line-height: 1.5; color: #b42318; background: #fef3f2;
+  border-bottom: 1px solid #fecdca; word-break: break-word;
+}
+.cap-ocrerror[hidden] { display: none; }
+.cap-ocrerror > span { flex: 1 1 auto; min-width: 0; }
+.cap-ocrerror .cap-btn { flex: 0 0 auto; }
+.cap-ocrerror.is-empty { color: var(--cap-muted); background: #f7f9fc; border-bottom-color: var(--cap-line); }
+/* 译文头里的目标语言下拉（只重译，不重跑 OCR） */
+.cap-ocrlang {
+  height: 26px; max-width: 150px; padding: 0 6px; font-size: 12px;
+  color: var(--cap-ink); background: #fff; border: 1px solid var(--cap-line); border-radius: 7px;
+}
 
 /* 保存设置卡片：保存目录 + 每次询问 + 完成时同时保存 */
 .cap-save-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }

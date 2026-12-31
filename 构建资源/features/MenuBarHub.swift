@@ -21,15 +21,19 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
     }
     private var fallbackWindow: NSWindow?
     private var escMonitor: Any?
-    private var globalEscMonitor: Any?
-    /// 每个页签用自己的紧凑尺寸：日历对齐浮引的 760×480，剪贴板/翻译略高一点放列表。
-    private func size(for tab: String) -> NSSize {
-        switch tab {
-        case "clipboard": return NSSize(width: 760, height: 520)
-        case "translate": return NSSize(width: 760, height: 480)
-        default: return NSSize(width: 760, height: 480)
-        }
+    /// 截图/选区进行中：popover 保持打开、Esc 不关面板。
+    private var captureHold = false
+    func setCaptureHold(_ on: Bool) { captureHold = on }
+    var popoverWindowForCapture: NSWindow? {
+        guard popover?.isShown == true else { return nil }
+        return popover?.contentViewController?.view.window
     }
+    private var savedPolicy: NSApplication.ActivationPolicy?
+    private var globalEscMonitor: Any?
+    /// 用户 2026-12-30 要求：三个页签统一用日历面板的尺寸（760×480），切换页签窗口不再变大小；
+    /// 剪贴板/翻译在这个尺寸内适配（内容滚动），不再各自设置窗口大小。
+    private static let panelSize = NSSize(width: 760, height: 480)
+    private func size(for tab: String) -> NSSize { return MenuBarHub.panelSize }
 
     private override init() { super.init() }
 
@@ -74,38 +78,78 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
         return true
     }
 
+    private func normalizedTab(_ tab: String) -> String {
+        return ["calendar", "clipboard", "translate"].contains(tab) ? tab : "calendar"
+    }
+
+    /// 面板已显示时切页：不关闭、不重载，保留各模块已输入的内容；只改尺寸并通知页面激活对应页签。
+    private func switchTab(_ wanted: String) {
+        currentTab = wanted
+        // 尺寸固定为日历面板大小，切页只换内容，不改窗口尺寸/页面帧。
+        NSApp.activate(ignoringOtherApps: true)
+        webView?.evaluateJavaScript("window.__hubActivate && window.__hubActivate('\(wanted)'); true", completionHandler: nil)
+    }
+
+    /// 启动台要打开时先把快捷面板收起（G-04 互斥）。
+    func closePanel() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.closePanel() }
+            return
+        }
+        if let pop = popover, pop.isShown { pop.performClose(nil) }
+        if let p = savedPolicy { savedPolicy = nil; _ = NSApp.setActivationPolicy(p) }
+    }
+
     func show(tab: String, anchor: NSView?) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.show(tab: tab, anchor: anchor) }
             return
         }
-        let requested = (tab.isEmpty || tab == "last") ? currentTab : tab
-        let wanted = ["calendar", "clipboard", "translate"].contains(requested) ? requested : "calendar"
+        // G-04：打开面板前先关启动台（立即收起，面板才能显示在屏幕最上层）。
+        LauncherModule.shared.dismissImmediatelyForHub()
+        let explicit = !(tab.isEmpty || tab == "last")
+        let requested = explicit ? tab : currentTab
+        let wanted = normalizedTab(requested)
+        // G-06：已显示时，指向别的页→切页不关不重载；指向当前页→关；未指定→保持当前（不重载）。
+        if let pop = popover, pop.isShown {
+            if !explicit { return }
+            if wanted == currentTab { pop.performClose(nil) } else { switchTab(wanted) }
+            return
+        }
         if !buildIfNeeded() {
-            let a = NSAlert(); a.messageText = "找不到快捷面板页面"; a.informativeText = "请重新安装应用，features/hub/hub.html 缺失。"; a.runModal()
+            // SET-01：本地化、无内部路径、仅「好」；细节只写日志。
+            NSLog("MenuBarHub: quick panel page missing (hub.html not found in resources)")
+            let en = currentLanguage().hasPrefix("en")
+            let a = NSAlert()
+            a.messageText = en ? "Quick Panel resources are missing. Reinstall Liuguang Shizhang."
+                               : "快捷面板资源缺失，请重新安装流光拾账"
+            a.informativeText = ""
+            a.addButton(withTitle: en ? "OK" : "好")
+            a.runModal()
             return
         }
         currentTab = wanted
-        let sz = size(for: wanted)
-        if let wv = webView { wv.frame = NSRect(origin: .zero, size: sz) }
-        popover?.contentSize = sz
         if let url = hubURL(tab: wanted), let wv = webView {
             let readRoot = url.deletingLastPathComponent().deletingLastPathComponent()
             wv.loadFileURL(url, allowingReadAccessTo: readRoot)
         }
         guard let pop = popover else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        // 菜单栏里的图标可能都被用户隐藏了；这时在屏幕顶部放一个 2×2 透明锚点，让快捷面板照样能弹出。
         var anchorView: NSView? = anchor
         if anchorView == nil || anchorView?.window == nil || anchorView?.window?.isVisible != true {
             anchorView = fallbackAnchorView()
         }
         guard let host = anchorView else { return }
         if pop.isShown { pop.performClose(nil) }
+        // 2026-12-31（实录验证后改）：先降级 accessory 并激活（当前 Space 生效），再弹出 popover；
+        // 否则（regular 后台 App）面板/窗口会被系统放到 App 起始桌面 Space。
+        if savedPolicy == nil {
+            let prev = NSApp.activationPolicy()
+            if prev != .accessory { savedPolicy = prev; _ = NSApp.setActivationPolicy(.accessory) }
+        }
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         pop.show(relativeTo: host.bounds, of: host, preferredEdge: .minY)
         // 让弹出面板拿到键盘焦点：否则 Esc / 输入会落在别的窗口，用户以为界面卡住。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            NSApp.activate(ignoringOtherApps: true)
             if let win = self?.webView?.window {
                 win.makeKey()
                 win.makeFirstResponder(self?.webView)
@@ -113,8 +157,9 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
         }
         if escMonitor == nil {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                if event.keyCode == 53, let self = self, self.popover?.isShown == true {
-                    self.popover?.performClose(nil)
+                if event.keyCode == 53, let self = self, !self.captureHold, self.popover?.isShown == true {
+                    // G-05 / P1：Esc 先交给页面逐层消费（确认框 → 搜索清空/输入失焦），页面说没消费才关面板。
+                    self.handleEscapeKey()
                     return nil
                 }
                 return event
@@ -124,8 +169,25 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
         if globalEscMonitor == nil {
             globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 if event.keyCode == 53 {
-                    DispatchQueue.main.async { if self?.popover?.isShown == true { self?.popover?.performClose(nil) } }
+                    DispatchQueue.main.async {
+                        guard let self = self, !self.captureHold, self.popover?.isShown == true else { return }
+                        self.handleEscapeKey()
+                    }
                 }
+            }
+        }
+    }
+
+    /// Esc 逐层：先问页面 `window.__hubEscape()`（确认框/搜索/输入框等局部层）；返回 true 表示已消费，不关面板。
+    /// 页面没有消费（或尚未加载）才 `performClose`。由本地/全局 Esc 监听调用；页面内 window keydown 用同一套逻辑。
+    private func handleEscapeKey() {
+        guard let pop = popover, pop.isShown else { return }
+        guard let wv = webView else { pop.performClose(nil); return }
+        wv.evaluateJavaScript("(window.__hubEscape && window.__hubEscape()) ? true : false") { [weak self] result, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let handled = (result as? Bool) ?? ((result as? NSNumber)?.boolValue ?? false)
+                if !handled { self.popover?.performClose(nil) }
             }
         }
     }
@@ -160,11 +222,34 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
             return
         }
         if let pop = popover, pop.isShown {
-            pop.performClose(nil)
+            let explicit = !(tab.isEmpty || tab == "last")
+            if !explicit { pop.performClose(nil); return }
+            let wanted = normalizedTab(tab)
+            if wanted == currentTab { pop.performClose(nil) } else { switchTab(wanted) }
             return
         }
+        // 未显示：未指定（⌥F）→ 打开上次页签；指定 → 打开指定页。
         show(tab: tab, anchor: anchor)
     }
+
+    // MARK: - 自检辅助（仅 LIUGUANG_SELFTEST / --selftest）
+
+    var selfTestIsShown: Bool { popover?.isShown == true }
+    var selfTestCurrentTab: String { currentTab }
+    /// 仅自检：快捷面板内容尺寸与 WebView 帧尺寸（用于验证切换页签不变大小）。
+    var selfTestPanelSize: [Double] {
+        let sz = popover?.contentSize ?? .zero
+        return [Double(sz.width), Double(sz.height)]
+    }
+    var selfTestWebFrameSize: [Double] {
+        let f = webView?.frame.size ?? .zero
+        return [Double(f.width), Double(f.height)]
+    }
+    func selfTestWebView() -> WKWebView? { webView }
+    func selfTestShow(tab: String) { show(tab: tab, anchor: nil) }
+    func selfTestToggle(tab: String) { toggle(tab: tab, anchor: nil) }
+    func selfTestEscape() { handleEscapeKey() }
+    func selfTestClose() { closePanel() }
 
     private func reply(id: Int, result: [String: Any]) {
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [])) ?? Data("{\"ok\":false}".utf8)
@@ -201,9 +286,7 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.currentTab = wanted
-                let sz = self.size(for: wanted)
-                self.popover?.contentSize = sz
-                self.webView?.frame = NSRect(origin: .zero, size: sz)
+                // 切页不改窗口尺寸（统一 760×480），只回复 ok。
                 self.reply(id: id, result: ["ok": true])
             }
             return
@@ -217,8 +300,15 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
     func popoverDidClose(_ notification: Notification) {
         if let m = escMonitor { NSEvent.removeMonitor(m); escMonitor = nil }
         if let m = globalEscMonitor { NSEvent.removeMonitor(m); globalEscMonitor = nil }
+        if let p = savedPolicy { savedPolicy = nil; _ = NSApp.setActivationPolicy(p) }
         HotkeyCenter.shared.setWebTextInputFocused(false, source: "hub")
         webView?.evaluateJavaScript("window.__hubHide && window.__hubHide()", completionHandler: nil)
+    }
+
+    /// 截图/长截图/整屏/录屏会话期间禁止 transient 自动关闭：AppKit 在点击 popover 外部（如截图遮罩）时
+    /// 会先询问此方法；hold 返回 false 保持面板显示，正常状态返回 true 保持点外部自动收起。
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        return !CaptureHold.active
     }
 
     // MARK: WKUIDelegate

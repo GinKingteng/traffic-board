@@ -819,9 +819,9 @@ body{padding-top:18px}
     <div class="brand">
       <div class="logo">
         <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
-          <path d="M3 17.5L8.5 12L12.5 15.5L18 8L23 12.5" stroke="#fff" stroke-width="2.2"
+          <path d="M3 17.5L8.5 12L12.5 15.5L18 8L23 12.5" stroke="currentColor" stroke-width="2.2"
                 stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="8.5" cy="12" r="2" fill="#fff"/><circle cx="18" cy="8" r="2" fill="#fff"/>
+          <circle cx="8.5" cy="12" r="2" fill="currentColor"/><circle cx="18" cy="8" r="2" fill="currentColor"/>
         </svg>
       </div>
       <h1 data-i18n="k0001">流光拾账</h1>
@@ -1274,6 +1274,21 @@ body{padding-top:18px}
                 <span class="toggle-knob"></span>
               </button>
             </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title" data-i18n="set.menubar.launcherIcon">启动台图标</div>
+                <div class="set-row-desc" data-i18n="set.menubar.launcherDesc">显示启动台菜单栏图标；点击打开/收起启动台。</div>
+              </div>
+              <button class="toggle" id="mbLauncher" type="button" role="switch" aria-checked="true" aria-label="启动台图标" data-i18n-aria-label="set.menubar.launcherIcon">
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-desc" id="mbHubHotkey">快捷面板：—</div>
+                <div class="set-row-desc" data-i18n="set.menubar.recover">五项全部隐藏后仍可用快捷键（启动台、快捷面板）或重新打开应用恢复。</div>
+              </div>
+            </div>
           </section>
         </div>
 
@@ -1376,6 +1391,7 @@ body{padding-top:18px}
           <div class="sacts">
             <button class="sbtn primary" id="btnShareToggle" data-i18n="k0070">开启文件互传</button>
             <button class="sbtn" id="btnShareCopy" style="display:none" data-i18n="k0071">复制地址</button>
+            <button class="sbtn" id="btnShareCopyPin" style="display:none" data-i18n="share.copyPin">复制地址+口令</button>
             <button class="sbtn" id="btnShareRestart" style="display:none" data-i18n="k0072">重新开启（换 WiFi 后点）</button>
             <button class="sbtn" id="btnShareOpen" data-i18n="k0073">在访达中打开共享文件夹</button>
           </div>
@@ -2283,7 +2299,7 @@ function prow(x, kind){
 function listFocusSnapshot(root){
   const ae = document.activeElement;
   if(!ae || ae === document.body || !root || !root.contains(ae)) return null;
-  const attrs = ["data-stop", "data-remove", "data-reveal", "data-restore"];
+  const attrs = ["data-stop", "data-remove", "data-reveal", "data-restore", "data-copy"];
   let el = ae;
   while(el && el !== root && el.nodeType === 1){
     for(let i = 0; i < attrs.length; i++){
@@ -2307,11 +2323,21 @@ function listFocusRestore(root, snap){
   }
 }
 let pRenderSig = "";
+// 规范化签名：对象键排序后再序列化（Swift 字典 JSON 键顺序不保证稳定；数据没变时不能整块重建列表，H-13）
+function stabSig(v){
+  if(Array.isArray(v)) return v.map(stabSig);
+  if(v && typeof v === "object"){
+    const o = {};
+    Object.keys(v).sort().forEach(k => { o[k] = stabSig(v[k]); });
+    return o;
+  }
+  return v;
+}
 function renderProcesses(d){
   const root = document.getElementById("tabResident") || document.body;
   const fsnap = listFocusSnapshot(root);
   pData = d; pSum = d.summary;
-  const sig = JSON.stringify([d.summary, d.running, d.residual, d.always]);
+  const sig = JSON.stringify(stabSig([d.summary, d.running, d.residual, d.always]));
   if(sig !== pRenderSig){
     pRenderSig = sig;
     $("#rSum").innerHTML = rSumHtml();
@@ -2407,8 +2433,14 @@ $("#autoReset").onclick = () => {
     loadAutostart();
   }, err => toast((err && err.msg) || t("k0242"), true));
 };
+const powerState = { mode: "" };
+function restorePowerSelect(el){
+  const cur = {"温和":"gentle","标准":"standard","彻底":"full"}[powerState.mode] || "";
+  if(el) el.value = cur;
+}
 function renderBadges(power, services){
   if(power){
+    powerState.mode = power.mode || "";
     $("#pwBadge").innerHTML = t("k0243") + esc(dispPower(power.mode)) + "</b>";
     $("#powerSel").value = {"温和":"gentle","标准":"standard","彻底":"full"}[power.mode] || "";
   }
@@ -2650,9 +2682,16 @@ $("#powerSel").onchange = e => {
   const label = m === "restore" ? t("k0253")
     : t("k0254") + optLabel + t("k0255");
   askConfirm(label + t("k0256"))
-    .then(yes => { if(!yes){ e.target.value = ""; return null; } return tbCall("powerMode", {mode:m}); })
-    .then(r => { if(!r) return; toast(r.msg, !r.ok); loadProcesses(); })
-    .catch(err => toast((err && err.msg) || t("k0242"), true));
+    .then(yes => { if(!yes){ restorePowerSelect(e.target); return null; } return tbCall("powerMode", {mode:m}); })
+    .then(r => {
+      if(!r) return;
+      // H-21：失败/取消回滚到真实档位（不把下拉清空），并重新读取真实状态
+      if(r.ok === false) restorePowerSelect(e.target);
+      toast(r.msg, !r.ok);
+      tbCall("getStatus", {}).then(g => { if(g && g.ok) renderBadges(g.power, g.services); }, () => {});
+      loadProcesses();
+    })
+    .catch(err => { restorePowerSelect(e.target); toast((err && err.msg) || t("k0242"), true); });
 };
 
 tbCall("getStatus", {}).then(r => { if(r && r.ok) renderBadges(r.power, r.services); }, () => {});
@@ -2705,7 +2744,7 @@ function waitHostThenRestore(){
 if(document.readyState === "complete") waitHostThenRestore();
 else window.addEventListener("load", waitHostThenRestore, { once: true });
 /* ---------- v2.6 文件互传 ---------- */
-var shareBusy = false, shareRunning = false;
+var shareBusy = false, shareRunning = false, sharePin = "";
 function fmtSize(n){
   if(n < 1024) return n + " B";
   if(n < 1048576) return (n/1024).toFixed(1) + " KB";
@@ -2725,10 +2764,12 @@ function renderShare(r){
   const fsnap = listFocusSnapshot(root);
   const starting = !!r.starting;
   const loop = !!r.loopback;
+  const timedOut = !!r.timedOut && !r.running && !starting;
   const usable = !!r.running && !loop && !!r.url;
-  shareRunning = !!(r.running || starting);
+  // timedOut：原生/页面判定启动超时（XFER-01）——不再显示「正在启动…」，按钮仍可点「关闭文件互传」以清掉半启动服务，再开启即重试。
+  shareRunning = !!(r.running || starting || timedOut);
   const st = $("#shareState");
-  st.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0258")) : t("k0068"));
+  st.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0258")) : (timedOut ? t("share.timedOut") : t("k0068")));
   st.className = "sstate" + ((r.running || starting) ? " on" : "");
   const qr = $("#shareQR"), ph = $("#shareQRPh");
   if(usable && r.qr){
@@ -2738,16 +2779,18 @@ function renderShare(r){
   } else {
     qr.removeAttribute("src"); qr.style.display = "none"; ph.style.display = "";
     // 只有回环地址（无局域网/Wi‑Fi）时不给可用二维码，明确写出原因。
-    ph.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0259")) : t("k0068"));
+    ph.textContent = starting ? t("k0320") : (r.running ? (loop ? t("k0321") : t("k0259")) : (timedOut ? t("share.timedOut") : t("k0068")));
   }
-  $("#shareURL").textContent = usable ? r.url : (starting ? t("k0320") : t("k0069"));
+  $("#shareURL").textContent = usable ? r.url : (starting ? t("k0320") : (timedOut ? t("share.timedOut") : t("k0069")));
+  sharePin = usable ? (r.token || "") : "";
   $("#shareToken").textContent = usable
-    ? t("k0260") + (r.port || "—") + t("k0261")
+    ? t("share.pinLabel") + sharePin + t("share.portLabel") + (r.port || "—") + t("k0261")
     : "";
   const btnTg = $("#btnShareToggle");
-  btnTg.textContent = (r.running || starting) ? t("k0263") : t("k0070");
-  btnTg.className = "sbtn primary" + ((r.running || starting) ? " stop" : "");
+  btnTg.textContent = shareRunning ? t("k0263") : t("k0070");
+  btnTg.className = "sbtn primary" + (shareRunning ? " stop" : "");
   $("#btnShareCopy").style.display = usable ? "" : "none";
+  $("#btnShareCopyPin").style.display = (usable && sharePin) ? "" : "none";
   const w = $("#shareWarn");
   const warn = r.error || r.warning || "";
   if(warn){ w.textContent = warn; w.style.display = ""; }
@@ -2767,13 +2810,18 @@ function renderShare(r){
   more.textContent = hidOpen ? t("k0269") : t("k0270") + hid.length + t("k0271");
   $("#shareHidden").style.display = (hid.length && hidOpen) ? "" : "none";
   // 列表数据没变就完全不重建：正在 Tab 的按钮/输入框不会被 10 秒轮询顶掉焦点。
-  const sig = JSON.stringify([files, hid, hidOpen, r.total, r.count]);
+  // 用规范化字段生成签名（对象 JSON 键顺序不稳定：原生返回 Swift 字典时可能每次顺序不同 → 数据没变也重建）
+  const sig = JSON.stringify([
+    files.map(f => [f.name, f.size, f.mtime || '', f.ts || 0, f.thumb || '']),
+    hid.map(f => [f.name, f.size]), hidOpen, r.total, r.count
+  ]);
   if(sig !== shareFilesSig){
     shareFilesSig = sig;
     $("#shareList").innerHTML = files.length
       ? files.map(f => '<div class="srow">' + thumbBox(f) + '<span class="sname" title="' + esc(f.name) + '">' +
           esc(f.name) + '</span><span class="ssize num">' + fmtSize(f.size) + '</span>' +
           '<span class="stime">' + esc(f.mtime || "") + '</span>' +
+          '<button class="slink" data-copy="' + esc(f.name) + t("share.copyFileBtn") +
           '<button class="slink" data-reveal="' + esc(f.name) + t("k0266") +
           '<button class="slink rm" data-remove="' + esc(f.name) + t("k0267")).join("")
       : t("k0268");
@@ -2786,7 +2834,7 @@ function renderShare(r){
 }
 // 0.9.63：菜单栏下拉菜单里的状态、开关、维护入口，全部收进设置页
 let appAutoOn = false, clamshellOn = false, btOffMode = "never";
-let mbPrefs = { traffic: true, netspeed: true, calendar: true, menu: true };
+let mbPrefs = { traffic: true, netspeed: true, calendar: true, menu: true, launcher: true };
 let updatePrefOn = true;
 let usagePrefOn = true;
 // 使用统计 v2：页面只做「动作状态通知」，只允许白名单动作名，不带任何路径 / 文件名 / 内容
@@ -2822,15 +2870,37 @@ function menuBarPrefsRender(p){
     traffic: p.traffic !== false,
     netspeed: typeof p.netspeed === "boolean" ? p.netspeed : mbPrefs.netspeed,
     calendar: p.calendar !== false,
-    menu: p.quickmenu !== false
+    menu: p.quickmenu !== false,
+    launcher: typeof p.launcher === "boolean" ? p.launcher : mbPrefs.launcher
   };
   setToggleButton($("#mbTraffic"), mbPrefs.traffic, "set.menubar.traffic");
   setToggleButton($("#mbNetSpeed"), mbPrefs.netspeed, "set.menubar.netspeed");
   setToggleButton($("#mbCalendar"), mbPrefs.calendar, "set.menubar.calendar");
   setToggleButton($("#mbMenu"), mbPrefs.menu, "set.menubar.menu");
+  setToggleButton($("#mbLauncher"), mbPrefs.launcher, "set.menubar.launcherIcon");
+}
+function menuBarAllHiddenHint(){
+  if(mbPrefs.traffic || mbPrefs.netspeed || mbPrefs.calendar || mbPrefs.menu || mbPrefs.launcher) return false;
+  setTimeout(() => toast(t("set.menubar.allHidden"), false), 700);
+  return true;
+}
+function loadMenuBarHotkey(){
+  // G-07：快捷面板快捷键从 hotkeys.get 取，不写死；改键后再进设置显示新键。
+  const el = $("#mbHubHotkey");
+  if(!el) return;
+  const paint = (label) => {
+    const key = label || "—";
+    el.textContent = t("set.menubar.hubPrefix") + key + t("set.menubar.hubSuffix");
+  };
+  if(!HAS_BRIDGE){ paint(""); return; }
+  tbCall("hotkeys.get", {}).then(r => {
+    const items = (r && Array.isArray(r.items)) ? r.items : [];
+    const it = items.find(x => x && x.id === "quickpanel");
+    paint(it && it.label ? it.label : "");
+  }).catch(() => paint(""));
 }
 function loadMenuBarPrefs(){
-  if(!HAS_BRIDGE){ menuBarPrefsRender(mbPrefs); return; }
+  if(!HAS_BRIDGE){ menuBarPrefsRender(mbPrefs); loadMenuBarHotkey(); return; }
   tbCall("getMenuBarPrefs", {}).then(r => {
     if(r && r.ok !== false) menuBarPrefsRender({ traffic: r.traffic, calendar: r.calendar, quickmenu: r.quickmenu, netspeed: mbPrefs.netspeed });
   }).catch(() => menuBarPrefsRender(mbPrefs));
@@ -2840,6 +2910,15 @@ function loadMenuBarPrefs(){
       setToggleButton($("#mbNetSpeed"), mbPrefs.netspeed, "set.menubar.netspeed");
     }
   }).catch(() => {});
+  // G-07：启动台菜单栏图标开关并入「菜单栏显示」组（原在启动台分组）。
+  tbCall("launcher.prefs.get", {}).then(r => {
+    if(r && r.ok !== false){
+      const on = !(r.prefs && r.prefs.showMenuBarIcon === false);
+      mbPrefs.launcher = on;
+      setToggleButton($("#mbLauncher"), on, "set.menubar.launcherIcon");
+    }
+  }).catch(() => {});
+  loadMenuBarHotkey();
 }
 function loadBluetoothMode(){
   if(!HAS_BRIDGE){ btModeRender(btOffMode); return; }
@@ -2964,6 +3043,19 @@ document.querySelectorAll("[data-qk]").forEach(b => b.onclick = () => {
 document.querySelectorAll('input[name="btOffMode"]').forEach(r => {
   r.addEventListener("change", () => { if(r.checked) btModeSelect(r.value); });
 });
+const mbLauncherBtn = $("#mbLauncher");
+if(mbLauncherBtn) mbLauncherBtn.onclick = async () => {
+  if(!HAS_BRIDGE){ toast(t("k0279"), true); return; }
+  const next = !mbPrefs.launcher;
+  try {
+    const r = await tbCall("launcher.prefs.set", { showMenuBarIcon: next });
+    if(!r || r.ok === false){ toast((r && r.msg) || t("k0279"), true); return; }
+    mbPrefs.launcher = next;
+    setToggleButton($("#mbLauncher"), next, "set.menubar.launcherIcon");
+    toast(t("set.menubar.saved"));
+    menuBarAllHiddenHint();
+  } catch(e) { toast(t("k0279"), true); }
+};
 [["mbTraffic","traffic"],["mbNetSpeed","netspeed"],["mbCalendar","calendar"],["mbMenu","menu"]].forEach(pair => {
   const btn = $("#" + pair[0]);
   if(!btn) return;
@@ -2983,6 +3075,7 @@ document.querySelectorAll('input[name="btOffMode"]').forEach(r => {
       if(!r || !r.ok){ toast((r && r.msg) || t("k0279"), true); return; }
       menuBarPrefsRender(mbPrefs);
       toast(t("set.menubar.saved"));
+      menuBarAllHiddenHint();
     } catch(e) { toast(t("k0279"), true); }
     finally { setTimeout(loadMenuBarPrefs, 700); }
   };
@@ -3097,9 +3190,24 @@ if($("#langSel")) $("#langSel").onchange = e => {
     loadAppSettings();
   });
 };
+// H-18：设置「立即刷新」忙碌 + 防重入（对齐看板页刷新；按钮禁用并显示「正在刷新…」）
+let setRefreshBusy = false;
 $("#btnRefreshNow").onclick = () => {
-  tbCall("refreshNow", {}).then(r => toast(r && r.ok ? t("k0294") : t("k0295"), !(r && r.ok)))
-    .catch(() => toast(t("k0279"), true));
+  if(setRefreshBusy) return;
+  setRefreshBusy = true;
+  const b = $("#btnRefreshNow");
+  const prev = b.textContent;
+  b.disabled = true;
+  b.textContent = t("kRefreshBusy");
+  tbCall("refreshNow", {}).then(r => {
+    toast((r && (r.msg || (r.ok ? t("k0294") : t("k0295")))) || t("k0295"), !(r && r.ok));
+  }).catch(e => {
+    toast((e && (e.msg || e.message)) || t("k0295"), true);
+  }).then(() => {
+    setRefreshBusy = false;
+    b.disabled = false;
+    b.textContent = prev;
+  });
 };
 $("#btnOpenData").onclick = () => {
   tbCall("openDataFolder", {}).catch(() => toast(t("k0279"), true));
@@ -3174,31 +3282,52 @@ $("#btnQuit").onclick = () => {
     .then(yes => { if(!yes) return null; return tbCall("quitAppAction", {}); })
     .catch(() => {});
 };
+// XFER-02：状态读取失败时写明「正在自动重试…」，页内不出现永久的「开启后显示地址…」；
+// 10 秒自动刷新（下方 setInterval）成功后会由 renderShare 恢复，失败文案自动消失。
+function shareReadFailed(){
+  const msg = t("share.readFailRetry");
+  const st = $("#shareState");
+  st.textContent = msg; st.className = "sstate";
+  $("#shareURL").textContent = msg;
+  const qr = $("#shareQR"), ph = $("#shareQRPh");
+  qr.removeAttribute("src"); qr.style.display = "none"; ph.style.display = ""; ph.textContent = msg;
+  $("#btnShareCopy").style.display = "none";
+  $("#btnShareCopyPin").style.display = "none";
+  const w = $("#shareWarn"); w.textContent = msg; w.style.display = "";
+}
 function loadShare(){
   if(shareBusy) return;
   shareBusy = true;
   tbCall("fileShareStatus", {}).then(r => {
     shareBusy = false;
-    if(r && r.ok) renderShare(r);
-    else $("#shareState").textContent = t("k0302");
-  }).catch(() => {
-    shareBusy = false;
-    $("#shareState").textContent = t("k0279");
-    $("#shareURL").textContent = t("k0303");
-  });
+    if(r && r.ok) renderShare(r); else shareReadFailed();
+  }).catch(() => { shareBusy = false; shareReadFailed(); });
 }
 // 互传服务启动是异步的：点击后先显示「正在启动…」，每 300ms 问一次状态，最多 ~12 秒；
 // 端口全被占用等真实错误由原生透传后在页面上明示。
 let sharePollTimer = 0;
 function clearSharePoll(){ if(sharePollTimer){ clearTimeout(sharePollTimer); sharePollTimer = 0; } }
+function sharePollStep(){ return Math.max(1, Number(window.__QA_SHARE_POLL_MS) || 300); }
 function pollShareStart(n){
   clearSharePoll();
   tbCall("fileShareStatus", {}).then(r => {
-    if(!r || !r.ok) return;
+    if(!r || !r.ok){
+      if(n > 0){ sharePollTimer = setTimeout(() => pollShareStart(n - 1), 400); return; }
+      shareReadFailed(); toast(t("share.readFailRetry"), true); return;
+    }
+    if(r.starting && n > 0){ renderShare(r); sharePollTimer = setTimeout(() => pollShareStart(n - 1), sharePollStep()); return; }
+    if(r.starting && n <= 0){
+      // XFER-01 页面兜底：12s（40×300ms）仍 starting → 不再显示「正在启动…」，显示超时并可点关闭/重试。
+      const to = Object.assign({}, r, { starting: false, running: false, timedOut: true, error: t("share.timedOut") });
+      renderShare(to); toast(t("share.timedOut"), true); return;
+    }
     renderShare(r);
-    if(r.starting && n > 0){ sharePollTimer = setTimeout(() => pollShareStart(n - 1), 300); return; }
-    if(!r.running && r.error) toast(r.error, true);
-  }).catch(() => { if(n > 0) sharePollTimer = setTimeout(() => pollShareStart(n - 1), 400); });
+    if(r.timedOut) toast(t("share.timedOut"), true);
+    else if(r.error) toast(r.error, true);
+  }).catch(() => {
+    if(n > 0){ sharePollTimer = setTimeout(() => pollShareStart(n - 1), 400); return; }
+    shareReadFailed(); toast(t("share.readFailRetry"), true);
+  });
 }
 $("#btnShareToggle").onclick = () => {
   const b = $("#btnShareToggle");
@@ -3224,6 +3353,19 @@ $("#btnShareCopy").onclick = () => {
     document.execCommand("copy"); document.body.removeChild(ta);
     toast(t("k0306"));
   }catch(e){ toast(t("k0307"), true); }
+};
+$("#btnShareCopyPin").onclick = () => {
+  const u = $("#shareURL").textContent;
+  const base = u.split("?")[0];
+  if(!base || !sharePin) return;
+  const txt = t("share.copyPinHead") + "\n" + t("share.copyPinAddr") + base + "\n" +
+    t("share.copyPinPass") + sharePin + "\n" + t("share.copyPinLink") + u + "\n" + t("share.copyPinHint");
+  try{
+    const ta = document.createElement("textarea");
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+    toast(t("share.copyPinOk"));
+  }catch(e){ toast(t("share.copyPinFail"), true); }
 };
 $("#btnShareOpen").onclick = () => { usageAct("share_reveal"); tbCall("fileShareReveal", {}).catch(() => {}); };
 $("#btnShareRestart").onclick = () => {
@@ -3260,6 +3402,13 @@ $("#shareList").onclick = e => {
       .then(yes => { if(!yes) return null; return tbCall("fileShareRemove", {name:name}); })
       .then(r => { if(!r) return; toast(r.msg || t("k0317"), !r.ok); loadShare(); })
       .catch(err => toast((err && err.msg) || t("k0242"), true));
+    return;
+  }
+  const cp = e.target.closest("[data-copy]");
+  if(cp){
+    tbCall("fileShareCopyFile", {name:cp.dataset.copy}).then(r => {
+      if(r) toast(r.msg || t("k0317"), !r.ok);
+    }).catch(err => toast((err && err.msg) || t("k0242"), true));
     return;
   }
   const b = e.target.closest("[data-reveal]");

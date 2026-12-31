@@ -52,7 +52,7 @@ APP_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.liuliangkanban.ap
 
 LABEL = "com.liuliangkanban.app"
 PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 # ---------- 界面语言与词典 ----------
 # 与 Swift (menu/alert) 和 template.html 共用 构建资源/i18n/*.json。
@@ -3614,6 +3614,8 @@ h2{font-size:15px;font-weight:600;margin:0 0 4px}
 .ghost{display:block;width:100%;margin-top:10px;padding:11px;border:1px solid #d7deeb;
  border-radius:10px;background:#fff;color:#3a4760;font-size:14px;text-align:center}
 input[type=file]{display:none}
+input.pin{display:block;width:100%;padding:13px 12px;border:1px solid #cfd8e8;border-radius:11px;font-size:17px;letter-spacing:1px;text-align:center;outline:none}
+input.pin:focus{border-color:#2563d9;box-shadow:0 0 0 3px rgba(37,99,217,.14)}
 .prog{margin-top:12px;font-size:13px}
 .pi{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #eef1f7}
 .pi:last-child{border-bottom:0}
@@ -3638,17 +3640,24 @@ input[type=file]{display:none}
 <h1>文件互传</h1>
 <div class="sub">流光拾账 · 同一 WiFi · 无需安装 App</div>
 
+<div class="card" id="pinGate" style="display:none">
+  <h2>电脑之间互传</h2>
+  <p class="hint" id="pinHint">在另一台电脑的浏览器打开这个地址，输入这台电脑显示的口令即可上传 / 下载文件</p>
+  <input class="pin" id="pinInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入口令">
+  <button class="big" id="pinGo" type="button" style="margin-top:10px">连接</button>
+</div>
+
 <div class="card">
-  <h2>传到电脑</h2>
-  <p class="hint">可一次选多个文件，原文件不会改动<br>会打开手机自带的文件选择器（系统要求，首次可勾选「始终」设为默认）</p>
+  <h2>上传文件</h2>
+  <p class="hint">可一次选多个文件，原文件不会改动<br>会打开系统文件选择器（电脑上选文件后直接上传）</p>
   <label class="big" for="picker">选择文件</label>
   <input type="file" id="picker" multiple>
   <div class="prog" id="prog"></div>
 </div>
 
 <div class="card">
-  <h2>从电脑下载</h2>
-  <p class="hint">点文件名即可保存到手机</p>
+  <h2>下载文件</h2>
+  <p class="hint">点「下载」即可保存到本机</p>
   <div id="list"><div class="empty">读取中…</div></div>
   <button class="ghost" id="reload">刷新列表</button>
 </div>
@@ -3855,10 +3864,33 @@ listBox.onclick = function(e){
     .catch(function(){ say('连不上电脑，请确认还开着看板', true); b.disabled = false; });
 };
 reloadBtn.onclick = function(){ refresh(true); };
-document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); });
-refresh();
+document.addEventListener('visibilitychange', function(){ if(!document.hidden && K) refresh(); });
+if(K){ refresh(); }
+else {
+  // 电脑之间互传：另一台电脑打开地址后在页面里输入口令（口令在开启互传的电脑看板上「复制地址+口令」）。
+  document.getElementById('pinGate').style.display = '';
+  Array.prototype.forEach.call(document.querySelectorAll('.card'), function(c){ if(c.id !== 'pinGate') c.style.display = 'none'; });
+  var pinGo = document.getElementById('pinGo'), pinInput = document.getElementById('pinInput'), pinHint = document.getElementById('pinHint');
+  pinGo.onclick = function(){
+    var v = (pinInput.value || '').trim().toLowerCase();
+    if(!v){ pinHint.textContent = '请输入口令（在开启互传的电脑上看板里可复制）'; return; }
+    pinGo.disabled = true;
+    fetch('/list?k=' + encodeURIComponent(v), {cache:'no-store'})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        pinGo.disabled = false;
+        if(!j.ok){ pinHint.textContent = '口令不对，请对照电脑上的口令重试'; return; }
+        K = v;
+        document.getElementById('pinGate').style.display = 'none';
+        Array.prototype.forEach.call(document.querySelectorAll('.card'), function(c){ c.style.display = ''; });
+        refresh(true);
+      })
+      .catch(function(){ pinGo.disabled = false; pinHint.textContent = '连不上，请确认两台电脑在同一局域网、电脑端互传已开启'; });
+  };
+  pinInput.addEventListener('keydown', function(e){ if(e.key === 'Enter') pinGo.click(); });
+}
 // 上传中不轮询，避免列表重排打断正在点的按钮；切回前台会立刻补一次
-setInterval(function(){ if(!document.hidden && !uploading) refresh(); }, 20000);
+setInterval(function(){ if(!document.hidden && !uploading && K) refresh(); }, 20000);
 </script></body></html>"""
 
 # 手机互传页随界面语言切换。键是原文里精确出现的片段；先替长串，再替短词。
@@ -3867,12 +3899,19 @@ PHONE_I18N_EN = {
     '<title>文件互传 · 流光拾账</title>': '<title>File Transfer · Liuguang Shizhang</title>',
     '<h1>文件互传</h1>': '<h1>File Transfer</h1>',
     '流光拾账 · 同一 WiFi · 无需安装 App': 'Liuguang Shizhang · Same Wi-Fi · No app required',
-    '<h2>传到电脑</h2>': '<h2>Send to Computer</h2>',
-    '可一次选多个文件，原文件不会改动<br>会打开手机自带的文件选择器（系统要求，首次可勾选「始终」设为默认）':
-        'Select multiple files at once; original files are not modified<br>This opens your phone\'s built-in file picker (required by the system; on first use you can choose "Always" to make it the default)',
+    '<h2>上传文件</h2>': '<h2>Upload Files</h2>',
+    '可一次选多个文件，原文件不会改动<br>会打开系统文件选择器（电脑上选文件后直接上传）':
+        'Select multiple files at once; original files are not modified<br>Opens the system file picker (on a computer, selected files upload directly)',
+    '<h2>电脑之间互传</h2>': '<h2>Computer-to-Computer Transfer</h2>',
+    '在另一台电脑的浏览器打开这个地址，输入这台电脑显示的口令即可上传 / 下载文件': 'Open this address in a browser on another computer and enter the passcode shown on the host computer to upload or download files',
+    'placeholder="输入口令"': 'placeholder="Enter passcode"',
+    '>连接<': '>Connect<',
+    "'请输入口令（在开启互传的电脑上看板里可复制）'": "'Enter the passcode (copy it from the dashboard on the host computer)'",
+    "'口令不对，请对照电脑上的口令重试'": "'Wrong passcode. Check the passcode on the host computer and try again.'",
+    "'连不上，请确认两台电脑在同一局域网、电脑端互传已开启'": "'Cannot connect. Make sure both computers are on the same local network and File Transfer is enabled on the host.'",
     '>选择文件<': '>Choose Files<',
-    '<h2>从电脑下载</h2>': '<h2>Download from Computer</h2>',
-    '点文件名即可保存到手机': 'Click a filename to save it to your phone',
+    '<h2>下载文件</h2>': '<h2>Download Files</h2>',
+    '点「下载」即可保存到本机': 'Click "Download" to save the file to this device',
     '<div class="empty">读取中…</div>': '<div class="empty">Loading…</div>',
     '>刷新列表<': '>Refresh List<',
     '数据只在这一个局域网里传，不经过云端<br>「移除」连点两次确认，只从共享列表去掉，文件仍留在电脑共享文件夹、不会删除<br>移除后可在电脑看板恢复显示；传完可以在电脑上看板上点「关闭」':
@@ -4087,7 +4126,7 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self._json(429, {"ok": False, "msg": py_t("py.share.tooMany")})
             return False
-        if self._k() != _TOKEN:
+        if self._k().strip().lower() != _TOKEN.lower():   # 口令不区分大小写
             _note_fail(self.client_address[0])
             self.close_connection = True
             self._json(403, {"ok": False, "msg": py_t("py.share.badPin")})
@@ -4103,10 +4142,12 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
         if p == "/favicon.ico":
             self._send(204, b"", "image/x-icon")
             return
-        if not self._ok():
-            return
+        # 电脑互传：根路径页面不校验口令（页面里输入口令后，/list、/upload、/dl、/remove 全部要口令）；
+        # 这样「地址 + 口令」可以分开发，或直接打开地址在页面里输入口令。
         if p == "/":
             self._send(200, phone_html(), "text/html; charset=utf-8")
+            return
+        if not self._ok():
             return
         if p == "/list":
             files = []

@@ -56,12 +56,27 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
     }
 
-    /// 无边框窗口默认不能成为 key window，这里放开；Esc 由窗口取消操作与本地事件监听兜底。
-    private final class OverlayWindow: NSWindow {
+    /// 启动台浮层：nonactivating NSPanel（方案 A，2026-12-31）。
+    /// - 面板可成为 key 接收键盘事件，但不会激活本 App、不抢菜单栏、不切 Space；
+    /// - Esc 由窗口取消操作与本地事件监听兜底。
+    private final class OverlayWindow: NSPanel {
         var onEscape: (() -> Void)?
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
         override func cancelOperation(_ sender: Any?) { onEscape?() }
+        override func mouseDown(with event: NSEvent) {
+            lgDebugLog("OverlayWindow.mouseDown key=\(isKeyWindow) active=\(NSApp.isActive)")
+            super.mouseDown(with: event)
+        }
+    }
+
+    /// 承载浮层网页的 WKWebView：接受首次点击。
+    /// NSView.acceptsFirstMouse 默认返回 false，非 key / 非激活状态下第一次 mousedown 会被 AppKit
+    /// 吞掉用于激活窗口，体感就是「要双击才能打开/关闭应用」；返回 true 让首击直接送达网页。
+    private final class FirstMouseWebView: WKWebView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { lgDebugLog("FirstMouseWebView.acceptsFirstMouse"); return true }
+        override func mouseDown(with event: NSEvent) { lgDebugLog("FirstMouseWebView.mouseDown"); super.mouseDown(with: event) }
+        override func mouseUp(with event: NSEvent) { lgDebugLog("FirstMouseWebView.mouseUp"); super.mouseUp(with: event) }
     }
 
     // MARK: - 常量与状态
@@ -86,6 +101,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     private var overlayReady = false
     // 背景色标：真实桌面壁纸模糊 + 参考拟合的色彩分级（CGImage 缓存在内存，壁纸/屏幕变化才重算）
     private var overlayBgView: NSView?
+    private var overlayEffectView: NSVisualEffectView? // 回退毛玻璃；色标图就绪时隐藏，少一层全屏 behindWindow 合成
     private var overlayBgImage: CGImage?      // 最近一次成功生成的背景（只留一张，替换即释放旧图）
     private var overlayBgKey = ""
     private var overlayBgPendingKey = ""
@@ -96,11 +112,29 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     // 透明度动画代际：快速开关时旧动画的 completion 不得把新打开的窗口收起
     private var overlayFadeGeneration = 0
     private var overlayFadingOut = false
+    // 当前屏幕 visibleFrame 相对整屏 frame 的上下内缩量（菜单栏高度 / 程序坞高度），已注入网页的 CSS 变量
+    private var overlayInsetTop: CGFloat = 0
+    private var overlayInsetBottom: CGFloat = 0
 
     // 菜单栏图标
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var launcherOpenObserver: NSObjectProtocol?
+    // 方案 A 退场观察者：别的 App 被激活 / 本 App 失活时立即让位
+    private var workspaceActivateObserver: NSObjectProtocol?
+    private var appResignActiveObserver: NSObjectProtocol?
+    private var spaceChangeObserver: NSObjectProtocol?
+    /// 启动台显示期间：全局鼠标按下监听（点在 Dock/菜单栏 — 它们层级高于启动台 — 时收起启动台让点击生效）
+    private var outsideClickMonitor: Any?
+    /// 方案 C：启动台横向手势分层（原生 NSEvent phase 闸门 + JS 单次 transform 收尾；JS 默认关闭，上报后生效）
+    private var pagingScrollMonitor: Any?
+    private var pagingState = LauncherPagingState()
+    private var overlayPagingEnabled = false
+    /// 截图/选区进行中：暂停自动收起（界面要保持原样被截进去）。
+    private var captureHold = false
+    func setCaptureHold(_ on: Bool) { captureHold = on }
+    /// 截图模块用：当前是否显示着启动台浮层窗口（窗口号会被登记进 CaptureHold）。
+    var overlayWindowForCapture: NSWindow? { overlayWindow }
     private var helperLaunched = false
 
     private var originalPolicy: NSApplication.ActivationPolicy?
@@ -108,6 +142,10 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     override init() {
         super.init()
+    }
+
+    deinit {
+        if let m = pagingScrollMonitor { NSEvent.removeMonitor(m) }
     }
 
     // MARK: - 本地化小工具
@@ -268,6 +306,8 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             handleQuit(params: params, reply: reply)
         case "launcher.reveal":
             handleReveal(params: params, reply: reply)
+        case "launcher.addToDock":
+            handleAddToDock(params: params, reply: reply)
         case "launcher.uninstall":
             handleUninstall(params: params, reply: reply)
         case "launcher.groups.get", "launcher.state.get":
@@ -666,22 +706,43 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
         let name = url.deletingPathExtension().lastPathComponent
         let fromOverlay = (params["_fromOverlay"] as? Bool) ?? false
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = true
-            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, error in
+        // 启动台里点应用：**立刻**收起浮层，不等系统 openApplication 的完成回调——
+        // 冷启动的应用可能要几秒，等待回调节点会让浮层继续盖在屏幕上，用户会以为「点了没反应/没打开」。
+        // 打开失败时（罕见）再给系统级提示。
+        if fromOverlay {
+            self.hideOverlay()
+            // 立刻 orderOut 浮层（不等 0.11s 淡出）：否则目标 App 已启动/激活，窗口还被启动台浮层盖着，像"点了没反应"。
+            self.overlayWindow?.orderOut(nil)
+            self.overlayFadingOut = false
+            self.overlayWindow?.alphaValue = 1
+            HotkeyCenter.shared.setWebTextInputFocused(false, source: "launcher")
+            self.applyActivationPolicy()
+        }
+        // NSWorkspace 是 AppKit API：必须在主线程调用。之前在 global 队列调用，偶发不回调/打开失败（"有时启动应用失败"）。
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { [weak self] _, error in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     if let error = error {
-                        reply(["ok": false, "msg": self.lgText("打开失败：", "Failed to open: ") + error.localizedDescription])
+                        NSLog("[launcher.open] FAILED path=%@ err=%@", url.path, error.localizedDescription)
+                        let msg = self.lgText("打开失败：", "Failed to open: ") + error.localizedDescription
+                        reply(["ok": false, "msg": msg])
+                        if fromOverlay {
+                            let alert = NSAlert()
+                            alert.alertStyle = .warning
+                            alert.messageText = self.lgText("无法打开「", "Could not open “") + name + self.lgText("」", "”")
+                            alert.informativeText = error.localizedDescription
+                            alert.addButton(withTitle: self.lgText("好", "OK"))
+                            alert.runModal()
+                        }
                         return
                     }
+                    NSLog("[launcher.open] opened path=%@", url.path)
                     self.recordRecent(path: url.path)
                     reply(["ok": true, "msg": self.lgText("已打开 ", "Opened ") + name, "path": url.path])
-                    if fromOverlay { self.hideOverlay() }
                 }
             }
-        }
     }
 
     private func recordRecent(path: String) {
@@ -741,6 +802,60 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
         reply(["ok": true, "msg": lgText("已在访达中显示", "Revealed in Finder")])
+    }
+
+
+    /// 右键「添加到程序坞」：写 com.apple.dock persistent-apps（file-tile，带 bookmark），再重启 Dock。
+    /// 已存在则直接返回「已在程序坞中」。仅添加到程序坞，不改 Dock 其他偏好。
+    private func handleAddToDock(params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+        guard let raw = params["path"] as? String, !raw.isEmpty else {
+            reply(fail(lgText("缺少应用路径", "Missing app path")))
+            return
+        }
+        let url = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            reply(fail(lgText("应用不存在", "App not found")))
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let dock = UserDefaults(suiteName: "com.apple.dock") else {
+            reply(fail(lgText("无法访问程序坞设置", "Cannot access Dock settings")))
+            return
+        }
+        var apps = dock.array(forKey: "persistent-apps") as? [[String: Any]] ?? []
+        for tile in apps {
+            if let td = tile["tile-data"] as? [String: Any],
+               let fd = td["file-data"] as? [String: Any],
+               let s = fd["_CFURLString"] as? String,
+               let u = URL(string: s)?.standardizedFileURL,
+               u.path == url.path {
+                reply(featureReply(["already": true, "msg": lgText("「\(name)」已在程序坞中", "“\(name)” is already in the Dock")]))
+                return
+            }
+        }
+        var td: [String: Any] = [:]
+        var fd: [String: Any] = ["_CFURLStringType": 15]
+        var absStr = url.absoluteString
+        if !absStr.hasSuffix("/") { absStr += "/" }
+        fd["_CFURLString"] = absStr
+        td["file-data"] = fd
+        td["file-label"] = name
+        td["file-type"] = 41
+        td["dock-extra"] = 0
+        if let bid = Bundle(url: url)?.bundleIdentifier { td["bundle-identifier"] = bid }
+        if let book = try? url.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            td["book"] = book
+        }
+        let tile: [String: Any] = ["tile-type": "file-tile", "tile-data": td, "GUID": Int.random(in: 100000...999999)]
+        apps.append(tile)
+        dock.set(apps, forKey: "persistent-apps")
+        dock.synchronize()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        p.arguments = ["Dock"]
+        try? p.run()
+        p.waitUntilExit()
+        reply(featureReply(["msg": lgText("已添加到程序坞：", "Added to Dock: ") + name]))
     }
 
     // MARK: - launcher.uninstall
@@ -976,13 +1091,23 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     private var isOverlayVisible: Bool { (overlayWindow?.isVisible ?? false) && (overlayWindow?.alphaValue ?? 0) > 0.02 }
 
-    /// Dock 图标偏好开启、或浮层可见时需要 regular；否则恢复主应用原本的 accessory。
+    /// 只按「显示 Dock 图标」偏好决定策略。方案 A：浮层的显示/隐藏都不改 activationPolicy，
+    /// 显示时用 nonactivating NSPanel，不抢前台、不抢菜单栏、不切 Space。
     private func applyActivationPolicy() {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.applyActivationPolicy() }
             return
         }
-        let target: NSApplication.ActivationPolicy = (prefShowDock() || isOverlayVisible) ? .regular : .accessory
+        let target: NSApplication.ActivationPolicy = prefShowDock() ? .regular : .accessory
+        lgDebugLog("applyPolicy target=\(target.rawValue) cur=\(NSApp.activationPolicy().rawValue) stack=" + Thread.callStackSymbols.prefix(9).joined(separator: " <- ").replacingOccurrences(of: "\n", with: " "))
+        // 2026-12-31 14:56 实测：在其他 App 的全屏 Space 里按 Esc 收起启动台后，恢复 .regular 会把用户
+        // 拉回流光拾账主窗口所在的起始桌面（Safari 全屏被离开）。所以只有在当前 Space 上有本 App 的
+        // 可见窗口（主窗口）时才恢复 .regular；否则保持 .accessory，等 Space 切回（activeSpaceDidChange）
+        // 或 App 再次激活时再恢复。
+        if target == .regular && NSApp.activationPolicy() != .regular {
+            let onOwnSpace = NSApp.windows.contains { $0.isVisible && $0.isOnActiveSpace }
+            if !onOwnSpace { return }
+        }
         if NSApp.activationPolicy() != target {
             _ = NSApp.setActivationPolicy(target)
         }
@@ -1059,6 +1184,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     // MARK: - 浮层窗口
 
     private func toggleOverlay() {
+        lgDebugLog("toggleOverlay called visible=\(isOverlayVisible) policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) key=\(NSApp.keyWindow != nil) mainKey=\(NSApp.mainWindow?.isKeyWindow ?? false)")
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.toggleOverlay() }
             return
@@ -1072,9 +1198,28 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         return NSScreen.main ?? NSScreen.screens.first
     }
 
+    /// 整屏窗口（frame）里被菜单栏 / 程序坞占掉的高度，取自当前屏幕的 visibleFrame。
+    /// 启动台窗口层级 19 低于 Dock(20) 与菜单栏(24)：这两块会画在窗口之上；网页按这两个内缩量安排
+    /// 搜索框与分页点，避免被菜单栏或放大后的 Dock 挡住（窗口仍是整屏 frame，模糊壁纸继续铺到两者背后）。
+    private func overlayScreenInsets(for screen: NSScreen) -> (top: CGFloat, bottom: CGFloat) {
+        let f = screen.frame, v = screen.visibleFrame
+        return (max(0, f.maxY - v.maxY), max(0, v.minY - f.minY))
+    }
+
+    /// 把当前屏幕 visibleFrame 的上下内缩量交给网页（CSS 变量 --lo-inset-top / --lo-inset-bottom）。
+    private func applyOverlayInsets(for screen: NSScreen) {
+        let ins = overlayScreenInsets(for: screen)
+        overlayInsetTop = ins.top
+        overlayInsetBottom = ins.bottom
+        guard overlayReady, let wv = overlayWebView else { return }
+        wv.evaluateJavaScript("window.__launcherSetInsets && window.__launcherSetInsets(\(Double(ins.top)), \(Double(ins.bottom)));", completionHandler: nil)
+    }
+
     private func repositionOverlay() {
-        guard let win = overlayWindow, let f = overlayTargetScreen()?.frame else { return }
+        guard let win = overlayWindow, let s = overlayTargetScreen() else { return }
+        let f = s.frame
         if win.frame != f { win.setFrame(f, display: true) }
+        applyOverlayInsets(for: s)
     }
 
     // MARK: - 浮层背景（真实桌面壁纸的模糊 + 色彩分级）
@@ -1143,6 +1288,9 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 } else {
                     self.overlayBgView?.layer?.contents = nil // 没有旧图：露出 NSVisualEffectView 回退
                 }
+                // 不透明色标图已盖满整窗时，底下的 behindWindow 毛玻璃在视觉上完全被遮住；
+                // 保持它可见只会让窗口每帧多合成一层全屏虚化。有图即隐藏，无图（动态壁纸/生成失败）再露出。
+                self.overlayEffectView?.isHidden = self.overlayBgView?.layer?.contents != nil
             }
         }
     }
@@ -1158,10 +1306,12 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             overlayBgGeneration += 1
             overlayBgPendingKey = ""
             overlayBgView?.layer?.contents = nil
+            overlayEffectView?.isHidden = false
             return
         }
         if !force, let img = overlayBgImage, info.key == overlayBgKey {
             overlayBgView?.layer?.contents = img
+            overlayEffectView?.isHidden = true
             return
         }
         if !force, info.key == overlayBgPendingKey { return } // 同一个 key 正在生成
@@ -1200,6 +1350,11 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             overlayBgLastSeenKey = key
             handleDesktopChanged()
         }
+        // Dock 大小 / 自动隐藏 / 菜单栏高度变化：可见区上下内缩量变了就重新交给网页（浮层显示期间生效）
+        if let win = overlayWindow, win.isVisible, let s = win.screen {
+            let ins = overlayScreenInsets(for: s)
+            if ins.top != overlayInsetTop || ins.bottom != overlayInsetBottom { applyOverlayInsets(for: s) }
+        }
     }
 
     // MARK: - 自检辅助（仅 LIUGUANG_SELFTEST / --selftest 调用；普通启动不走）
@@ -1215,7 +1370,9 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             "bgKey": overlayBgKey,
             "bgGeneration": overlayBgGeneration,
             "bgPending": overlayBgPendingKey,
-            "bgViewHasContents": overlayBgView?.layer?.contents != nil
+            "bgViewHasContents": overlayBgView?.layer?.contents != nil,
+            "insetTop": Double(overlayInsetTop),
+            "insetBottom": Double(overlayInsetBottom)
         ]
     }
     func selfTestShowOverlay() { showOverlay() }
@@ -1244,13 +1401,17 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     private func buildOverlayWindow() {
         let frame = overlayTargetScreen()?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let win = OverlayWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // 方案 A：nonactivatingPanel 仅在初始化时设定（运行中改 styleMask 有 AppKit bug）；
+        // 之后不再改 styleMask。
+        let win = OverlayWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = false
-        // 对齐 LaunchOS 实机：整屏盖住菜单栏(24)与程序坞(20)。用 .screenSaver 级别（1000），
-        // 高于菜单栏/程序坞/普通窗口；collectionBehavior 仍保持所有 Space 可用、全屏附属。
-        win.level = .screenSaver
+        // 2026-12-31（对照用户参考截图）：启动台整屏窗口用 level 19 —— 低于 Dock(20) 与菜单栏(24)、高于普通窗口：
+        // 菜单栏与 Dock 显示在启动台之上保持可见；整屏 frame 让模糊壁纸继续铺到两者背后（参考图两者背后都是虚化壁纸）。
+        // 原来的 .screenSaver(1000) 会把菜单栏与 Dock 一起盖住，已弃用。网页内容按 visibleFrame 内缩量让位
+        // （见 overlayScreenInsets / applyOverlayInsets 与 launcher-overlay.css 的 --lo-inset-*）。
+        win.level = NSWindow.Level(rawValue: 19)
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         win.isMovable = false
         win.isMovableByWindowBackground = false
@@ -1290,10 +1451,13 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
         container.addSubview(bgView)
         overlayBgView = bgView
+        overlayEffectView = effect
+        // 已有可用的满窗色标图 → 隐藏底层毛玻璃（省一层全屏合成）；没有则保留它做回退。
+        effect.isHidden = bgView.layer?.contents != nil
 
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "launcherBridge")
-        let wv = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: config)
+        let wv = FirstMouseWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: config)
         wv.autoresizingMask = [.width, .height]
         wv.navigationDelegate = self
         wv.allowsBackForwardNavigationGestures = false
@@ -1341,26 +1505,87 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         wv.loadHTMLString(html, baseURL: nil)
     }
 
+    /// G-04：快捷面板要打开时立即收起启动台（不走 0.11s 淡出，否则面板会被屏幕级浮层压住）。
+    func dismissImmediatelyForHub() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.dismissImmediatelyForHub() }
+            return
+        }
+        guard let win = overlayWindow, win.isVisible else { return }
+        overlayFadeGeneration += 1
+        overlayFadingOut = false
+        overlayWebView?.evaluateJavaScript("window.__launcherHide && window.__launcherHide();", completionHandler: nil)
+        removePagingScrollMonitor()
+        win.orderOut(nil)
+        win.alphaValue = 1
+        applyActivationPolicy()
+    }
+
+    /// 方案 A：别的 App 被激活 / 本 App 失活 / 窗口失 key 的兜底——立即 orderOut 不等淡出，
+    /// 并复位淡出状态（递增代际让旧的淡出 completion 失效），保证下次还能正常打开。
+    private func dismissOverlayImmediately() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.dismissOverlayImmediately() }
+            return
+        }
+        guard let win = overlayWindow else { return }
+        overlayFadeGeneration += 1
+        overlayFadingOut = false
+        if let wv = overlayWebView {
+            wv.evaluateJavaScript("window.__launcherHide && window.__launcherHide();", completionHandler: nil)
+        }
+        removePagingScrollMonitor()
+        win.orderOut(nil)
+        win.alphaValue = 1
+        HotkeyCenter.shared.setWebTextInputFocused(false, source: "launcher")
+        applyActivationPolicy()
+    }
+
     private func showOverlay() {
+        lgDebugLog("showOverlay enter winExists=\(overlayWindow != nil) ready=\(overlayReady) policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive)")
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.showOverlay() }
             return
         }
+        // G-04：启动台打开前先收起快捷面板，同一时刻只保留一个浮层。
+        MenuBarHub.shared.closePanel()
         if overlayWindow == nil { buildOverlayWindow() }
         guard let win = overlayWindow else { return }
         repositionOverlay()
         if let s = overlayTargetScreen() { scheduleOverlayBackground(for: s) }
-        // 浮层显示期间强制 regular，保证 App 被激活、浮层置前
-        if NSApp.activationPolicy() != .regular { _ = NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        // 方案 A（2026-12-31）：nonactivating NSPanel 显示期间不激活本 App、不改 activationPolicy，
+        // 只 orderFrontRegardless + makeKey（非激活面板可成为 key 接收键盘事件，但不抢菜单栏、
+        // 不把用户从当前 Space 切回 App 起始桌面）。首击由 FirstMouseWebView 保证送达网页。
         // 打开：窗口 alpha 0→1（.15s easeOut）与网页内容 is-open（.18s 淡入+微缩放）同时进行
         overlayFadeGeneration += 1
         let gen = overlayFadeGeneration
         let restartFade = !win.isVisible || overlayFadingOut || win.alphaValue < 0.99
         overlayFadingOut = false
         if restartFade { win.alphaValue = 0 }
-        win.makeKeyAndOrderFront(nil)
+        // 2026-12-31 14:25 实测补充：纯 nonactivating（不激活 App、不改 policy）时启动台打开期间顶部菜单栏会消失（空白）。
+        // 参考 LaunchOS：它是 LSUIElement（accessory），不激活自己，菜单栏保留前一个活跃应用的菜单。
+        // 我们平时是 regular（有 Dock 图标），所以显示期间临时降为 accessory 再 activate（94 实测顺序：
+        // 先激活再前置窗口，浮层落在当前 Space、不切回起始桌面），菜单栏保持显示（前一个活跃应用的菜单）；
+        // 隐藏时 applyActivationPolicy() 按用户「显示 Dock 图标」偏好恢复策略。
+        if NSApp.activationPolicy() != .accessory { _ = NSApp.setActivationPolicy(.accessory) }
+        // 2026-12-31 15:15 实测结论（变体 B）：从别的 App 全屏 Space 触发时 NSApp.activate()/activate(ignoringOtherApps:)
+        // 都可能不生效（日志 active=false key=false → 2.5s 后失 key 被兜底收起），且激活权移交会触发
+        // didActivateApplication 把刚打开的启动台误收起。改为：显示期间只把策略降为 accessory（accessory 无自有
+        // 菜单栏、不抢菜单栏归属、不切 Space），**不调用任何 activate**；窗口 nonactivatingPanel 只需
+        // orderFrontRegardless + makeKey 即可显示并接收点击/键盘。菜单栏保持显示当前活跃应用的菜单
+        // （与 LaunchOS 一致：它 LSUIElement、不激活自己，参考图里的「流光拾账」是前一个活跃应用）。
         win.orderFrontRegardless()
+        win.makeMain()
+        win.makeKey()
+        installPagingScrollMonitor()
+        let reinforceKey: () -> Void = { [weak self, weak win] in
+            guard let self = self, let win = win, win === self.overlayWindow, win.isVisible else { return }
+            // 只补 key，不激活 App、不抢前台
+            if !win.isKeyWindow { win.orderFrontRegardless(); win.makeKey() }
+            if let wv = self.overlayWebView, win.firstResponder !== wv { win.makeFirstResponder(wv) }
+        }
+        DispatchQueue.main.async(execute: reinforceKey)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: reinforceKey)
         if restartFade {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.15
@@ -1371,6 +1596,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 if win.isVisible { win.alphaValue = 1 }
             })
         }
+        lgDebugLog("showOverlay shown vis=\(win.isVisible) alpha=\(win.alphaValue) key=\(win.isKeyWindow) active=\(NSApp.isActive) policy=\(NSApp.activationPolicy().rawValue)")
         shownAt = Date().timeIntervalSince1970
         if let wv = overlayWebView { win.makeFirstResponder(wv) }
         if overlayReady { refreshOverlay() }
@@ -1396,6 +1622,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
         guard let win = overlayWindow else { return }
         if win.isVisible && !overlayFadingOut {
+            removePagingScrollMonitor()
             // 关闭：网页内容同步淡出，窗口 alpha 1→0（.11s easeIn）后再 orderOut；
             // Esc / 点外部 / 打开应用都走这里，淡出很短所以仍然“立即关”。
             overlayFadingOut = true
@@ -1413,6 +1640,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 self.overlayFadingOut = false
                 win.orderOut(nil)
                 win.alphaValue = 1   // 复位，下一次打开从 0 淡入，避免残影
+                HotkeyCenter.shared.setWebTextInputFocused(false, source: "launcher")
                 // 关闭后：Dock 图标偏好关闭则恢复 accessory
                 self.applyActivationPolicy()
             })
@@ -1427,6 +1655,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     }
 
     private func teardownOverlay() {
+        removePagingScrollMonitor()
         if let wv = overlayWebView {
             wv.navigationDelegate = nil
             wv.configuration.userContentController.removeScriptMessageHandler(forName: "launcherBridge")
@@ -1437,10 +1666,174 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         overlayWindow = nil
         overlayWebView = nil
         overlayBgView = nil
+        overlayEffectView = nil
         overlayReady = false
         overlayFadeGeneration += 1
         overlayFadingOut = false
         HotkeyCenter.shared.setWebTextInputFocused(false, source: "launcher")
+    }
+
+    // MARK: - 方案 C：启动台横向手势闸门（原生 phase + 丢惯性 + 松手一次 JS 收尾）
+
+    private func installPagingScrollMonitor() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.installPagingScrollMonitor() }
+            return
+        }
+        guard pagingScrollMonitor == nil else { return }
+        pagingScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            guard let self = self else { return event }
+            return self.handlePagingScrollEvent(event)
+        }
+        lgDebugLog("paging monitor installed")
+    }
+
+    private func removePagingScrollMonitor() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.removePagingScrollMonitor() }
+            return
+        }
+        if let m = pagingScrollMonitor {
+            NSEvent.removeMonitor(m)
+            pagingScrollMonitor = nil
+            lgDebugLog("paging monitor removed")
+        }
+        pagingState = LauncherPagingState()
+    }
+
+    /// 异步 evaluateJavaScript（每手势最多 2 次：首个横向 changed 的 Begin + ended 的 End）；不阻塞事件分发。
+    private func evalOverlayPagingJS(_ js: String) {
+        guard let wv = overlayWebView else { return }
+        wv.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// 本地 NSEvent 监视器回调（主线程；AppKit 在 -[NSApplication sendEvent:] 之前调用，返回 nil 丢弃该事件）。
+    /// 闸门：overlay 可见且未淡出 + 事件窗口是 overlay + 指针在 overlayWebView 内 + JS 上报 pagingEnabled。
+    /// 横向手势：began/changed 放行（WebKit 原生跟手），momentum 丢弃，ended/cancelled 只调一次 JS 收尾并本地锁；
+    /// 纵向手势与无 phase 的垂直滚轮：原样放行（不改变现有垂直滚轮翻页 / 文件夹 / 搜索逻辑）。
+    private func handlePagingScrollEvent(_ event: NSEvent) -> NSEvent? {
+        guard let win = overlayWindow, win.isVisible, !overlayFadingOut,
+              let wv = overlayWebView, wv.window === win else {
+            pagingState.resetGesture()
+            return event
+        }
+        // 指针必须在 overlay（webView）区域内
+        let loc = wv.convert(event.locationInWindow, from: nil)
+        guard wv.bounds.contains(loc) else { return event }
+        // 网页上报混合分页已启用（开关打开 + 根分页 + 多页 + 非文件夹/弹窗/菜单）
+        guard overlayPagingEnabled else { return event }
+
+        let now = Date().timeIntervalSince1970
+        if pagingState.lock && now > pagingState.lockUntil {
+            pagingState.lock = false
+            pagingState.lockUntil = 0
+        }
+
+        let phase = event.phase
+        let momentum = event.momentumPhase
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+
+        // 1) 惯性流（momentumPhase 非空、phase 为空）：横向手势之后的惯性全部丢弃；纵向惯性照常放行。
+        if momentum != [] {
+            if pagingState.lastGestureHorizontal || (pagingState.tracking && pagingState.horizontal) {
+                if momentum.contains(.ended) || momentum.contains(.cancelled) {
+                    pagingState.lastGestureHorizontal = false
+                }
+                return nil
+            }
+            return event
+        }
+
+        // 2) 无 phase 的经典滚轮：横向档位离散步进（混合模式下已无原生吸附，由 JS 从 pendingTarget 收尾）；
+        //    纵向档位照常放行给现有 JS 垂直滚轮逻辑。
+        if phase == [] {
+            if abs(dx) > abs(dy) && abs(dx) > 0.5 {
+                guard !pagingState.lock else { return nil }
+                guard now >= pagingState.wheelCooldownUntil else { return nil }
+                pagingState.wheelCooldownUntil = now + 0.14
+                pagingState.lastGestureHorizontal = false
+                let dir = dx > 0 ? 1 : -1
+                pagingState.lock = true
+                pagingState.lockUntil = now + 0.6
+                evalOverlayPagingJS("window.__lpWheelStep && window.__lpWheelStep(\(dir));")
+                return nil
+            }
+            pagingState.lastGestureHorizontal = false
+            return event
+        }
+
+        // 3) 触控板 / 精确手势（phase 非空）。轨迹阶段只放行/丢弃，不逐事件调用 JS。
+        if phase.contains(.began) {
+            pagingState.tracking = true
+            pagingState.classified = false
+            pagingState.horizontal = false
+            pagingState.sentBegin = false
+            pagingState.dxAcc = dx
+            pagingState.dyAcc = dy
+            if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                pagingState.classified = true
+                pagingState.horizontal = abs(dx) > abs(dy)
+                if pagingState.horizontal { pagingState.lastGestureHorizontal = true }
+            }
+            // began 阶段的 delta 常为 0，放行无滚动；若已在动画锁定则吞掉（排队）
+            if pagingState.lock { return nil }
+            return event
+        }
+
+        guard phase.contains(.changed) || phase.contains(.ended) || phase.contains(.cancelled) else {
+            return event   // mayBegin 等预备阶段：忽略
+        }
+
+        // 首个非零 changed 判定横/纵（began 的 delta 不能作为方向依据），此后本次手势不改判
+        if !pagingState.classified {
+            pagingState.dxAcc += dx
+            pagingState.dyAcc += dy
+            if abs(pagingState.dxAcc) > 0.01 || abs(pagingState.dyAcc) > 0.01 {
+                pagingState.classified = true
+                pagingState.horizontal = abs(pagingState.dxAcc) > abs(pagingState.dyAcc)
+                if pagingState.horizontal { pagingState.lastGestureHorizontal = true }
+            }
+        } else if pagingState.horizontal {
+            pagingState.dxAcc += dx
+        }
+        guard pagingState.classified, pagingState.horizontal else {
+            return event   // 纵向手势：完全放行，保持现有逻辑
+        }
+
+        if phase.contains(.ended) || phase.contains(.cancelled) {
+            let cancelled = phase.contains(.cancelled)
+            let dir = pagingState.dxAcc > 0 ? 1 : (pagingState.dxAcc < 0 ? -1 : 0)
+            let dxText = String(format: "%.3f", Double(pagingState.dxAcc))
+            let cancelledText = cancelled ? "true" : "false"
+            let locked = pagingState.lock
+            // 复位本次手势（保留 lastGestureHorizontal 供随后 momentum 流丢弃）
+            pagingState.tracking = false
+            pagingState.sentBegin = false
+            pagingState.classified = false
+            pagingState.horizontal = false
+            pagingState.dxAcc = 0
+            pagingState.dyAcc = 0
+            // 2027-01-01 诊断（48 号评审 4.3）：仅记录 ended 时刻/方向/累计位移，不改判定与返回值
+            lgDebugLog("paging gesture ended dir=\(dir) dx=\(dxText) cancelled=\(cancelledText) locked=\(locked)")
+            evalOverlayPagingJS("window.__lpGestureEnd && window.__lpGestureEnd(\(dir), \(dxText), \(cancelledText));")
+            if !locked {
+                // 正常跟手手势结束：本地立即锁（不等 JS 回报），ended 放行（delta≈0），随后 momentum 被丢弃
+                pagingState.lock = true
+                pagingState.lockUntil = now + 0.6
+                return event
+            }
+            // 动画锁定期间的手势：全部吞掉，结束时只发一次 JS 指令（JS 以 pendingTarget 为基准排队/重定向）
+            return nil
+        }
+
+        // changed：锁定期间吞掉（排队，不动 WebKit 的 scrollLeft）；未锁且首次横向则通知 JS Begin 一次并放行跟手
+        if pagingState.lock { return nil }
+        if !pagingState.sentBegin {
+            pagingState.sentBegin = true
+            evalOverlayPagingJS("window.__lpGestureBegin && window.__lpGestureBegin();")
+        }
+        return event
     }
 
     // MARK: - 浮层消息桥（launcherBridge）
@@ -1452,10 +1845,23 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             HotkeyCenter.shared.setWebTextInputFocused((body["focused"] as? Bool) ?? false, source: "launcher")
             return
         }
+        // 方案 C：网页上报「混合分页是否启用 / 动画是否锁定 / 目标页」——原生只缓存，不反向阻塞。
+        if message.name == "launcherBridge", let body = message.body as? [String: Any],
+           (body["action"] as? String) == "pagingState" {
+            overlayPagingEnabled = (body["enabled"] as? Bool) ?? false
+            if (body["locked"] as? Bool) == false {
+                pagingState.lock = false
+                pagingState.lockUntil = 0
+            }
+            pagingState.pendingTarget = (body["target"] as? NSNumber)?.intValue
+            lgDebugLog("pagingState enabled=\(overlayPagingEnabled) locked=\((body["locked"] as? Bool) ?? false) target=\(String(describing: pagingState.pendingTarget))")
+            return
+        }
         guard message.name == "launcherBridge",
               let body = message.body as? [String: Any],
               let idNum = (body["__rid"] ?? body["id"]) as? NSNumber,
               let action = body["action"] as? String else { return }
+        lgDebugLog("bridge action=\(action)" + (action == "launcher.debugClick" ? " m=" + String(describing: body["m"] ?? "") : ""))
         let id = idNum.intValue
         var params: [String: Any] = [:]
         for (k, v) in body where k != "__rid" && k != "action" { params[k] = v }
@@ -1485,16 +1891,20 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === overlayWebView else { return }
         overlayReady = true
-        if overlayWindow?.isVisible == true { refreshOverlay() }
+        if overlayWindow?.isVisible == true {
+            if let s = overlayWindow?.screen ?? overlayTargetScreen() { applyOverlayInsets(for: s) }
+            refreshOverlay()
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let w = notification.object as? NSWindow, w === overlayWindow else { return }
-        // 用户点了别的应用 / 打开了被启动的应用：浮层自动收起（留一点余量避免激活过程中的瞬时 resign）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            guard let self = self, let win = self.overlayWindow, win.isVisible, !win.isKeyWindow else { return }
+        // 辅助让位路径（主路径是 didActivateApplicationNotification）：用户点了别的应用 / 打开了被启动的
+        // 应用时，失 key 后很快确认仍非 key 就立即收起（不等淡出）；留一点余量避免激活过程中的瞬时 resign。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self = self, !self.captureHold, let win = self.overlayWindow, win.isVisible, !win.isKeyWindow else { return }
             if Date().timeIntervalSince1970 - self.shownAt < 0.3 { return }
-            self.hideOverlay()
+            self.dismissOverlayImmediately()
         }
     }
 
@@ -1517,6 +1927,109 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 if Thread.isMainThread { self.toggleOverlay() }
                 else { DispatchQueue.main.async { self.toggleOverlay() } }
             }
+    }
+
+    /// 方案 A：监听前台应用切换（必须用 NSWorkspace.shared.notificationCenter，官方文档要求）。
+    /// 别的 App 被激活 → 立即收起启动台，让目标 App 的窗口浮到最前；同时注册本 App 失活兜底。
+    private func registerWorkspaceActivationObserver() {
+        if workspaceActivateObserver == nil {
+            workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil, queue: .main) { [weak self] note in
+                    guard let self = self,
+                          let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                    self.otherAppDidActivate(app)
+                }
+        }
+        if appResignActiveObserver == nil {
+            appResignActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                    guard let self = self, !self.captureHold, self.overlayWindow?.isVisible == true else { return }
+                    self.dismissOverlayImmediately()
+                }
+        }
+        if spaceChangeObserver == nil {
+            spaceChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.applyActivationPolicy() }
+                }
+        }
+        // 2026-12-31 16:46 用户实测：启动台开着时点 Dock 图标打不开应用（LaunchOS 可以）。
+        // 根因：变体 B 下启动台不激活本 App → 当前活跃 App（例如 DSH）仍是前台；点它自己的 Dock 图标
+        // 系统不会再发 didActivateApplicationNotification（活跃 App 没变）→ 我们的 otherAppDidActivate
+        // 收不到 → 启动台不收起，把目标 App 的窗口盖住，看起来就是“点了没反应”。
+        // Dock(20)/菜单栏(24) 层级高于启动台(19)，点击会落在它们身上；用全局鼠标按下监听：
+        // 点在「可见区(visibleFrame)之外」= Dock 或菜单栏带 → 立刻收起启动台，让这次点击照常生效。
+        if outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self = self, let win = self.overlayWindow, win.isVisible, !self.captureHold else { return }
+                    // 2026-12-31 17:04 用户实测：从顶部菜单栏「启动台」项点开要按两次。
+                    // 原因：点菜单栏状态项时先来 mouseDown → 本监听把刚显示的启动台收起 → mouseUp 时
+                    // statusItemClicked 的 toggleOverlay 又把它重新打开（第一次点击等于白点）。
+                    // 处理：① 打开后 0.35s 内的点击不收起；② 点在本 App 菜单栏状态项上的不收起，交给 toggleOverlay。
+                    if Date().timeIntervalSince1970 - self.shownAt < 0.35 { return }
+                    let p = NSEvent.mouseLocation
+                    let inVisible = NSScreen.screens.contains { $0.visibleFrame.contains(p) }
+                    if inVisible { return }
+                    if let btn = self.statusItem?.button, let bw = btn.window {
+                        let sr = bw.convertToScreen(btn.convert(btn.bounds, to: nil))
+                        if sr.insetBy(dx: -6, dy: -6).contains(p) { return }
+                    }
+                    self.dismissOverlayImmediately()
+                }
+            }
+        }
+    }
+
+    private func unregisterWorkspaceActivationObserver() {
+        if let ob = workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(ob)
+            workspaceActivateObserver = nil
+        }
+        if let ob = appResignActiveObserver {
+            NotificationCenter.default.removeObserver(ob)
+            appResignActiveObserver = nil
+        }
+        if let ob = spaceChangeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(ob)
+            spaceChangeObserver = nil
+        }
+        if let m = outsideClickMonitor {
+            NSEvent.removeMonitor(m)
+            outsideClickMonitor = nil
+        }
+    }
+
+    /// 新激活的应用不是流光拾账自己、也不是独立启动台 helper（com.trafficboard.launcherentry）时立即让位。
+    private func otherAppDidActivate(_ app: NSRunningApplication) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.otherAppDidActivate(app) }
+            return
+        }
+        guard !captureHold else { return }
+        guard let win = overlayWindow, win.isVisible else { return }
+        lgDebugLog("otherAppDidActivate name=\(app.localizedName ?? "?") pid=\(app.processIdentifier) bid=\(app.bundleIdentifier ?? "nil") selfpid=\(ProcessInfo.processInfo.processIdentifier) selfbid=\(Bundle.main.bundleIdentifier ?? "nil")")
+        // 2026-12-31 15:07 实测：本 App 原本是 active 的 regular，showOverlay 把策略降为 accessory 时，
+        // 系统会把激活权移交给上一个活跃 App（这里通知里是 DeepSeek Harness），我们刚打开的启动台
+        // 被这条通知当成「别的 App 被激活」立刻 dismissOverlayImmediately 收起 —— 表现为 Esc 关闭后
+        // 再按 ⌥Space 打不开。切换后 0.35s 内的这条通知是移交噪声：忽略并把自己重新激活回来。
+        let sinceShown = Date().timeIntervalSince1970 - shownAt
+        if sinceShown >= 0 && sinceShown < 0.35 {
+            lgDebugLog("otherAppDidActivate ignored (policy handover transient \(String(format: "%.3f", sinceShown))s)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                guard let self = self, let w = self.overlayWindow, w.isVisible else { return }
+                w.orderFrontRegardless()
+                w.makeKey()
+            }
+            return
+        }
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
+        let bid = app.bundleIdentifier ?? ""
+        if bid == Bundle.main.bundleIdentifier || bid == "com.trafficboard.launcherentry" { return }
+        dismissOverlayImmediately()
     }
 
     /// 随主程序启动独立启动台入口 App：它常驻程序坞，有自己的图标与名称，点它打开浮层。
@@ -1551,6 +2064,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             self.applyActivationPolicy()
             // 菜单栏「启动台」入口由独立的 流光启动台.app 提供（主程序启动时拉起它）。
             self.registerLauncherOpenObserver()
+            self.registerWorkspaceActivationObserver()
             self.launchDockEntryApp()
             // 全局快捷键 ⌥Space：打开/收起全屏启动台（与 LaunchOS 一致）
             self.registerLauncherHotKey()
@@ -1569,6 +2083,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
                 DistributedNotificationCenter.default().removeObserver(ob)
                 self.launcherOpenObserver = nil
             }
+            self.unregisterWorkspaceActivationObserver()
             self.overlayBgPollTimer?.invalidate()
             self.overlayBgPollTimer = nil
             self.overlayBgGeneration += 1  // 使在飞背景任务失效
@@ -1591,6 +2106,42 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     }
 }
 
+/// 方案 C 原生手势状态（仅主线程访问；monitor 回调与事件处理都在主线程）。
+private struct LauncherPagingState {
+    var tracking = false              // 当前手势（began…ended/cancelled）跟踪中
+    var classified = false            // 横/纵已判定
+    var horizontal = false            // 本次手势为横向
+    var sentBegin = false             // 已通知 JS __lpGestureBegin
+    var dxAcc: CGFloat = 0            // 累计横向 scrollingDeltaX
+    var dyAcc: CGFloat = 0
+    var lastGestureHorizontal = false // 上一手势为横向（用于丢弃随后的 momentum 流）
+    var lock = false                  // JS 动画进行中（原生本地锁，不等 JS 回报立即生效，带超时兜底）
+    var lockUntil: TimeInterval = 0
+    var wheelCooldownUntil: TimeInterval = 0 // 无 phase 的鼠标横向滚轮冷却
+    var pendingTarget: Int? = nil     // JS 上报的当前目标页（仅缓存）
+
+    mutating func resetGesture() {
+        tracking = false
+        classified = false
+        horizontal = false
+        sentBegin = false
+        dxAcc = 0
+        dyAcc = 0
+    }
+}
+
 func makeLauncherModule() -> FeatureModule {
     LauncherModule.shared
+}
+
+
+/// 临时调试日志（启动台首次点击排查用，验证后删除）。
+func lgDebugLog(_ s: String) {
+    let p = "/tmp/launcher_click_debug.log"
+    let line = "\(Date().timeIntervalSince1970) \(s)\n"
+    if let d = line.data(using: .utf8) {
+        if FileManager.default.fileExists(atPath: p), let fh = FileHandle(forWritingAtPath: p) {
+            fh.seekToEndOfFile(); fh.write(d); fh.closeFile()
+        } else { try? d.write(to: URL(fileURLWithPath: p)) }
+    }
 }

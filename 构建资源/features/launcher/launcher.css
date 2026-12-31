@@ -9,6 +9,10 @@
   height: 100%;
   overflow: hidden;
   isolation: isolate;
+  /* 分页滚动热区的上下延伸量：等于 .lp-top / .lp-dots 的实际高度（页签版 68/46，全屏浮层见 launcher-overlay.css）。
+     只用于把 .lp-viewport 的滚动热区延伸到整屏，再用 .lp-page 的等量 padding 还原内容区。 */
+  --lp-top-h: 68px;
+  --lp-dots-h: 46px;
   color: #fff;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -65,7 +69,11 @@
   justify-content: center;
   gap: 10px;
   padding: 24px 24px 10px;
+  /* 空白处不接收指针：让横滑命中下方铺满整屏的 .lp-viewport（原生滚动）；
+     搜索框/按钮等直接子元素单独恢复 pointer-events:auto。 */
+  pointer-events: none;
 }
+.lp-top > * { pointer-events: auto; }
 .lp-searchbar {
   position: relative;
   display: flex;
@@ -157,13 +165,33 @@
   position: relative;
   z-index: 2;
 }
-.lp-viewport { position: absolute; inset: 0; overflow: hidden; }
+/* 翻页 = 原生横向滚动 + CSS scroll-snap（零依赖，触控板 phase/惯性/橡皮筋/吸附/排队由 WebKit 处理）。
+   滚动热区覆盖整屏：.lp-viewport 用负的 top/bottom 延伸到顶部搜索区与底部圆点下方，
+   顶部栏/圆点容器 pointer-events:none（只有搜索框、按钮、圆点自己接收指针），
+   空白处横滑命中的就是真正的滚动容器，由 WebKit 原生处理，不再经 JS 转发。
+   JS 只同步页码/圆点并用 scrollTo 做程序化跳转，不再用 transform 过渡或 wheel 锁。 */
+.lp-viewport {
+  position: absolute;
+  top: calc(-1 * var(--lp-top-h));
+  right: 0;
+  bottom: calc(-1 * var(--lp-dots-h));
+  left: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.lp-viewport::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* 程序化平滑翻页期间临时关闭吸附：避免多页 scrollTo 途中被吸附点截住（只覆盖动画期间） */
+.lp-viewport.is-paging { scroll-snap-type: none; }
+/* 指针直接落在搜索框/圆点按钮上横滑时，位移转交本容器；手势期间关吸附，停手后恢复由浏览器吸附 */
+.lp-viewport.is-forwarding { scroll-snap-type: none; }
 .lp-track {
   display: flex;
   width: 100%;
   height: 100%;
-  transition: transform .36s cubic-bezier(.22, .78, .2, 1);
-  will-change: transform;
 }
 .lp-page {
   flex: 0 0 100%;
@@ -173,6 +201,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 页面是整屏高（滚动容器已延伸到全屏），用等量 padding 把内容区还原成舞台高度：
+     上下 padding = 顶部栏/圆点栏高度，内容仍在原来的舞台中心。 */
+  padding-top: var(--lp-top-h);
+  padding-bottom: var(--lp-dots-h);
+  /* 每页独立布局/绘制，缩小失效与重排范围；不再用 scroll-snap-stop:always（一次手势会被硬停在单页）。 */
+  contain: layout paint;
+  scroll-snap-align: start;
 }
 .lp-grid {
   display: grid;
@@ -193,7 +228,8 @@
   width: var(--lp-pitch, 140px);
   height: var(--lp-cell-h, 134px);
   padding-top: 0;
-  cursor: pointer;
+  /* 空白格不是交互区：指针用默认箭头，手型只在图标盒/名称上 */
+  cursor: default;
   outline: none;
 }
 .lp-cell::before {
@@ -233,10 +269,19 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 8px 14px rgba(4, 8, 30, .30));
-  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
+  border-radius: 22.5%;
+  /* 不用 filter: drop-shadow：它让每个图标多一次离屏合成 + 高斯模糊，翻页滚入新瓦片时很贵；
+     box-shadow 用同一张绘制缓存，圆角与 .lp-icon 的 22.5% 对齐，观感等价。 */
+  box-shadow: 0 8px 14px rgba(4, 8, 30, .30);
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1);
 }
-.lp-cell:hover .lp-icon-box { transform: scale(1.08); will-change: transform; }
+/* 悬停放大只认图标盒本身；名称悬停时同步放大图标（:has 不支持时仅图标盒自身生效） */
+.lp-icon-box:hover { transform: scale(1.05); }
+/* 名称悬停放大图标：由 JS 在名称 pointerover/out 时加/去 .is-name-hover，不依赖 :has（兼容 macOS 12 / Safari 15.0–15.3）。 */
+.lp-icon-box.is-name-hover { transform: scale(1.05); }
+.lp-cell.is-pressed .lp-icon-box { transform: scale(.985); }
+.lp-cell > .lp-icon-box,
+.lp-cell > .lp-name { cursor: pointer; }
 .lp-icon {
   width: 100%;
   height: 100%;
@@ -284,7 +329,11 @@
 }
 
 /* 文件夹缩略图（九宫格） */
-.lp-icon-box--folder { filter: drop-shadow(0 10px 16px rgba(5, 10, 45, .28)); }
+.lp-icon-box--folder {
+  border-radius: 25%;
+  /* 与 .lp-folder-tile 的 25% 圆角对齐；不再用昂贵的 drop-shadow filter。 */
+  box-shadow: 0 10px 16px rgba(5, 10, 45, .28);
+}
 .lp-folder-tile {
   width: 100%;
   height: 100%;
@@ -335,7 +384,10 @@
   gap: 0;
   height: 46px;
   padding-bottom: 12px;
+  /* 空白处不接收指针：让横滑命中下方铺满整屏的 .lp-viewport；只有圆点按钮自己接收指针。 */
+  pointer-events: none;
 }
+.lp-dots > * { pointer-events: auto; }
 .lp-dot {
   position: relative;
   width: 24px;
@@ -525,8 +577,8 @@
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 28px;
-  padding: 5px 11px;
+  min-height: 32px;
+  padding: 7px 11px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -652,7 +704,7 @@
   background: rgba(255, 255, 255, .16);
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .7);
 }
-.lp-cell.is-dragover .lp-icon-box { transform: scale(1.08); }
+.lp-cell.is-dragover .lp-icon-box { transform: scale(1.04); }
 .lp-cell.is-drop::before {
   opacity: 1;
   background: rgba(255, 255, 255, .18);
@@ -688,7 +740,8 @@
   transform-origin: center;
   transition: opacity .18s cubic-bezier(.2, .8, .2, 1), transform .18s cubic-bezier(.2, .8, .2, 1);
 }
-.lo-root.lp-root.is-open { opacity: 1; transform: scale(1); }
+/* 入场结束后用 none 而不是 scale(1)：不留一个常驻的全屏 transform 合成层。 */
+.lo-root.lp-root.is-open { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .lo-root.lp-root { transition: none; transform: none; opacity: 1; }
   .lp-track, .lp-icon-box, .lp-cell::before, .lp-dot::before, .lp-searchbar, .lp-glass-btn,

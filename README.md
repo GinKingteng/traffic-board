@@ -36,7 +36,8 @@
 
 - 最新版本：官网下载 → https://www.jianqingteng.com/qingtengfang/app/liuguang?c=gh
 - 历史版本 / 备用下载：GitHub Releases → https://github.com/GinKingteng/traffic-board/releases
-- 系统要求：macOS 12.0 及以上，Apple Silicon（M 系列）；仓库内提供 Intel 编译脚本。
+- 系统要求：macOS 12.0 及以上，Apple Silicon（M 系列）。
+- Intel Mac：先安装 Xcode 命令行工具，把 App 拖进「应用程序」后运行 DMG 里的「为Intel电脑编译.command」，脚本会用 App 内附带的全部源码重建 Intel 主程序与「流光启动台」入口；详见 DMG 内的安装说明。
 
 ## 隐私说明
 
@@ -66,4 +67,4 @@ python3 构建安装包.py
 
 ## 许可
 
-本项目源码采用 **PolyForm Noncommercial License 1.0.0**（全文见 [LICENSE](LICENSE)）：个人学习、研究、爱好等**非商业用途免费**；**商业用途需先获得作者授权**。作者保留另行授予商业许可的权利（付费授权、企业版等）。商业授权联系：<verify@jianqingteng.com>。
+本仓库公开用于查看、构建与反馈；未附开源许可证，版权归作者所有。

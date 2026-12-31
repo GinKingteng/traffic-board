@@ -519,6 +519,7 @@
 /* ---------- 权限卡 ---------- */
 
 .rec-card-perm { padding: 20px 24px; }
+.rec-perm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 
 .rec-perm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
@@ -581,6 +582,11 @@
   border: 1px dashed var(--rec-border-2);
 }
 .rec-empty-title { margin-bottom: 4px; font-size: 13.5px; font-weight: 700; color: var(--rec-text-2); }
+/* REC-02：首次读取录屏历史时的加载占位（>400ms 才显示，不先闪空态） */
+.rec-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px 4px; font-size: 13px; color: var(--rec-text-3, #8792a6); }
+.rec-loading[hidden] { display: none; }
+.rec-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(65, 96, 232, .22); border-top-color: #4160e8; animation: rec-spin .8s linear infinite; flex: 0 0 auto; }
+@keyframes rec-spin { to { transform: rotate(360deg); } }
 .rec-empty-desc { max-width: 520px; margin: 0 auto; font-size: 12.5px; line-height: 1.7; color: var(--rec-text-3); }
 
 .rec-foot { padding: 0 8px; font-size: 11.5px; line-height: 1.7; color: var(--rec-text-3); text-align: center; }
@@ -694,13 +700,3 @@ html[data-theme="dark"] .rec-root .rec-btn-ghost:hover:not(:disabled),
 .rec-actions-top .rec-btn-primary{width:100%;justify-content:center;padding:13px 20px;font-size:14.5px;border-radius:13px}
 .rec-actions-top + .rec-hint-strong{margin:8px 0 14px}
 
-/* 顶部快捷去授权按钮：仅未授权时显示 */
-.rec-permgo {
-  display: inline-flex; align-items: center; margin: 0 0 12px; padding: 6px 12px;
-  border: 1px solid rgba(240, 170, 60, .55); border-radius: 9px;
-  background: #fff8ea; color: #8a5a08; font-size: 12.5px; font-weight: 700; cursor: pointer;
-  font-family: inherit;
-}
-.rec-permgo[hidden] { display: none; }
-.rec-permgo:hover { background: #fff1d8; }
-.rec-permgo:focus-visible { outline: 2px solid #4160e8; outline-offset: 2px; }
