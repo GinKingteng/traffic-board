@@ -3326,19 +3326,22 @@
       velocityElapsed = elapsed;
     } else if (gestureActive) {
       base = gestureBasePage;
-      // 2027-01-01 翻页重构任务 1（moved 与方向同源）：
-      // 方向用 native 累计 dx 的符号（|dx|<1 时用 scrollLeftΔ，兼容旧 3 参语义）；幅度同号（或 |Δ|<1）取
-      // max(|dx|,|Δ|)，异号且 |Δ|≥1 幅度=0（回弹 base，不翻错页）。阈值/速度公式数值不变。
+      // 2027-01-01 翻页重构 v4（22:30 真机日志）：WebKit 原生 scrollLeft 与 NSEvent.scrollingDeltaX 方向相反
+      // （dx=-489 → scrollLeft +483；dx=+378 → scrollLeft -374）。方向必须取实际视觉位移 Δ=scrollLeft−gestureStartLeft
+      // 的符号；Δ<1（边界被夹住/未滚动）→ 不翻页；幅度=max(|Δ|,|dx|)（Begin 晚到少算由 dx 兜底）；
+      // |dx|<1 时沿用 Δ（旧 3 参语义）。速度仍用 |dx|/max(elapsedMs,16)，阈值不变。
       var deltaLeft = vp.scrollLeft - gestureStartLeft;
       var nativeDx = Number(dx) || 0;
       if (Math.abs(nativeDx) < 1) {
         moved = deltaLeft;
       } else {
-        var dirSign = nativeDx > 0 ? 1 : -1;
-        var ad = Math.abs(deltaLeft);
-        var sameSign = (deltaLeft === 0) || ((deltaLeft > 0) === (dirSign > 0));
-        var mag = (sameSign || ad < 1) ? Math.max(Math.abs(nativeDx), ad) : 0;
-        moved = dirSign * mag;
+        var visualMag = Math.abs(deltaLeft);
+        if (visualMag >= 1) {
+          var dirSign = deltaLeft > 0 ? 1 : -1;
+          moved = dirSign * Math.max(visualMag, Math.abs(nativeDx));
+        } else {
+          moved = 0;   // 边界无视觉位移：不翻
+        }
       }
       velocityDx = Number(dx) || 0;
       velocityElapsed = elapsed;
