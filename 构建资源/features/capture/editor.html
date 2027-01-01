@@ -20,6 +20,111 @@
         <div class="ed-hudsize" id="edHudSize"></div>
       </div>
     </div>
+    <!-- E-30（2027-01-01）：顶部 HUD 四项（选区 / 主题 / 设置 / 帮助）；就地模式显示为顶部胶囊 -->
+    <div class="ed-hud" id="edHud" role="group" data-t-title="hudGroup">
+      <div class="ed-hudwrap" id="edSelWrap">
+        <button type="button" class="ed-hudbtn" id="edSelBtn" data-hud-open="sel" data-t-title="hudSelTip" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v15h15"/><path d="M3 6h15v15"/></svg>
+          <span data-t="hudSel">选区</span>
+          <svg class="ed-hudchev" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="ed-hudpanel" id="edSelPanel" role="dialog" aria-labelledby="edSelTitle" hidden>
+          <div class="ed-hudtitle" id="edSelTitle" data-t="hudSelTitle">选区</div>
+          <div class="ed-hudrow"><span class="ed-hudlabel" data-t="hudSelCurrent">当前选区</span><b class="ed-hudval" id="edSelSize">—</b></div>
+          <div class="ed-hudrow"><span class="ed-hudlabel" data-t="hudSelImage">原图</span><b class="ed-hudval" id="edSelImgSize">—</b></div>
+          <div class="ed-hudsub" id="edSelRatioLabel" data-t="hudSelRatio">选区比例</div>
+          <div class="ed-ratiobtns" id="edSelRatios" role="group" aria-labelledby="edSelRatioLabel">
+            <button type="button" class="ed-hudchip" data-hud-ratio="original" data-t="hudRatioOrig">原图</button>
+            <button type="button" class="ed-hudchip" data-hud-ratio="1:1">1:1</button>
+            <button type="button" class="ed-hudchip" data-hud-ratio="4:3">4:3</button>
+            <button type="button" class="ed-hudchip" data-hud-ratio="16:9">16:9</button>
+            <button type="button" class="ed-hudchip" data-hud-ratio="3:2">3:2</button>
+          </div>
+          <div class="ed-hudactions">
+            <button type="button" class="ed-hudchip" id="edSelSwap" data-t="hudSelSwap">宽高互换</button>
+            <button type="button" class="ed-hudchip" id="edSelReset" data-t="hudSelReset">重置为整图</button>
+          </div>
+          <div class="ed-hudhint" data-t="hudSelHint">调整选区会同步裁剪画面，可撤销</div>
+        </div>
+      </div>
+      <div class="ed-hudwrap" id="edThemeWrap">
+        <button type="button" class="ed-hudbtn" id="edThemeBtn" data-hud-open="theme" data-t-title="hudThemeTip" aria-haspopup="true" aria-expanded="false">
+          <span class="ed-huddot" aria-hidden="true"></span>
+          <span data-t="hudTheme">主题</span>
+          <svg class="ed-hudchev" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="ed-hudpanel" id="edThemePanel" role="dialog" aria-labelledby="edThemeTitle" hidden>
+          <div class="ed-hudtitle" id="edThemeTitle" data-t="hudThemeTitle">主题</div>
+          <div class="ed-ratiobtns" id="edThemeBtns" role="group" aria-labelledby="edThemeTitle">
+            <button type="button" class="ed-hudchip" data-theme-pref="light" data-t="themeLight" aria-pressed="false">浅色</button>
+            <button type="button" class="ed-hudchip" data-theme-pref="dark" data-t="themeDark" aria-pressed="false">深色</button>
+            <button type="button" class="ed-hudchip" data-theme-pref="system" data-t="themeSystem" aria-pressed="false">跟随系统</button>
+          </div>
+          <div class="ed-hudhint" data-t="hudThemeHint">只改变编辑器界面配色，不影响导出图片</div>
+        </div>
+      </div>
+      <div class="ed-hudwrap" id="edSetWrap">
+        <button type="button" class="ed-hudbtn" id="edSetBtn" data-hud-open="set" data-t-title="hudSetTip" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3"/><path d="M12 18.2v3"/><path d="M2.8 12h3"/><path d="M18.2 12h3"/><path d="M5.5 5.5l2.1 2.1"/><path d="M16.4 16.4l2.1 2.1"/><path d="M18.5 5.5l-2.1 2.1"/><path d="M7.6 16.4l-2.1 2.1"/></svg>
+          <span data-t="hudSet">设置</span>
+        </button>
+        <div class="ed-hudpanel" id="edSetPanel" role="dialog" aria-labelledby="edSetTitle" hidden>
+          <div class="ed-hudtitle" id="edSetTitle" data-t="hudSetTitle">编辑器设置</div>
+          <label class="ed-check"><input type="checkbox" id="edSetAskSave"><span data-t="hudSetAsk">每次保存都询问保存位置</span></label>
+          <label class="ed-check"><input type="checkbox" id="edSetSaveOnDone"><span data-t="hudSetSaveOnDone">完成时同时保存一份文件</span></label>
+          <div class="ed-hudsub" data-t="hudSetDirLabel">保存位置</div>
+          <div class="ed-setdir"><span id="edSetDirPath">—</span><button type="button" class="ed-hudchip" id="edSetChooseDir" data-t="hudSetChooseDir">选择文件夹…</button></div>
+          <div class="ed-hudhint" id="edSetStatus" role="status" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="ed-hudwrap" id="edHelpWrap">
+        <button type="button" class="ed-hudbtn" id="edHelpBtn" data-hud-open="help" data-t-title="hudHelpTip" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.7 2.3c-.8.5-1.2.9-1.2 1.8"/><circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none"/></svg>
+          <span data-t="hudHelp">帮助</span>
+        </button>
+        <div class="ed-hudpanel ed-helppanel" id="edHelpPanel" role="dialog" aria-labelledby="edHelpTitle" hidden>
+          <div class="ed-hudtitle" id="edHelpTitle" data-t="hudHelpTitle">快捷键</div>
+          <div class="ed-hudsub" data-t="hudHelpTools">标注工具</div>
+          <div class="ed-helpgrid">
+            <span data-t="tool_select">选择</span><kbd>V</kbd>
+            <span data-t="tool_pen">画笔</span><kbd>B</kbd>
+            <span data-t="tool_arrow">箭头</span><kbd>A</kbd>
+            <span data-t="tool_line">直线</span><kbd>I</kbd>
+            <span data-t="tool_rect">矩形</span><kbd>R</kbd>
+            <span data-t="tool_round">圆角矩形</span><kbd>U</kbd>
+            <span data-t="tool_ellipse">椭圆</span><kbd>O</kbd>
+            <span data-t="tool_number">步骤</span><kbd>N</kbd>
+            <span data-t="tool_text">文字</span><kbd>T</kbd>
+            <span data-t="tool_highlight">高亮</span><kbd>H</kbd>
+            <span data-t="tool_mosaic">马赛克</span><kbd>M</kbd>
+            <span data-t="tool_sticker">贴纸</span><kbd>K</kbd>
+            <span data-t="tool_crop">裁剪</span><kbd>C</kbd>
+            <span data-t="tool_magnifier">放大镜</span><kbd>Z</kbd>
+            <span data-t="tool_watermark">水印</span><kbd>W</kbd>
+            <span data-t="tool_ocrSelect">识字窗口</span><kbd>⇧R</kbd>
+          </div>
+          <div class="ed-hudsub" data-t="hudHelpActions">操作</div>
+          <div class="ed-helpgrid">
+            <span data-t="undo">撤销</span><kbd>⌘/Ctrl+Z</kbd>
+            <span data-t="redo">重做</span><kbd>⌘/Ctrl+Shift+Z · Ctrl+Y</kbd>
+            <span data-t="save">保存</span><kbd>⌘/Ctrl+S</kbd>
+            <span data-t="hudCopyOnly">仅复制（不关闭）</span><kbd>⌘/Ctrl+C</kbd>
+            <span data-t="hudDoneEnter">完成并关闭</span><kbd>Enter</kbd>
+            <span data-t="cropConfirm">确认裁剪</span><kbd>Enter</kbd>
+            <span data-t="hudEsc">关闭 / 取消</span><kbd>Esc</kbd>
+            <span data-t="hudCloseW">关闭窗口（有改动先确认）</span><kbd>⌘W</kbd>
+            <span data-t="deleteSel">删除选中</span><kbd>Delete / Backspace</kbd>
+            <span data-t="pin">钉在桌面</span><kbd>P</kbd>
+            <span data-t="long">长截图</span><kbd>L</kbd>
+            <span data-t="trans">翻译</span><kbd>Y</kbd>
+            <span data-t="qr">识别二维码</span><kbd>Q</kbd>
+            <span data-t="delay">延迟截图</span><kbd>D</kbd>
+            <span data-t="hudZoom">查看缩放（普通窗口）</span><kbd>⌘/Ctrl + + / − / 0</kbd>
+            <span data-t="hudTextEntry">文字输入：提交 / 取消</span><kbd>⌘/Ctrl+Enter · Esc</kbd>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="ed-actions">
       <button type="button" class="ed-btn" id="edPinBtn" data-t-title="pinTip">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8V4h6v6.8l3 2.2H6l3-2.2z"/></svg>
@@ -320,6 +425,8 @@
     <div class="ed-stage" id="edStage">
       <canvas id="edCanvas"></canvas>
       <svg id="edSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+      <!-- 笔刷类工具（画笔/高亮/马赛克）的涂抹光标：圆环直径=当前笔刷粗细，跟随鼠标（替代 crosshair 加号光标） -->
+      <div id="edBrushCursor" class="ed-brushcursor" aria-hidden="true"></div>
       <textarea id="edTextInput" class="ed-textinput" spellcheck="false" hidden aria-label="文字标注"></textarea>
     </div>
   </main>

@@ -751,6 +751,57 @@ html, body {
 .lp-toast.is-show { opacity: 1; transform: translate(-50%, 0); }
 .lp-toast.is-error { background: rgba(120, 28, 38, .96); }
 
+/* L-09 方案 A：启动台底部一次性非阻塞引导条。独立节点在 #loRoot 之外：不进根点击/翻页容器，
+   不拦截 Esc/点击/翻页，不主动 focus。显示时 bottom 由 JS 按 --lo-inset-bottom 让到分页点上方。 */
+.lo-hk-guide {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 146px);
+  z-index: 60;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(720px, calc(100vw - 36px));
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(27, 35, 51, .92);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.lo-hk-guide[hidden] { display: none; }
+.lo-hk-guide-text { flex: 1; min-width: 0; }
+.lo-hk-guide-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.lo-hk-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .24);
+  background: rgba(255, 255, 255, .1);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lo-hk-guide-btn:hover { background: rgba(255, 255, 255, .18); }
+.lo-hk-guide-btn.primary { background: #fff; border-color: #fff; color: #1b2333; }
+.lo-hk-guide-btn.primary:hover { background: #f0f3f8; }
+.lo-hk-guide-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, .75); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .lo-hk-guide { flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .lo-hk-guide-text { flex: 1 1 100%; text-align: center; }
+}
+
 /* 拖拽状态 */
 .lp-cell.is-dragging { opacity: .35; }
 .lp-cell.is-dragover::before {

@@ -33,6 +33,16 @@ struct CaptureScreenRef {
     let scale: CGFloat
 }
 
+/// 截图 hideAppWindows 的跳过规则（纯函数，SelfTest 可直接断言，R-04 P1）。
+/// 可见、不是截图自己的操作窗口、不在 CaptureHold 保留名单、也不是录屏控制条（controlBarWindowNumber）的窗口才隐藏。
+func captureShouldHideAppWindow(windowNumber: Int, isVisible: Bool, isOwnUI: Bool,
+                               keptNumbers: Set<Int>, controlBarWindowNumber: Int) -> Bool {
+    guard isVisible, !isOwnUI else { return false }
+    if keptNumbers.contains(windowNumber) { return false }
+    if controlBarWindowNumber != 0 && windowNumber == controlBarWindowNumber { return false }
+    return true
+}
+
 /// 截图/整屏/长截图/录屏会话期间需要保留的自身窗口（启动台浮层 / 日历 popover）：不隐藏、不自动收起。
 /// 会话可嵌套（录屏中允许再截图，R-01）：按 owner 记录持有者，只有最后一个持有者释放才真正解除。
 enum CaptureHold {
@@ -280,6 +290,48 @@ enum CaptureUtil {
         ctx.interpolationQuality = .none
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()
+    }
+
+    /// 抓帧隔离拷贝 + 内容指纹（P1-10）：FNV-1a 64 位，对隔离后的 RGBA 位图按 32 位字逐字哈希。
+    /// 只用于判定「与队尾已是同一内容」的纯重复帧（逐字节相同才视为重复 → 跳过不会丢内容），在抓帧队列上算，
+    /// 不占主线程；2.5MB 小选区约 1–2ms。哈希碰撞概率 2^-64，仅影响「多放一帧重复帧」，不影响正确性。
+    static func isolatedBitmapFingerprinted(_ img: CGImage) -> (image: CGImage, signature: UInt64)? {
+        let w = img.width, h = img.height
+        guard w > 0, h > 0, w * h <= 60_000_000 else { return nil }
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let image = ctx.makeImage() else { return nil }
+        var hash: UInt64 = 0xcbf29ce484222325
+        if let base = ctx.data {
+            let n = w * h * 4
+            let words = n / 4
+            let p = base.assumingMemoryBound(to: UInt32.self)
+            for i in 0..<words {
+                hash ^= UInt64(p[i])
+                hash = hash &* 0x100000001b3
+            }
+        }
+        return (image, hash)
+    }
+
+    /// P1-10：手动高频队列的保留策略（纯函数，可自检断言）。byteSizes = 现有队列逐帧字节数（旧→新），
+    /// 追加 newBytes 后：超过 maxFrames 或超过 maxBytes 的部分从最旧丢弃；至少保留最新 1 帧（内存有界但不清空）。
+    /// 纯重复帧在入队前就用指纹判掉（不占队列、不计丢弃），不在此函数里。
+    static func pendingDropCount(byteSizes: [Int], newBytes: Int, maxFrames: Int, maxBytes: Int) -> Int {
+        guard maxFrames >= 1, maxBytes > 0 else { return max(0, byteSizes.count) }
+        var sizes = byteSizes
+        sizes.append(max(0, newBytes))
+        var drop = max(0, sizes.count - maxFrames)
+        var total = 0
+        for i in drop..<sizes.count { total += sizes[i] }
+        while total > maxBytes && sizes.count - drop > 1 {
+            total -= sizes[drop]
+            drop += 1
+        }
+        return drop
     }
 
     // MARK: 长截图：帧比较与拼接
@@ -1896,12 +1948,21 @@ final class CaptureLongSession {
     var autoSkipNextSend: Bool = false // 上一帧位移远小于一步（滚动动画未完成/事件刚生效）→ 下一步先只抓帧不重发
     // 手动高频连续抓帧管线（~20fps，全部在 main 队列读写）：定时器只负责抓图，消费侧按 FIFO 取最旧一帧，
     // 保留滚动过程中的中间位置帧（H=320 小选区一次手滚可能跨过整屏，单帧直接判定必然 low_confidence）。
-    var pendingFrames: [CGImage] = []     // 待消费帧（上限 8，超限丢最旧）
-    var captureDrops: Int = 0             // 队满丢弃的帧数
+    var pendingFrames: [CGImage] = []     // 待消费帧（帧数上限 longManualPendingMax + 字节预算，超限丢最旧）
+    var pendingSignatures: [UInt64] = []  // P1-10：与 pendingFrames 一一对应的内容指纹（队尾同指纹=纯重复帧，跳过不占队列）
+    var pendingFramesMax: Int = 0         // P1-10：待消费队列帧数高水位（自检/诊断断言）
+    var pendingBytesMax: Int = 0          // P1-10：待消费队列字节数高水位（内存有界断言）
+    var captureDrops: Int = 0             // 队满丢弃的帧数（只计内容帧/超预算丢最旧；纯重复帧跳过记 captureDuplicatesSkipped）
+    var captureDuplicatesSkipped: Int = 0 // P1-10：队尾已是同内容时跳过的纯重复帧数（不占队列、不计 drops）
     var captureCount: Int = 0             // 高频定时器成功入队的帧数（诊断/effectiveFps）
     var captureAvgMs: Double = 0          // 单帧「抓取 + 隔离拷贝」耗时（指数滑动平均，毫秒）
     var captureIntervalMs: Int = 50       // 诊断用有效抓帧间隔（>50ms 时记 90）
     var captureStartedAt: Date? = nil     // 高频抓帧定时器启动时间
+    var lastLocatedAt: Date = .distantPast // T-10：最近一次 lastFrame/lastOffset 被定位刷新的时间（完成前终端补抓判定）
+    var terminalRecaptureAttempted: Bool = false // T-10：完成前是否重新抓了当前画面
+    var terminalRecaptureResult: String = ""     // T-10：见 LongStitchCore.LongTerminalTail.result
+    var footerAppendMode: String = ""            // T-06：固定底栏末尾补齐结果 none | aligned | end | skipped | skipped_single_frame
+    var footerAppendRows: Int = 0                // T-06：固定底栏补齐追加的像素行数（guard 行，含完整底栏）
 
     var vertical: Bool { return direction == "vertical" }
     var isActive: Bool { return ["selecting", "capturing", "finishing"].contains(status) }
@@ -1992,7 +2053,10 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     private var longCaptureTimer: DispatchSourceTimer?
     private let longCaptureQueue = DispatchQueue(label: "com.liuliangkanban.capture.long.hifps", qos: .userInitiated)
     private let longCaptureIntervalMs = 50
-    private let longManualPendingMax = 8
+    // P1-10（2027-01-01）：8 → 24 帧（约 1.2s 的 20fps 缓冲，吸收 0.69s 级消费尖峰）+ 160MB 字节预算（大选区时有界；
+    // 旧版 8 帧在 279pt 小选区最坏 8×~3.2MB≈26MB，本版小选区 24×~3.2MB≈77MB，上限 160MB 与旧版大选区最坏值一致）。
+    private let longManualPendingMax = 24
+    private let longManualPendingBytesMax = 160 * 1024 * 1024
     // 只在 longCaptureQueue 读写：在飞抓图计数（>0 时跳过本 tick，避免同一时刻多次整屏抓取）。
     private var longCaptureInFlight = 0
     private var didPromptAX = false
@@ -2558,9 +2622,13 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
 
     private func hideAppWindows() {
         hiddenByCapture = []
+        // R-04 P1：录制中触发截图时，录屏控制条（RecorderControlPanel 的 NSPanel）不是截图自己的窗口、
+        // 也不属于 isOwnWindow；它没有保护就会被 orderOut，导致计时/暂停/停止看不见。这里把它跳过。
+        let controlBarNumber = RecorderModule.shared.controlBarWindowNumber
         for w in NSApp.windows {
-            guard w.isVisible, !isOwnWindow(w) else { continue }
-            if CaptureHold.keptWindowNumbers.contains(w.windowNumber) { continue }
+            guard captureShouldHideAppWindow(windowNumber: w.windowNumber, isVisible: w.isVisible,
+                                             isOwnUI: isOwnWindow(w), keptNumbers: CaptureHold.keptWindowNumbers,
+                                             controlBarWindowNumber: controlBarNumber) else { continue }
             hiddenByCapture.append(w)
             w.orderOut(nil)
         }
@@ -4536,6 +4604,8 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.originalMouse = NSEvent.mouseLocation
             s.generation += 1
             self.longSession = s
+            // S-04b：选区阶段即保留启动台/日历/面板（登记 kept 窗口并暂停自动收起）；必须在 hide 之前。
+            self.beginCaptureHold("long")
             self.hideAppWindows()
 
             let ctrl = CaptureOverlayController()
@@ -4548,6 +4618,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 if !mine { return }
                 guard let s = self.longSession, !s.aborted else {
                     self.restoreAppWindows()
+                    self.releaseCaptureHold("long")
                     return
                 }
                 guard let rect = rect else {
@@ -4555,6 +4626,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                     s.reason = "cancelled"
                     s.message = captureL("已取消长截图", "Long capture cancelled")
                     self.restoreAppWindows()
+                    self.releaseCaptureHold("long")
                     return
                 }
                 self.beginLongCapture(s, rect: rect)
@@ -4567,6 +4639,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     /// 选区确定后直接进入 capturing 采集首帧；用户自行上下滚动（可来回回看），
     /// 由 compareFrames 的有向位移 + planLongStitch 决定 回看/追加/滚太快。
     private func beginLongCapture(_ s: CaptureLongSession, rect: NSRect) {
+        // S-04b：覆盖 longFromEditor / retryLastLongCapture / 选区确认三个入口；owner 幂等，
+        // 选区阶段已持有则不会重复登记 holders；hide 已由 longStart/retry 在之前完成。
+        self.beginCaptureHold("long")
         s.cocoaRect = rect
         s.startedAt = Date()
         s.manual = true
@@ -4744,7 +4819,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             // 先请求录屏；只有确实开始（进入倒计时/准备）后才收起编辑器。
             // 以前先 closeEditorWindow()，录屏器忙或没权限时编辑器已关、标注也丢了。
             // fromEditor=true：失败反馈由编辑器 toast 负责，startAt 不再弹原生失败 alert（与工具箱页内错误提示一致）。
-            FeatureRouter.shared.handleAction("recorder.startAt", params: ["rect": nums, "fromEditor": true]) { [weak self] res in
+            // P1-05（2027-01-01）：preselectRect = 编辑器当前选区（Cocoa 全局坐标）；startAt 按它预置录屏区域并直接倒计时，
+            // 不再要求用户重新框选（全局热键等其它入口不传，仍走“自己框选或回车整屏”）。
+            FeatureRouter.shared.handleAction("recorder.startAt", params: ["preselectRect": nums, "fromEditor": true]) { [weak self] res in
                 DispatchQueue.main.async {
                     if (res["ok"] as? Bool) == true { self?.closeEditorWindow() }
                     reply(res)
@@ -4774,6 +4851,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             }
             s.strips = [image]
             s.lastFrame = image
+            s.lastLocatedAt = Date()
             s.frames = 1
             s.totalLength = s.vertical ? image.height : image.width
             s.lastOffset = 0
@@ -4805,7 +4883,11 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         timer.setEventHandler { [weak self] in self?.longCaptureTick() }
         longCaptureTimer = timer
         s.pendingFrames.removeAll()
+        s.pendingSignatures.removeAll()
+        s.pendingFramesMax = 0
+        s.pendingBytesMax = 0
         s.captureDrops = 0
+        s.captureDuplicatesSkipped = 0
         s.captureCount = 0
         s.captureAvgMs = 0
         s.captureIntervalMs = longCaptureIntervalMs
@@ -4839,27 +4921,48 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 guard let self = self else { return }
                 let t0 = CFAbsoluteTimeGetCurrent()
                 let raw = CaptureUtil.captureRegion(cocoaRect: rect, refs: refs)
-                // 拷贝成独立小位图（w×h 新 bitmap），不持有 cropping 共享的整屏大图内存。
-                let small = raw.flatMap { CaptureUtil.isolatedBitmap($0) }
+                // 拷贝成独立小位图（w×h 新 bitmap），不持有 cropping 共享的整屏大图内存；同时算内容指纹（去重）。
+                let small = raw.flatMap { CaptureUtil.isolatedBitmapFingerprinted($0) }
                 let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
                 self.longCaptureInFlight = max(0, self.longCaptureInFlight - 1)
-                guard let img = small else { return }
+                guard let img = small?.image else { return }
+                let sig = small?.signature ?? 0
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, self.longSession === s, self.longCaptureTimer != nil,
                           s.generation == gen, s.status == "capturing", !s.aborted, !s.autoScroll,
                           s.vertical else { return }
-                    s.pendingFrames.append(img)
-                    if s.pendingFrames.count > self.longManualPendingMax {
-                        let drop = s.pendingFrames.count - self.longManualPendingMax
-                        s.pendingFrames.removeFirst(drop)
-                        s.captureDrops += drop
-                    }
+                    self.enqueuePendingFrame(s, image: img, signature: sig)
                     s.captureCount += 1
                     s.captureAvgMs = s.captureAvgMs <= 0 ? elapsedMs : (s.captureAvgMs * 0.8 + elapsedMs * 0.2)
                     s.captureIntervalMs = s.captureAvgMs > Double(self.longCaptureIntervalMs) ? 90 : self.longCaptureIntervalMs
                 }
             }
         }
+    }
+
+    /// P1-10：待消费队列入队（main）。①与队尾同指纹的纯重复帧不占队列（保留队尾那帧，静止画面不会把内容帧挤出队列）；
+    /// ②帧数上限 + 字节预算同时生效，超限从最旧丢并计入 captureDrops（内容帧丢弃，会反映到自检指标里）。
+    private func enqueuePendingFrame(_ s: CaptureLongSession, image: CGImage, signature: UInt64) {
+        if let last = s.pendingSignatures.last, last == signature {
+            s.captureDuplicatesSkipped += 1
+            return
+        }
+        let sizes: [Int] = s.pendingFrames.map { $0.width * $0.height * 4 }
+        let newBytes = image.width * image.height * 4
+        let drop = CaptureUtil.pendingDropCount(byteSizes: sizes, newBytes: newBytes,
+                                                maxFrames: longManualPendingMax,
+                                                maxBytes: longManualPendingBytesMax)
+        if drop > 0 {
+            s.pendingFrames.removeFirst(min(drop, s.pendingFrames.count))
+            s.pendingSignatures.removeFirst(min(drop, s.pendingSignatures.count))
+            s.captureDrops += drop
+        }
+        s.pendingFrames.append(image)
+        s.pendingSignatures.append(signature)
+        s.pendingFramesMax = max(s.pendingFramesMax, s.pendingFrames.count)
+        var bytes = 0
+        for img in s.pendingFrames { bytes += img.width * img.height * 4 }
+        s.pendingBytesMax = max(s.pendingBytesMax, bytes)
     }
 
     private func scheduleLongStep(_ s: CaptureLongSession, delay: TimeInterval) {
@@ -4899,6 +5002,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 return
             }
             let image = s.pendingFrames.removeFirst()
+            if !s.pendingSignatures.isEmpty { s.pendingSignatures.removeFirst() }
             compareLongFrame(s, image: image)
             return
         }
@@ -5062,6 +5166,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.lastFrame = image
             s.lastOffset = next
             s.lastDelta = next - oldOffset
+            s.lastLocatedAt = Date()   // T-10：末帧较旧/最后提交落后于当前滚动的判定依据
             // T27 底栏保持：固定带高度逐帧会抖动/偶发检测为 0，top/bottom 取 max(旧,新)，
             // 不把已跟踪到的固定带清零（否则完成时 terminalAppend 会把底栏当内容追加）。
             let oldBands = s.lastBands
@@ -5621,8 +5726,12 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     private func finishLong(_ s: CaptureLongSession, reason: String) {
         guard longSession === s else { return }
         if s.status == "finishing" || s.status == "done" || s.status == "failed" || s.status == "cancelled" { return }
+        // T-10：重抓判定用的快照必须在停 timer / 清队列之前取（停下后队列不再变化）。
+        let pendingBacklog = s.pendingFrames.count
+        let lastLocatedAgeMs = Int(Date().timeIntervalSince(s.lastLocatedAt) * 1000)
         stopLongCaptureTimer()
         s.pendingFrames.removeAll()
+        s.pendingSignatures.removeAll()
         if s.aborted {
             s.status = "cancelled"
             s.reason = "cancelled"
@@ -5630,6 +5739,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             writeLongSidecar(s, status: "cancelled")
             teardownLongUI()
             restoreAppWindows()
+            releaseCaptureHold("long")
             return
         }
         s.status = "finishing"
@@ -5642,47 +5752,131 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         let frames = s.frames
         let canvasSnap = s.canvasImage
         let canvasGraySnap = s.canvasGray
-        let tailFrame = vertical ? s.lastFrame : nil
-        let tailOffset = s.lastOffset
-        let tailBands = s.lastBands
+        let tailFrame0 = vertical ? s.lastFrame : nil
+        let tailOffset0 = s.lastOffset
+        let tailBands0 = s.lastBands
         // D（评审 43 号）：完成补尾用「末帧自身」检测的 bottomBand（lastBands.bottom 是跨帧 max 累积，
         // 00:12 里被帧 93–96 的偶发误检固化 42 行，会把尾部 39px 误判成已覆盖）。lastBands 的 max 保持逻辑不动（T27 底栏）。
-        let tailOwnBottom = s.lastBottomBand
-        let tailFinishBands = LongFixedBands(top: tailBands.top, bottom: tailOwnBottom,
-                                            left: tailBands.left, right: tailBands.right)
+        let tailOwnBottom0 = s.lastBottomBand
         // C 修订（43 号补充四）：终帧补拼同样传上次成功提交的接缝 docY（只读快照，-1=无）；只取 accepted 值，不写回。
         let tailLastSeam = s.quality.lastSeamDocY
-        let tailTotal = s.totalLength
+        let tailTotal0 = s.totalLength
         let canvasIsFirst = frames <= 1
-        let tailNeeds: Bool = {
-            guard vertical, canvasSnap != nil, let tf = tailFrame else { return false }
-            return LongStitchCore.needsTerminalAppend(frameTopDocY: tailOffset, frameHeight: tf.height,
-                                                      totalLength: tailTotal, bottomBand: tailOwnBottom,
-                                                      canvasIsFirstFrame: canvasIsFirst)
-        }()
         if strips.isEmpty && canvasSnap == nil {
             completeLongFailure(s, message: s.frames == 0
                 ? captureL("还没开始采集，请稍候", "Capture has not started yet; please wait")
                 : captureL("长截图没有采到任何画面", "No frame was captured"))
             return
         }
+        let tailNeeds0: Bool = {
+            guard vertical, canvasSnap != nil, let tf = tailFrame0 else { return false }
+            return LongStitchCore.needsTerminalAppend(frameTopDocY: tailOffset0, frameHeight: tf.height,
+                                                      totalLength: tailTotal0, bottomBand: tailOwnBottom0,
+                                                      canvasIsFirstFrame: canvasIsFirst)
+        }()
+        // T-10：末段需要补尾 / 队尾还有未消费帧（最后提交落后于当前滚动）/ 末帧较旧 / 检测到固定底栏时，
+        // 先重新抓一帧当前画面再判（不再只用缓存末帧）。抓帧走现有 captureLongFrame → captureRegion 的 longQueue 通路，
+        // 不阻塞主线程；抓帧时遮罩与窗口保持（teardownLongUI/restoreAppWindows 只在落盘后执行）；timer 已在本函数开头停掉。
+        let needRecapture = vertical && canvasSnap != nil && canvasGraySnap != nil && tailFrame0 != nil
+            && LongStitchCore.terminalRecaptureNeeded(tailNeeds: tailNeeds0, pendingBacklog: pendingBacklog,
+                                                      lastLocatedAgeMs: lastLocatedAgeMs,
+                                                      hasFixedBottom: tailBands0.bottom > 0 || tailOwnBottom0 > 0)
+        if needRecapture {
+            s.terminalRecaptureAttempted = true
+            s.message = captureL("正在补抓当前画面…", "Capturing the current view before stitching…")
+            updateLongBar(s)
+            captureLongFrame(s, preDelay: 0) { [weak self] image in
+                guard let self = self, self.longSession === s else { return }
+                self.finishLongCompose(s, reason: reason, strips: strips, vertical: vertical, frames: frames,
+                                       canvasSnap: canvasSnap, canvasGraySnap: canvasGraySnap,
+                                       tailFrame: tailFrame0, tailOffset: tailOffset0, tailBands: tailBands0,
+                                       tailOwnBottom: tailOwnBottom0, tailLastSeam: tailLastSeam,
+                                       tailTotal: tailTotal0, canvasIsFirst: canvasIsFirst,
+                                       recaptured: image, recaptureAttempted: true)
+            }
+            return
+        }
+        finishLongCompose(s, reason: reason, strips: strips, vertical: vertical, frames: frames,
+                          canvasSnap: canvasSnap, canvasGraySnap: canvasGraySnap,
+                          tailFrame: tailFrame0, tailOffset: tailOffset0, tailBands: tailBands0,
+                          tailOwnBottom: tailOwnBottom0, tailLastSeam: tailLastSeam,
+                          tailTotal: tailTotal0, canvasIsFirst: canvasIsFirst,
+                          recaptured: nil, recaptureAttempted: false)
+    }
+
+    /// T-10/T-06：完成阶段。在 longQueue 上做「终端补抓对齐 → terminalAppend 判定 → 固定底栏末尾只补一次」，
+    /// 结果回 main 写回会话并落盘；不阻塞主线程，不改变既有 pendingGap → partial 语义。
+    private func finishLongCompose(_ s: CaptureLongSession, reason: String, strips: [CGImage], vertical: Bool,
+                                   frames: Int, canvasSnap: CGImage?, canvasGraySnap: LongGrayFrame?,
+                                   tailFrame: CGImage?, tailOffset: Int, tailBands: LongFixedBands,
+                                   tailOwnBottom: Int, tailLastSeam: Int, tailTotal: Int,
+                                   canvasIsFirst: Bool, recaptured: CGImage?, recaptureAttempted: Bool) {
+        guard longSession === s else { return }
         longQueue.async {
             var img: CGImage?
             var tailStep: LongStitchStep? = nil
             var tailGray: LongGrayFrame? = nil
+            var recaptureResult = "not_attempted"
+            var recaptureGap = false
+            var footerMode = "none"
+            var footerRows = 0
+            var usedFrame: CGImage? = nil
+            var usedOffset = tailOffset
+            var usedBands = tailBands
+            var usedOwnBottom = tailOwnBottom
             if vertical, let canvasSnap = canvasSnap {
                 var finalCanvas = canvasSnap      // 竖向可信提交引擎已维护最终画布（含接缝裁回）
-                // 完成时补拼最后一段未提交的尾帧（追加合批：小位移帧只 tracking 未入画布）。
-                // 只在 longQueue 里做一次校验+合成；轻量，不阻塞主线程。
-                if tailNeeds, let tf = tailFrame, let cg = canvasGraySnap {
-                    let t = LongStitchCore.terminalAppend(frame: tf, canvas: canvasSnap, canvasGray: cg,
-                                                          frameTopDocY: tailOffset, totalLength: tailTotal,
-                                                          canvasIsFirstFrame: canvasIsFirst, bands: tailFinishBands,
-                                                          lastSeamDocY: tailLastSeam)
-                    tailStep = t
-                    if t.kind == "overlap", t.canvasOK, let composed = t.composed {
-                        finalCanvas = composed
-                        tailGray = t.newCanvasGray
+                if let tf0 = tailFrame, let cg = canvasGraySnap {
+                    // T-10：先用重抓帧对缓存末帧做一次对齐（computeStep 同一实现；不改画布/质量状态）。
+                    let tail = LongStitchCore.resolveTerminalTail(recaptured: recaptured, attempted: recaptureAttempted,
+                                                                  cachedFrame: tf0, cachedOffset: tailOffset,
+                                                                  cachedBands: tailBands, cachedOwnBottom: tailOwnBottom,
+                                                                  canvas: canvasSnap, canvasGray: cg,
+                                                                  canvasIsFirstFrame: canvasIsFirst,
+                                                                  totalLength: tailTotal, lastSeamDocY: tailLastSeam)
+                    recaptureResult = tail.result
+                    recaptureGap = tail.needsGap
+                    let tf = tail.frame
+                    let tOff = tail.offset
+                    let tOwnBottom = tail.ownBottomBand
+                    // 完成补尾用「末帧自身」检测的 bottomBand（D 修订保持）；top/left/right 取 lastBands。
+                    let tailFinishBands = LongFixedBands(top: tail.bands.top, bottom: tOwnBottom,
+                                                         left: tail.bands.left, right: tail.bands.right)
+                    let tailNeeds = LongStitchCore.needsTerminalAppend(frameTopDocY: tOff, frameHeight: tf.height,
+                                                                       totalLength: tailTotal, bottomBand: tOwnBottom,
+                                                                       canvasIsFirstFrame: canvasIsFirst)
+                    if tailNeeds {
+                        let t = LongStitchCore.terminalAppend(frame: tf, canvas: canvasSnap, canvasGray: cg,
+                                                              frameTopDocY: tOff, totalLength: tailTotal,
+                                                              canvasIsFirstFrame: canvasIsFirst, bands: tailFinishBands,
+                                                              lastSeamDocY: tailLastSeam)
+                        tailStep = t
+                        if t.kind == "overlap", t.canvasOK, let composed = t.composed {
+                            finalCanvas = composed
+                            tailGray = t.newCanvasGray
+                        }
+                    }
+                    // T-06：固定底栏在成图末尾只补一次（terminalAppend 之后）：追加末帧最后 bandGuard 行一直到帧底，
+                    // 底栏完整不被裁切；画布恰好到内容底时与画布末尾无缝衔接并补回被 guard 多排除的 ≤8 行内容。
+                    if tOwnBottom > 0 {
+                        if frames >= 2 || tailStep?.kind == "overlap" {
+                            if let f = LongStitchCore.appendFixedFooterOnce(canvas: finalCanvas, frame: tf,
+                                                                            frameTopDocY: tOff, bottomBand: tOwnBottom) {
+                                finalCanvas = f.composed
+                                footerMode = f.mode
+                                footerRows = f.appendedRows
+                            } else {
+                                footerMode = "skipped"
+                            }
+                        } else {
+                            footerMode = "skipped_single_frame"   // 首帧画布本身已含底栏（只一帧、未补拼），不重复补
+                        }
+                    }
+                    if tail.result == "used" {
+                        usedFrame = tf
+                        usedOffset = tOff
+                        usedBands = tail.bands
+                        usedOwnBottom = tOwnBottom
                     }
                 }
                 img = finalCanvas
@@ -5691,7 +5885,29 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             }
             let ts = tailStep
             let tg = tailGray
+            let recaptureResultSnap = recaptureResult
+            let recaptureGapSnap = recaptureGap
+            let footerModeSnap = footerMode
+            let footerRowsSnap = footerRows
+            let usedFrameSnap = usedFrame
+            let usedOffsetSnap = usedOffset
+            let usedBandsSnap = usedBands
+            let usedOwnBottomSnap = usedOwnBottom
             DispatchQueue.main.async {
+                // T-10：重抓没拿到 / 尺寸不符 / 对不上 / 滚过头接不上 → 已回退缓存末帧；缺口必须记入质量状态（→ pendingGap → partial）。
+                if recaptureGapSnap {
+                    let why: String = {
+                        switch recaptureResultSnap {
+                        case "capture_failed": return "terminal_recapture_failed"
+                        case "size_mismatch": return "terminal_recapture_size"
+                        case "unlocated": return "terminal_recapture_unlocated"
+                        case "gap": return "terminal_recapture_gap"
+                        default: return "terminal_recapture_failed"
+                        }
+                    }()
+                    s.quality.rejectedFrame(why)
+                    self.recordLongTrace(s, nil, kind: "rejected", rejectReason: why)
+                }
                 // 尾帧补拼成功：采用新画布/灰度/总长（不记 accepted，不改既有 pendingGap 语义）；
                 // 失败：保留原画布并记缺口（→ pendingGap → partial）。
                 if let t = ts {
@@ -5707,8 +5923,24 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                                              topBand: t.topBand, bottomBand: t.bottomBand)
                     }
                 }
+                // T-06：底栏补齐后的最终画布/总长（成图、payload、sidecar 一致；竖向 totalLength 始终 == canvasImage.height）。
+                if vertical, canvasSnap != nil, let finalImg = img {
+                    s.canvasImage = finalImg
+                    s.totalLength = finalImg.height
+                }
+                // T-10/T-06 证据写回；只在新抓帧被采用时刷新尾帧/位置/固定带。
+                s.terminalRecaptureResult = recaptureResultSnap
+                s.footerAppendMode = footerModeSnap
+                s.footerAppendRows = footerRowsSnap
+                if let uf = usedFrameSnap {
+                    s.lastFrame = uf
+                    s.lastOffset = usedOffsetSnap
+                    s.lastBands = usedBandsSnap
+                    s.lastBottomBand = usedOwnBottomSnap
+                    s.lastLocatedAt = Date()
+                }
                 // 会话级质量快照（复核评审 M2/M14）：partial 由会话状态决定，不由完成原因推导。
-                // 必须在 terminal append 之后取（失败记 gap → pendingGap → partial；成功不改 partial）。
+                // 必须在 terminal append / 重抓缺口记录之后取（失败记 gap → pendingGap → partial；成功不改 partial）。
                 let q = s.quality.partialAtFinish()
                 s.partial = q.partial
                 s.partialReason = q.reason
@@ -5764,6 +5996,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         }
         teardownLongUI()
         restoreAppWindows()
+        releaseCaptureHold("long")
         if s.aborted { return }
         // 完成后动作（评审 M6）：editor（默认）| save（只存历史）| pin | share
         switch s.postAction {
@@ -5847,6 +6080,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         writeLongSidecar(s, status: "failed")
         teardownLongUI()
         restoreAppWindows()
+        releaseCaptureHold("long")
         // P0-3：长截图失败要有屏幕级反馈（后台 ⌥L 时主窗口可能关着/工具页不可见），不能只写状态。
         DispatchQueue.main.async { [weak self] in self?.presentLongFailure(message) }
     }
@@ -5860,19 +6094,26 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
         writeLongSidecar(s, status: "failed")
         teardownLongUI()
         restoreAppWindows()
+        releaseCaptureHold("long")
         DispatchQueue.main.async { [weak self] in self?.presentLongFailure(message) }
     }
 
     /// 自检注入：构造一个采集中会话并走真实 completeLongFailure（不弹真 NSAlert，只记 lastLongFailure）。
-    func selfTestInjectLongFailure(_ message: String) {
-        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.selfTestInjectLongFailure(message) }; return }
+    func selfTestInjectLongFailure(_ message: String, rect: NSRect = .zero) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.selfTestInjectLongFailure(message, rect: rect) }; return }
         SelfTest.lastLongFailure = ""
         let s = CaptureLongSession()
         s.status = "capturing"
+        s.cocoaRect = rect
         s.originalMouse = NSEvent.mouseLocation
         s.frames = 1
         longSession = s
         completeLongFailure(s, message: message)
+    }
+    /// 仅自检：走失败弹窗「重试」按钮的同一入口（retryLastLongCapture），用于验证重试路径 hold 成对释放。
+    func selfTestTriggerRetryLastLongCapture() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.selfTestTriggerRetryLastLongCapture() }; return }
+        retryLastLongCapture()
     }
     func selfTestClearLongSession() {
         guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.selfTestClearLongSession() }; return }
@@ -5950,6 +6191,8 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             s.originalMouse = NSEvent.mouseLocation
             s.generation += 1
             self.longSession = s
+            // S-04b：重试直接进入采集，不走 longStart 选区；hide 前先登记并持有 long（幂等）。
+            self.beginCaptureHold("long")
             self.hideAppWindows()
             self.beginLongCapture(s, rect: r)
         } else {
@@ -6004,7 +6247,13 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             canvasHeight: s.canvasImage?.height ?? 0,
             finalHeight: s.height,
             captureDrops: s.captureDrops,
-            effectiveFps: effFps)
+            effectiveFps: effFps,
+            pendingFramesMax: s.pendingFramesMax,
+            pendingBytesMax: s.pendingBytesMax,
+            captureDuplicatesSkipped: s.captureDuplicatesSkipped,
+            terminalRecaptureAttempted: s.terminalRecaptureAttempted,
+            terminalRecaptureResult: s.terminalRecaptureResult,
+            footerAppendRows: s.footerAppendRows)
         if let path = LongSessionSidecar.writeSidecar(dir: longSidecarDirectory(), id: id,
                                                       trace: s.trace, summary: summary) {
             s.sidecarPath = path
@@ -6043,9 +6292,18 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
             "lastDelta": s.lastDelta,
             "pendingFrames": s.pendingFrames.count,
             "captureDrops": s.captureDrops,
+            "pendingFramesMax": s.pendingFramesMax,
+            "pendingBytesMax": s.pendingBytesMax,
+            "pendingFramesLimit": longManualPendingMax,
+            "pendingBytesLimit": longManualPendingBytesMax,
+            "captureDuplicatesSkipped": s.captureDuplicatesSkipped,
             "captureIntervalMs": s.captureIntervalMs,
             "captureAvgMs": s.captureAvgMs,
             "captureFrames": s.captureCount,
+            "terminalRecaptureAttempted": s.terminalRecaptureAttempted,
+            "terminalRecaptureResult": s.terminalRecaptureResult,
+            "footerAppendMode": s.footerAppendMode,
+            "footerAppendRows": s.footerAppendRows,
             "sidecarPath": s.sidecarPath,
             "stripLengths": s.strips.map { s.vertical ? $0.height : $0.width }
         ]
@@ -6372,6 +6630,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
                 }
                 s.autoScroll = true
                 s.pendingFrames.removeAll()   // 自动滚动不用手动高频队列的旧帧（回退手动时从新抓的帧开始）
+                s.pendingSignatures.removeAll()
                 s.autoIdleTicks = 0
                 s.autoRetry = 0
                 s.autoForward = true
@@ -6523,7 +6782,7 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
 
     private func teardownLongUI() {
         stopLongCaptureTimer()
-        if let s = longSession { s.pendingFrames.removeAll() }
+        if let s = longSession { s.pendingFrames.removeAll(); s.pendingSignatures.removeAll() }
         stopLongKeyMonitors()
         longBarPanel?.orderOut(nil)
         longBarPanel = nil
@@ -6547,10 +6806,42 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     /// 标题栏红叉 / ⌘W（窗口菜单的 performClose）走这里。
-    /// 关闭 = 取消/丢弃：直接关闭、不弹确认、不保存、不写文件（未保存标注丢弃）。
-    /// （「替换确认」只在再次截图 / 历史打开时由 openEditorAction 弹出。）
+    /// P1-02（2027-01-01）：编辑器有未保存标注时关闭要先三选一确认（保存并关闭 / 不保存并关闭 / 取消＝留在编辑器、
+    /// 标注保留）；无改动保持原行为直接关闭、不打扰。未保存状态（state.modified / textEdit）与确认框都在页面里，
+    /// 而 windowShouldClose 是同步 Bool、等不了异步确认框，所以这里先拦下关闭、把意图交给页面（__captureRequestClose）：
+    /// 页面选“保存并关闭/不保存并关闭”或无改动时发 capture.closeEditor，由 handle("closeEditor") 置
+    /// editorCloseApproved=true 后放行；点“取消”/Esc 则留在编辑器。保存成功/完成/钉图等程序性关闭同样走该桥，不询问。
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === editorWindow && !editorCloseApproved {
+            requestEditorCloseFromPage()
+            return false
+        }
         return true
+    }
+
+    /// P1-02：把窗口级关闭意图（标题栏红叉 / ⌘W）转交页面，由页面 doClose 按“有改动才三选一”处理。
+    /// 页面还没有这个入口（旧页面或加载失败）时回退为直接关闭，保证窗口关得掉。
+    private func requestEditorCloseFromPage() {
+        if editorClosePending { return }
+        guard let wv = editorWebView else {
+            editorCloseApproved = true
+            editorWindow?.close()
+            return
+        }
+        editorClosePending = true
+        wv.evaluateJavaScript("!!(window.__captureRequestClose && window.__captureRequestClose())") { [weak self] value, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.editorClosePending = false
+                var handled = false
+                if let b = value as? Bool { handled = b }
+                else if let n = value as? NSNumber { handled = n.boolValue }
+                if !handled {
+                    self.editorCloseApproved = true
+                    self.editorWindow?.close()
+                }
+            }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -6795,6 +7086,9 @@ final class CaptureModule: NSObject, FeatureModule, NSWindowDelegate {
     var selfTestAccessibilityTrusted: Bool { accessibilityAllowed() }
     var selfTestCanPostEvents: Bool { CGPreflightPostEventAccess() }
     var selfTestLongActive: Bool { longSession?.isActive == true }
+    /// S-04b：长截图 hold 状态（自检断言 begin/release 成对：active 恢复 false 且 kept 清空）。
+    var selfTestCaptureHoldActive: Bool { CaptureHold.active }
+    var selfTestCaptureHoldKept: [Int] { Array(CaptureHold.keptWindowNumbers).sorted() }
     /// CAP-04：给 RecorderModule 预检用——长截图选区/倒计时/采集/拼接中均算进行中。
     var hasActiveLongSession: Bool { longSession?.isActive == true }
     var selfTestLastEditorMetrics: [String: Any] { lastEditorWindowMetrics }

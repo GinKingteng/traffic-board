@@ -60,6 +60,24 @@ private func recParamDouble(_ params: [String: Any], _ key: String) -> Double? {
     return nil
 }
 
+// MARK: - R-04 录屏过滤规划（纯函数，SelfTest 可直接断言）
+
+/// 录屏 SCContentFilter 的 exceptingWindows 候选：只有当前可见的启动台 overlay / 菜单栏面板 popover
+/// 的窗口号才能作为"例外"被录到。其余本 App 窗口一律随应用级排除被 SCK 抹掉（截图遮罩/选区框/编辑器/
+/// 长截图控制条/钉图/录屏控制条），也包括录制中新建的窗口。
+func recorderCaptureExceptionWindowNumbers(launcherWindowNumber: Int?, hubPopoverWindowNumber: Int?) -> Set<Int> {
+    var s = Set<Int>()
+    if let n = launcherWindowNumber, n > 0 { s.insert(n) }
+    if let n = hubPopoverWindowNumber, n > 0 { s.insert(n) }
+    return s
+}
+
+/// 本 App 的窗口号集合里，仍被录屏排除的窗口号 = 本 App 窗口号 - 例外窗口号。
+/// 用于校验"排除本 App 应用 + 例外启动台/日历"的语义：控制条/编辑器/遮罩等必须在排除集里，启动台/日历不在。
+func recorderExcludedOwnWindowNumbers(ownWindowNumbers: Set<Int>, exceptingWindowNumbers: Set<Int>) -> Set<Int> {
+    return ownWindowNumbers.subtracting(exceptingWindowNumbers)
+}
+
 // MARK: - 数据类型
 
 private struct RecorderError: LocalizedError {
@@ -860,9 +878,21 @@ private final class RecorderSession: NSObject, SCStreamOutput, SCStreamDelegate,
 
     var onUnexpectedStop: ((Error) -> Void)?
 
+    /// R-04：录制中刷新例外窗口用的原始信息（当前采集的显示器、本 App 的 SCRunningApplication、已生效例外窗口号）。
+    private let captureDisplay: SCDisplay
+    private let ownApplication: SCRunningApplication?
+    private var exceptionWindowNumbers: Set<Int>
+    /// 当前已生效的例外窗口号（启动台/日历 popover）；仅主线程读写。
+    var appliedExceptionWindowNumbers: Set<Int> { exceptionWindowNumbers }
+
     init(outputURL: URL, bitrate: Int, systemAudio: Bool, microphone: Bool,
-         filter: SCContentFilter, configuration: SCStreamConfiguration) throws {
+         filter: SCContentFilter, configuration: SCStreamConfiguration,
+         display: SCDisplay, ownApplication: SCRunningApplication?,
+         exceptionWindowNumbers: Set<Int>) throws {
         self.outputURL = outputURL
+        self.captureDisplay = display
+        self.ownApplication = ownApplication
+        self.exceptionWindowNumbers = exceptionWindowNumbers
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         self.writer = writer
 
@@ -959,6 +989,37 @@ private final class RecorderSession: NSObject, SCStreamOutput, SCStreamDelegate,
             }
         } else {
             begin()
+        }
+    }
+
+    /// R-04：录制中启动台/日历·快捷面板窗口出现/关闭时刷新 SCContentFilter 的 exceptingWindows。
+    /// 仍以"排除本 App 应用"为底：其它本 App 窗口（截图遮罩/选区框/编辑器/长截图条/钉图/控制条）继续自动被排除。
+    /// `numbers` 里若某个窗口号 SCK 暂时还没枚举到，本次只把已枚举到的放进例外，由调用方稍后重试。
+    func updateExceptionWindows(_ numbers: Set<Int>, completion: @escaping (Bool) -> Void) {
+        if numbers == exceptionWindowNumbers { completion(true); return }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard error == nil, let content = content else { completion(false); return }
+                let windows = content.windows.filter { numbers.contains(Int($0.windowID)) }
+                let found = Set(windows.map { Int($0.windowID) })
+                let filter: SCContentFilter
+                if let own = self.ownApplication ?? content.windows.first(where: { $0.owningApplication?.processID == getpid() })?.owningApplication {
+                    filter = SCContentFilter(display: self.captureDisplay, excludingApplications: [own], exceptingWindows: windows)
+                } else {
+                    let pid = getpid()
+                    let ownNums = Set(content.windows.filter { $0.owningApplication?.processID == pid }.map { Int($0.windowID) })
+                    let excludeNums = recorderExcludedOwnWindowNumbers(ownWindowNumbers: ownNums, exceptingWindowNumbers: found)
+                    filter = SCContentFilter(display: self.captureDisplay, excludingWindows: content.windows.filter { excludeNums.contains(Int($0.windowID)) })
+                }
+                guard let stream = self.scStream else { completion(false); return }
+                stream.updateContentFilter(filter) { updateError in
+                    DispatchQueue.main.async {
+                        if updateError == nil { self.exceptionWindowNumbers = found }
+                        completion(updateError == nil)
+                    }
+                }
+            }
         }
     }
 
@@ -1226,6 +1287,11 @@ final class RecorderModule: FeatureModule {
     private var selector: RecorderAreaSelector?
     private var controlPanel: RecorderControlPanel?
     private var controlTimer: Timer?
+    /// R-04：录制中每 0.1s 比较"启动台/日历 popover 是否可见"，变化时刷新 SCContentFilter 的例外窗口。
+    private var filterSyncTimer: Timer?
+    private var filterSyncDesired: Set<Int>?
+    private var filterSyncAttempts = 0
+    private var filterSyncInFlight = false
     private var finishBox: RecorderFinishBox?
     private var sessionBox: AnyObject?
     private var settingsCache: [String: Any]?
@@ -1322,6 +1388,7 @@ final class RecorderModule: FeatureModule {
         countdownPanel = nil
         controlTimer?.invalidate()
         controlTimer = nil
+        stopFilterSyncTimer()
         controlPanel?.close()
         controlPanel = nil
         if let sel = selector {
@@ -1432,15 +1499,47 @@ final class RecorderModule: FeatureModule {
 
     /// 2026-12-31 用户明确：录屏不能沿用上一步截图/长截图的选区（否则录出来的范围永远是上次截图的区域）。
     /// 改为与全局热键一致：让用户自己框选；不框选直接回车 = 录制整屏。传入的 rect 一律忽略。
+    /// P1-05（2027-01-01）：唯一的例外是「编辑器里点录屏」——编辑器已带着用户此刻的选区（fromEditor=true + preselectRect，
+    /// Cocoa 全局坐标），换算成该屏本地左上原点矩形后直接进入倒计时录制，不再要求重新框选；转换不了则回退为框选。
     private func startAt(params: [String: Any], reply: @escaping ([String: Any]) -> Void) {
         let fromEditor = (params["fromEditor"] as? Bool) == true
         var p = savedSettings()
         p["mode"] = "area"
         p.removeValue(forKey: "rect")
+        if fromEditor, let preset = recPresetRectDict(fromEditorGlobal: params["preselectRect"]) {
+            p["rect"] = preset
+        }
         handleStart(params: p) { [weak self] res in
             if (res["ok"] as? Bool) == false && !fromEditor { DispatchQueue.main.async { self?.hotkeyFailure(res) } }
             reply(res)
         }
+    }
+
+    /// P1-05：把编辑器传的选区（Cocoa 全局坐标、左下原点 [x,y,w,h]）换算成 parseSavedRect 需要的
+    /// 屏幕本地矩形 + displayID（左上原点，与 SCStreamConfiguration.sourceRect / 框选浮层同一坐标系）。
+    /// 跨屏时取与该选区交集面积最大的屏幕并裁剪到该屏内；面积不足 24×24 或找不到屏幕时返回 nil（调用方回退框选）。
+    private func recPresetRectDict(fromEditorGlobal value: Any?) -> [String: Any]? {
+        guard let nums = value as? [NSNumber], nums.count == 4 else { return nil }
+        let g = CGRect(x: CGFloat(truncating: nums[0]), y: CGFloat(truncating: nums[1]),
+                       width: CGFloat(truncating: nums[2]), height: CGFloat(truncating: nums[3])).standardized
+        guard g.width >= 24, g.height >= 24 else { return nil }
+        var bestScreen: NSScreen?
+        var bestArea: CGFloat = 0
+        for s in NSScreen.screens {
+            let inter = s.frame.intersection(g)
+            let area = inter.isNull ? 0 : inter.width * inter.height
+            if area > bestArea { bestArea = area; bestScreen = s }
+        }
+        guard let screen = bestScreen, let did = recDisplayID(for: screen) else { return nil }
+        let inter = screen.frame.intersection(g)
+        guard !inter.isNull, inter.width >= 24, inter.height >= 24 else { return nil }
+        let local = CGRect(x: inter.minX - screen.frame.minX,
+                           y: screen.frame.maxY - inter.maxY,
+                           width: inter.width, height: inter.height).standardized.integral
+        guard local.width >= 24, local.height >= 24 else { return nil }
+        return ["x": Double(local.origin.x), "y": Double(local.origin.y),
+                "width": Double(local.width), "height": Double(local.height),
+                "displayID": Int(did)]
     }
 
     /// 用户 2026-12-30 17:00 明确要求：录屏进行中也要能截图/长截图（演示截图功能），
@@ -1481,6 +1580,9 @@ final class RecorderModule: FeatureModule {
     /// 当前控制条（真实可见的那一个）的快照：saved/finishing/preparing/elapsed/label/children。
     var selfTestControlHud: [String: Any] { controlPanel?.snapshot ?? [:] }
     var selfTestControlPanelAlive: Bool { controlPanel != nil }
+    /// R-04（P1）：录屏控制条的窗口号（无控制条时为 0）。截图模块 hideAppWindows 用它跳过控制条 NSPanel，
+    /// 避免录制中截图时计时/暂停/停止控制条被 orderOut。
+    var controlBarWindowNumber: Int { controlPanel?.windowNumber ?? 0 }
     var selfTestSavedHud: [String: Any] {
         var d: [String: Any] = ["shown": lastSavedHudShown, "shownAt": lastSavedHudShownAt?.timeIntervalSince1970 ?? 0]
         if let c = lastSavedHudClosedAt {
@@ -1757,19 +1859,31 @@ final class RecorderModule: FeatureModule {
                     return
                 }
                 let pid = getpid()
-                // 2026-12-31 用户实测「打开启动台没有录到」：原来把整个本 App（excludingApplications ownApps）
-                // 排除在录制外 → 启动台、日历等本 App 自己的界面全被录屏抹掉。改为只排除录屏自己的控制条窗口，
-                // 本 App 的其它窗口（启动台/日历/编辑器…）照常录进去。
                 let ownWindows = content.windows.filter { $0.owningApplication?.processID == pid }
-                let controlNum = self.controlPanel?.windowNumber ?? 0
-                let ownUIWindows = ownWindows.filter { controlNum != 0 && Int($0.windowID) == controlNum }
+                // R-04（审计 03 P0-01）：录屏过滤 = 按"应用"排除本 App，再只把当前可见的启动台 overlay / 日历·快捷面板
+                // popover 作为窗口级例外放进 exceptingWindows。
+                // - 应用级排除：本 App 现在与录制中新建的所有窗口（截图遮罩/选区框/编辑器/长截图控制条/钉图/录屏控制条）
+                //   都被 SCK 自动抹掉，不再需要赶在启动录制前把窗口号枚举全；
+                // - exceptingWindows：启动台/日历 popover 是例外窗口，会被录到；录制中新出现/关闭时由 filterSyncTimer
+                //   调用 session.updateExceptionWindows(...) 刷新例外（见 refreshCaptureFilterIfNeeded）。
+                let ownApp = ownWindows.first(where: { $0.owningApplication != nil })?.owningApplication
+                    ?? content.applications.first(where: { $0.processID == pid })
+                let exceptionNumbers = recorderCaptureExceptionWindowNumbers(
+                    launcherWindowNumber: self.launcherExceptionWindowNumber(),
+                    hubPopoverWindowNumber: self.hubPopoverExceptionWindowNumber())
+                let exceptionWindows = content.windows.filter { exceptionNumbers.contains(Int($0.windowID)) }
+                let appliedExceptionNumbers = Set(exceptionWindows.map { Int($0.windowID) })
                 let filter: SCContentFilter
-                if !ownUIWindows.isEmpty {
-                    filter = SCContentFilter(display: display, excludingWindows: ownUIWindows)
+                if let ownApp = ownApp {
+                    filter = SCContentFilter(display: display, excludingApplications: [ownApp], exceptingWindows: exceptionWindows)
                 } else {
-                    filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+                    // 极端兜底：拿不到本 App 的 SCRunningApplication 时退化为"排除本 App 当前可见窗口（保留例外）"。
+                    let ownNums = Set(ownWindows.map { Int($0.windowID) })
+                    let excludeNums = recorderExcludedOwnWindowNumbers(ownWindowNumbers: ownNums, exceptingWindowNumbers: appliedExceptionNumbers)
+                    let excluded = content.windows.filter { excludeNums.contains(Int($0.windowID)) }
+                    filter = SCContentFilter(display: display, excludingWindows: excluded)
                 }
-                _ = ownBundle; _ = ownWindows
+                _ = ownBundle
                 let config = SCStreamConfiguration()
                 config.width = plan.width
                 config.height = plan.height
@@ -1790,7 +1904,7 @@ final class RecorderModule: FeatureModule {
                     config.captureResolution = options.quality == "high" ? .best : .automatic
                 }
                 do {
-                    let session = try RecorderSession(outputURL: outputURL, bitrate: plan.bitrate, systemAudio: options.systemAudio, microphone: options.microphone, filter: filter, configuration: config)
+                    let session = try RecorderSession(outputURL: outputURL, bitrate: plan.bitrate, systemAudio: options.systemAudio, microphone: options.microphone, filter: filter, configuration: config, display: display, ownApplication: ownApp, exceptionWindowNumbers: appliedExceptionNumbers)
                     session.onUnexpectedStop = { [weak self] err in
                         DispatchQueue.main.async { self?.handleUnexpectedStop(err) }
                     }
@@ -1822,6 +1936,7 @@ final class RecorderModule: FeatureModule {
                         self.pendingTarget = nil
                         self.updateControlBar()
                         self.startControlTimer()
+                        self.startFilterSyncTimer()
                         self.replyPendingStart(self.success([
                             "recording": true,
                             "phase": "recording",
@@ -1855,6 +1970,7 @@ final class RecorderModule: FeatureModule {
         stopWarning = nil
         controlTimer?.invalidate()
         controlTimer = nil
+        stopFilterSyncTimer()
         controlPanel?.close()
         controlPanel = nil
         phase = .idle
@@ -1943,6 +2059,7 @@ final class RecorderModule: FeatureModule {
         countdownPanel = nil
         controlTimer?.invalidate()
         controlTimer = nil
+        stopFilterSyncTimer()
         controlPanel?.close()
         controlPanel = nil
         if let sel = selector {
@@ -2014,6 +2131,7 @@ final class RecorderModule: FeatureModule {
         stopReply = reply
         controlTimer?.invalidate()
         controlTimer = nil
+        stopFilterSyncTimer()
         controlPanel?.update(elapsed: stopElapsed, paused: false, finishing: true, preparing: false, saved: false)
         lastSavingHudShownAt = Date()
         let box = RecorderFinishBox()
@@ -2127,6 +2245,7 @@ final class RecorderModule: FeatureModule {
         currentInfo = nil
         stopWarning = nil
         phase = .idle
+        stopFilterSyncTimer()
         // 录制结束/保存失败都从这里回到 idle：释放录屏会话的 CaptureHold。
         CaptureHold.end("recorder")
         if saved {
@@ -2215,6 +2334,7 @@ final class RecorderModule: FeatureModule {
                 "elapsed": elapsed,
                 "duration": elapsed,
                 "size": size,
+                "frames": result.frames,
                 "warning": w,
                 "msg": recL("录制已保存：\(path)", "Recording saved: \(path)")
             ])
@@ -2266,6 +2386,65 @@ final class RecorderModule: FeatureModule {
         }
         controlTimer = t
         RunLoop.main.add(t, forMode: .common)
+    }
+
+    // MARK: R-04 录屏过滤例外窗口同步（启动台 / 日历·快捷面板 popover）
+
+    /// 当前可见的启动台 overlay 窗口号（不可见时 nil）。
+    private func launcherExceptionWindowNumber() -> Int? {
+        guard let w = LauncherModule.shared.overlayWindowForCapture, w.isVisible, w.windowNumber > 0 else { return nil }
+        return w.windowNumber
+    }
+
+    /// 当前显示的菜单栏面板（日历/剪贴板/翻译 popover）窗口号（未显示时 nil）。
+    private func hubPopoverExceptionWindowNumber() -> Int? {
+        guard let w = MenuBarHub.shared.popoverWindowForCapture, w.isVisible, w.windowNumber > 0 else { return nil }
+        return w.windowNumber
+    }
+
+    private func startFilterSyncTimer() {
+        stopFilterSyncTimer()
+        filterSyncDesired = nil
+        filterSyncAttempts = 0
+        filterSyncInFlight = false
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            guard self.phase == .recording || self.phase == .paused else { return }
+            if #available(macOS 12.3, *) { self.refreshCaptureFilterIfNeeded() }
+        }
+        filterSyncTimer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    private func stopFilterSyncTimer() {
+        filterSyncTimer?.invalidate()
+        filterSyncTimer = nil
+        filterSyncDesired = nil
+        filterSyncAttempts = 0
+        filterSyncInFlight = false
+    }
+
+    /// 比较"启动台/日历 popover 当前可见窗口号"和"会话已生效的例外窗口号"；变化时调用
+    /// SCStream.updateContentFilter 换 filter。只在相位为 recording/paused 时有效。
+    @available(macOS 12.3, *)
+    private func refreshCaptureFilterIfNeeded() {
+        guard phase == .recording || phase == .paused, !filterSyncInFlight, let session = activeSession else { return }
+        let desired = recorderCaptureExceptionWindowNumbers(
+            launcherWindowNumber: launcherExceptionWindowNumber(),
+            hubPopoverWindowNumber: hubPopoverExceptionWindowNumber())
+        if desired == session.appliedExceptionWindowNumbers { return }
+        if desired == filterSyncDesired {
+            // SCK 还没枚举到的窗口号：最多重试 10 次（≈1s），之后等窗口号集合再变化才重试，避免空转。
+            guard filterSyncAttempts < 10 else { return }
+        } else {
+            filterSyncDesired = desired
+            filterSyncAttempts = 0
+        }
+        filterSyncAttempts += 1
+        filterSyncInFlight = true
+        session.updateExceptionWindows(desired) { [weak self] _ in
+            DispatchQueue.main.async { self?.filterSyncInFlight = false }
+        }
     }
 
     private func updateControlBar() {

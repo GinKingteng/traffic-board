@@ -3584,6 +3584,7 @@ import urllib.parse
 import shutil
 import signal
 import threading
+import tempfile
 
 SHARE_STATE = os.path.join(DATA_DIR, "文件互传状态.json")
 # v2.6.7：「移除 / 清空」只改这份清单，绝不移动、重命名、删除共享文件夹里的文件。
@@ -3594,6 +3595,8 @@ SHARE_MAX_UPLOAD = 2 * 1024 * 1024 * 1024
 _TOKEN = ""
 _SHARE_DIR = ""
 _FAILS = {}
+# 上传“分配最终名 + 原子改名”的进程级写锁：同名并发上传串行落名，避免互相覆盖/重名。
+_SHARE_WRITE_LOCK = threading.Lock()
 
 PHONE_HTML = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -4056,6 +4059,14 @@ def _hidden_load():
     return out
 
 
+class _ShareHTTPServer(http.server.ThreadingHTTPServer):
+    # socketserver 默认 listen backlog 只有 5：多台设备同时上传（8 并发）时，
+    # 未来得及 accept 的连接会被内核丢弃/重置（客户端 ConnectionResetError/BrokenPipeError）。
+    # 调大等待队列，配合线程级写锁承受同名并发上传。
+    daemon_threads = True
+    request_queue_size = 128
+
+
 def _hidden_keys():
     return {_hidden_key(x["name"], x["size"], x["mtime"]) for x in _hidden_load()}
 
@@ -4152,12 +4163,14 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
         if p == "/list":
             files = []
             hidden = _hidden_keys()
+            root = os.path.realpath(_SHARE_DIR) + os.sep
             try:
                 for n in os.listdir(_SHARE_DIR):
                     if n.startswith(".") or n.endswith(".part"):
                         continue
                     fp = os.path.join(_SHARE_DIR, n)
-                    if not os.path.isfile(fp):
+                    # 与 /dl/、/remove、/clear 一致：符号链接按 realpath 校验，指向共享目录外的跳过
+                    if not os.path.isfile(fp) or not os.path.realpath(fp).startswith(root):
                         continue
                     st = os.stat(fp)
                     if _hidden_key(n, st.st_size, st.st_mtime) in hidden:
@@ -4223,7 +4236,8 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
     def _remove(self):
         """只把这一条记进不显示清单，磁盘上的文件一个字节都不动。"""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        name = _safe_name(urllib.parse.unquote(q.get("name", [""])[0]))
+        # parse_qs 已对 query 解码一次；不再 unquote，避免字面 %2F 等文本被当成路径分隔符
+        name = _safe_name(q.get("name", [""])[0])
         fp = self._safe_file(name)
         if fp is None:
             self._json(404, {"ok": False, "msg": py_t("py.share.fileMissing")})
@@ -4271,13 +4285,16 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
             self._json(413, {"ok": False, "msg": py_t("py.share.tooBig")})
             return
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        name = _safe_name(urllib.parse.unquote(q.get("name", [""])[0]))
-        # 先写 .part，传完才改名；列表过滤 .part，中途不会看到半截文件
-        tmp = _unique_path(_SHARE_DIR, name + ".part")
+        # parse_qs 已对 query 解码一次；不再 unquote，字面 %2F/%2f 保留为文件名文本
+        name = _safe_name(q.get("name", [""])[0])
+        # 每次上传用 mkstemp 的唯一临时名（.upload-…part），传完才改名；
+        # 列表/清空过滤 .* 与 *.part，中途不会看到半截文件，同名并发也不会共用同一个 .part
+        tmp = ""
         written = 0
         dest = ""
         try:
-            with open(tmp, "wb") as f:
+            fd, tmp = tempfile.mkstemp(dir=_SHARE_DIR, prefix=".upload-", suffix=".part")
+            with os.fdopen(fd, "wb") as f:
                 while written < length:
                     chunk = self.rfile.read(min(65536, length - written))
                     if not chunk:
@@ -4286,9 +4303,11 @@ class _ShareHandler(http.server.BaseHTTPRequestHandler):
                     written += len(chunk)
             if written < length:
                 raise IOError("传输中断")
-            dest = _unique_path(_SHARE_DIR, name)
-            os.replace(tmp, dest)
-            tmp = ""
+            # 分配最终名与 os.replace 必须在同一个锁里完成：否则后一个线程可能拿到同一个 dest
+            with _SHARE_WRITE_LOCK:
+                dest = _unique_path(_SHARE_DIR, name)
+                os.replace(tmp, dest)
+                tmp = ""
         except Exception as e:
             if tmp:
                 try:
@@ -4314,8 +4333,7 @@ def cmd_serve(token, share_dir):
     port = 0
     for p in range(SHARE_BASE_PORT, SHARE_BASE_PORT + SHARE_PORT_TRIES):
         try:
-            srv = http.server.ThreadingHTTPServer((ip, p), _ShareHandler)
-            srv.daemon_threads = True
+            srv = _ShareHTTPServer((ip, p), _ShareHandler)
             port = p
             break
         except OSError:

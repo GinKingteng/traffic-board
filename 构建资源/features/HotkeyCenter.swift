@@ -23,7 +23,8 @@ final class HotkeyCenter {
 
     // 按工具箱里的展示顺序：截图、长截图、录屏在前，启动台、快捷面板在后。
     private let defs: [Def] = [
-        Def(id: "capture.region", zh: "区域截图", en: "Screenshot", keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(optionKey)),
+        // 2027-01-01 真机验收发现：区域截图默认曾是 ⌥A，点「恢复默认」会把用户需求约定的 F2 改掉（H-01 要求 F2）。默认改为 F2。
+        Def(id: "capture.region", zh: "区域截图", en: "Screenshot", keyCode: UInt32(kVK_F2), modifiers: 0),
         Def(id: "capture.long", zh: "长截图", en: "Long capture", keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(optionKey)),
         Def(id: "recorder", zh: "录屏", en: "Record", keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey)),
         Def(id: "launcher", zh: "启动台", en: "Launcher", keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)),
@@ -89,6 +90,28 @@ final class HotkeyCenter {
     private var settingsPath: String { kSupport + "/feature_data/hotkeys.json" }
 
     private init() {}
+
+    // MARK: LaunchOS 一次性选择标记
+    // 只存 UserDefaults 偏好域（kPrefs），不写 hotkeys.json：save() 每次全量重写只保留绑定，附加字段会被抹掉。
+    private static let launchOSChoiceKey = "liuguang.hotkeys.launchOSChoice"
+
+    /// 一次性冲突提示的用户选择：nil（未选）/ "kept" / "switched"。未知值一律按未选处理。
+    func launchOSChoice() -> String? {
+        let v = kPrefs.string(forKey: HotkeyCenter.launchOSChoiceKey)
+        return (v == "kept" || v == "switched") ? v : nil
+    }
+
+    /// 写入用户的一次性选择；传 nil 清掉（允许冲突提示再次出现）。成功返回 true。
+    @discardableResult
+    func setLaunchOSChoice(_ choice: String?) -> Bool {
+        if let c = choice {
+            guard c == "kept" || c == "switched" else { return false }
+            kPrefs.set(c, forKey: HotkeyCenter.launchOSChoiceKey)
+            return true
+        }
+        kPrefs.removeObject(forKey: HotkeyCenter.launchOSChoiceKey)
+        return true
+    }
 
     // MARK: 读写配置
 
@@ -381,6 +404,10 @@ final class HotkeyCenter {
         }
         if wasPaused { paused = true }
         save()
+        // 手动把启动台改回 ⌥Space（49/2048）：清掉一次性选择标记，冲突提示可以再出现一次。
+        if id == "launcher" && keyCode == UInt32(kVK_Space) && mods == UInt32(optionKey) {
+            setLaunchOSChoice(nil)
+        }
         var out: [String: Any] = ["ok": true]
         if isPassiveBinding(Binding(keyCode: keyCode, modifiers: mods)) && !AXIsProcessTrusted() {
             out["notice"] = msg("单键热键已保存：需要开启「辅助功能」才能在其他应用里触发；未开启时不会吞字或吞编辑键（本应用内仍可触发）。",
@@ -403,6 +430,8 @@ final class HotkeyCenter {
         // 否则暂停态下 reset 后重启又会读回旧的自定义键。
         if wasPaused { paused = true }
         save()
+        // 恢复默认后启动台回到 ⌥Space：与手动改回一致，清掉一次性选择标记。
+        setLaunchOSChoice(nil)
         return ["ok": true, "failed": bad]
     }
 
@@ -552,7 +581,8 @@ final class HotkeyModule: FeatureModule {
         case "hotkeys.get":
             reply(["ok": true, "items": HotkeyCenter.shared.snapshot(),
                    "axTrusted": AXIsProcessTrusted(),
-                   "launchOSConflict": HotkeyCenter.shared.launchOSConflict()])
+                   "launchOSConflict": HotkeyCenter.shared.launchOSConflict(),
+                   "launchOSChoice": HotkeyCenter.shared.launchOSChoice() ?? ""])
         case "hotkeys.set":
             guard let key = params["id"] as? String,
                   let kc = (params["keyCode"] as? NSNumber)?.uint32Value,
@@ -561,6 +591,15 @@ final class HotkeyModule: FeatureModule {
                 return true
             }
             reply(HotkeyCenter.shared.setBinding(id: key, keyCode: kc, modifiers: md))
+        case "hotkeys.setLaunchOSChoice":
+            // 一次性冲突提示的用户选择（kept / switched）；只写 kPrefs，不写 hotkeys.json。
+            guard let choice = params["choice"] as? String,
+                  choice == "kept" || choice == "switched" else {
+                reply(["ok": false, "msg": "参数错误"])
+                return true
+            }
+            let ok = HotkeyCenter.shared.setLaunchOSChoice(choice)
+            reply(["ok": ok, "msg": ok ? "" : "参数错误"])
         case "hotkeys.reset":
             reply(HotkeyCenter.shared.resetAll())
         case "hotkeys.pause":

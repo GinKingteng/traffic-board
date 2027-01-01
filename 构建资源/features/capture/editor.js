@@ -160,6 +160,17 @@
     replaceText: ['打开新截图前，这些标注会丢失。要先保存吗？', 'These annotations will be lost if you open another screenshot. Save first?'],
     replaceSave: ['保存并替换', 'Save & Replace'],
     replaceDiscard: ['不保存并替换', 'Discard & Replace'],
+    // P1-01（2027-01-01）：从编辑器进入长截图/录屏前的三选一（无改动时不弹）。
+    dirtyLongText: ['进入长截图前，这些标注会丢失。要先保存吗？', 'These annotations will be lost if you start a long capture. Save first?'],
+    dirtyRecordText: ['开始录屏前，这些标注会丢失。要先保存吗？', 'These annotations will be lost if you start recording. Save first?'],
+    continueSave: ['保存并继续', 'Save & Continue'],
+    continueDiscard: ['不保存并继续', 'Discard & Continue'],
+    continueCancel: ['取消', 'Cancel'],
+    // P1-02（2027-01-01）：关闭编辑器（Esc / 关闭按钮 / 窗口红叉 / ⌘W / 就地模式点选区外）前的三选一（无改动不弹）。
+    dirtyCloseText: ['关闭前，这些标注还没有保存。要先保存吗？', 'These annotations are not saved yet. Save before closing?'],
+    closeSave: ['保存并关闭', 'Save & Close'],
+    closeDiscard: ['不保存并关闭', 'Discard & Close'],
+    closeCancel: ['取消', 'Cancel'],
     undoTip: ['撤销（⌘/Ctrl+Z）', 'Undo (Cmd/Ctrl+Z)'],
     redoTip: ['重做（⇧⌘/Ctrl+Shift+Z）', 'Redo (Shift+Cmd/Ctrl+Z)'],
     customColor: ['自定义颜色', 'Custom color'],
@@ -189,7 +200,47 @@
     deleteSel: ['删除选中', 'Delete Selected'],
     clearAll: ['清除全部', 'Clear All'],
     ctxDeleteTip: ['删除当前选中的标注', 'Delete the selected annotation'],
-    ctxClearTip: ['清除画布上的全部标注', 'Clear all annotations on the canvas']
+    ctxClearTip: ['清除画布上的全部标注', 'Clear all annotations on the canvas'],
+    // E-30（2027-01-01）：顶部 HUD 四项（选区 / 主题 / 设置 / 帮助）
+    hudGroup: ['编辑器选项', 'Editor options'],
+    hudSel: ['选区', 'Selection'],
+    hudSelTip: ['选区：查看或调整选区尺寸与比例', 'Selection: view or adjust the selection size and ratio'],
+    hudSelTitle: ['选区', 'Selection'],
+    hudSelCurrent: ['当前选区', 'Current selection'],
+    hudSelImage: ['原图', 'Image'],
+    hudSelRatio: ['选区比例', 'Selection ratio'],
+    hudRatioOrig: ['原图', 'Original'],
+    hudSelSwap: ['宽高互换', 'Swap width/height'],
+    hudSelReset: ['重置为整图', 'Reset to full image'],
+    hudSelHint: ['调整选区会同步裁剪画面，可撤销', 'Changing the selection crops the image; undo is available'],
+    hudTheme: ['主题', 'Theme'],
+    hudThemeTip: ['主题：切换编辑器界面配色', 'Theme: switch the editor interface colors'],
+    hudThemeTitle: ['主题', 'Theme'],
+    themeLight: ['浅色', 'Light'],
+    themeDark: ['深色', 'Dark'],
+    themeSystem: ['跟随系统', 'Follow system'],
+    hudThemeHint: ['只改变编辑器界面配色，不影响导出图片', 'Changes the editor interface only; exported pixels are unchanged'],
+    hudSet: ['设置', 'Settings'],
+    hudSetTip: ['设置：保存位置与保存方式', 'Settings: save folder and save behavior'],
+    hudSetTitle: ['编辑器设置', 'Editor settings'],
+    hudSetAsk: ['每次保存都询问保存位置', 'Ask where to save each time'],
+    hudSetSaveOnDone: ['完成时同时保存一份文件', 'Also save a file when done'],
+    hudSetDirLabel: ['保存位置', 'Save folder'],
+    hudSetChooseDir: ['选择文件夹…', 'Choose folder…'],
+    hudSetLoading: ['正在读取设置…', 'Loading settings…'],
+    hudSetUnavailable: ['设置只在流光拾账 App 内可用', 'Settings are available in the Liuguang app only'],
+    hudSetFail: ['保存设置失败', 'Could not save setting'],
+    hudHelp: ['帮助', 'Help'],
+    hudHelpTip: ['帮助：快捷键一览', 'Help: keyboard shortcuts'],
+    hudHelpTitle: ['快捷键', 'Keyboard shortcuts'],
+    hudHelpTools: ['标注工具', 'Annotation tools'],
+    hudHelpActions: ['操作', 'Actions'],
+    hudCopyOnly: ['仅复制（不关闭）', 'Copy only (no close)'],
+    hudDoneEnter: ['完成并关闭', 'Done and close'],
+    hudEsc: ['关闭 / 取消', 'Close / cancel'],
+    hudCloseW: ['关闭窗口（有改动先确认）', 'Close window (confirm if unsaved)'],
+    hudZoom: ['查看缩放（普通窗口）', 'View zoom (window)'],
+    hudTextEntry: ['文字输入：提交 / 取消', 'Text entry: commit / cancel']
   };
 
   var COLORS = [
@@ -295,7 +346,9 @@
     inPlaceDim: true,
     pinEdit: false,
     longMode: 'vertical',     // P2-07：长截图当前方向（来自原生记忆 liuguang.capture.longMode）
+    themePref: 'light',       // E-30：编辑器界面主题（light / dark / system；仅本次编辑器会话，不写原生设置）
     replaceChoice: null,
+    replaceScene: 'replace',  // 确认框场景：replace（替换新图）/ long（进入长截图）/ record（进入录屏）
     lastEditMetrics: null,
     lastCommitMetrics: null,
     // A4：长截图 partial 质量标记（来自原生 boot / __captureSetImage；每次载入新图按新值重置）
@@ -361,6 +414,14 @@
     els.app = $('edApp');
     els.meta = $('edMeta');
     els.hudSize = $('edHudSize');
+    // E-30：顶部 HUD 四项（选区 / 主题 / 设置 / 帮助）
+    els.selWrap = $('edSelWrap'); els.selBtn = $('edSelBtn'); els.selPanel = $('edSelPanel');
+    els.selSize = $('edSelSize'); els.selImgSize = $('edSelImgSize'); els.selSwap = $('edSelSwap'); els.selReset = $('edSelReset');
+    els.themeWrap = $('edThemeWrap'); els.themeBtn = $('edThemeBtn'); els.themePanel = $('edThemePanel');
+    els.setWrap = $('edSetWrap'); els.setBtn = $('edSetBtn'); els.setPanel = $('edSetPanel');
+    els.setAskSave = $('edSetAskSave'); els.setSaveOnDone = $('edSetSaveOnDone');
+    els.setDirPath = $('edSetDirPath'); els.setChooseDir = $('edSetChooseDir'); els.setStatus = $('edSetStatus');
+    els.helpWrap = $('edHelpWrap'); els.helpBtn = $('edHelpBtn'); els.helpPanel = $('edHelpPanel');
     els.partialBanner = $('edPartialBanner');
     els.shapeBtn = $('edShapeBtn');
     els.shapeMenu = $('edShapeMenu');
@@ -377,6 +438,7 @@
     els.stage = $('edStage');
     els.canvas = $('edCanvas');
     els.svg = $('edSvg');
+    els.brushCursor = $('edBrushCursor');
     els.textInput = $('edTextInput');
     els.tools = $('edTools');
     els.colors = $('edColors');
@@ -465,23 +527,54 @@
 
   /* ---------- 原生桥接 ---------- */
 
-  function bridgeCall(action, params) {
-    return new Promise(function (resolve) {
+  // P1-15（2027-01-01）：原生桥安全超时，避免原生不回复时全屏 busy 遮罩永久盖住编辑器。
+  // 默认 15s；保存/复制/钉图/分享/OCR/翻译/二维码/录屏框选这类可能处理大图、走网络或等用户操作的
+  // 慢动作 30s。超时后清掉 pending 并 reject（迟到的回复被忽略），调用方的失败分支负责 hideBusy + 错误 toast。
+  var BRIDGE_TIMEOUT = { defaultMs: 15000, slowMs: 30000 };
+  var BRIDGE_SLOW_ACTIONS = {
+    'capture.saveImage': 1, 'capture.doneImage': 1, 'capture.copyImage': 1, 'capture.pin': 1,
+    'capture.shareImage': 1, 'capture.ocr': 1, 'capture.translate': 1,
+    'capture.detectBarcodes': 1, 'capture.recordFromEditor': 1
+  };
+  function bridgeTimeoutFor(action) {
+    return BRIDGE_SLOW_ACTIONS[action] ? BRIDGE_TIMEOUT.slowMs : BRIDGE_TIMEOUT.defaultMs;
+  }
+  function bridgeCall(action, params, timeoutMs) {
+    return new Promise(function (resolve, reject) {
       var handlers = window.webkit && window.webkit.messageHandlers;
       if (!handlers || !handlers.captureBridge) {
         resolve({ ok: false, msg: 'native bridge unavailable' });
         return;
       }
       var id = ++state.seq;
-      state.pending.set(id, resolve);
+      var done = false;
+      var timer = null;
+      function settle(fn, value) {
+        if (done) return;
+        done = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        state.pending.delete(id);
+        fn(value);
+      }
+      state.pending.set(id, function (data) { settle(resolve, data); });
+      var wait = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : bridgeTimeoutFor(action);
+      timer = setTimeout(function () {
+        var err = new Error('native bridge timeout: ' + action);
+        err.timeout = true;
+        err.action = action;
+        settle(reject, err);
+      }, wait);
       try {
         handlers.captureBridge.postMessage({ id: id, action: action, params: params || {} });
       } catch (e) {
-        state.pending.delete(id);
-        resolve({ ok: false, msg: String((e && e.message) || e) });
+        settle(resolve, { ok: false, msg: String((e && e.message) || e) });
       }
     });
   }
+  // 仅离屏自动化测试用：直接调桥/调整超时阈值（产品正常路径不读这里）。
+  window.__captureBridgeCall = bridgeCall;
+  window.__captureBridgeTimeouts = BRIDGE_TIMEOUT;
+  window.__captureBridgeTimeoutFor = bridgeTimeoutFor;
 
   window.__captureReply = function (id, b64) {
     var resolve = state.pending.get(id);
@@ -2105,7 +2198,11 @@
     }
     var availW = Math.max(200, els.stageWrap.clientWidth - 48);
     var availH = Math.max(150, els.stageWrap.clientHeight - 48);
-    var scale = Math.min(availW / W, availH / H, 2.5);
+    var scaleW = availW / W, scaleH = availH / H;
+    // P1-11（2027-01-01）：长图（比可视区高、按高适配会把宽度缩成一小条）默认按“可读宽度”适配，纵向滚动查看；
+    // 普通截图（能完整放进可视区或宽度受限的图）仍按窗口等比适应（min(宽适配, 高适配, 2.5)），缩放按钮与坐标换算不变
+    // （displayScale 语义不变，zoomFit 重新走这里、zoomTo 仍按 displayScale 换算）。
+    var scale = (H > availH && scaleH < scaleW) ? Math.min(scaleW, 2.5) : Math.min(scaleW, scaleH, 2.5);
     if (!isFinite(scale) || scale <= 0) scale = 1;
     state.displayScale = scale;
     els.stage.style.width = Math.max(1, Math.round(W * scale)) + 'px';
@@ -2133,6 +2230,7 @@
 
   // B5：顶部 HUD 尺寸常显——当前画布（裁剪后）宽高；裁剪框拖动时显示待确认裁剪区域宽高。
   function updateHudSize() {
+    updateSelPanel();
     if (!els.hudSize) return;
     if (!state.img) { els.hudSize.textContent = ''; return; }
     if (state.cropDraft) {
@@ -2388,6 +2486,10 @@
       /* 点画布时先提交正在输入的文字 */
       commitTextEdit();
     }
+    if (state.tool === 'mosaic' || state.tool === 'pen' || state.tool === 'highlight') {
+      // 2027-01-01：开始在画布上涂抹时清掉选中（不显示选框/手柄，避免「打马赛克时一直有个框选框」）
+      if (state.selected !== -1 || state.move) { state.selected = -1; state.move = null; drawOverlay(); }
+    }
     if (state.tool === 'select') {
       ev.preventDefault();
       var sp = stagePoint(ev), hit = -1;
@@ -2517,6 +2619,7 @@
   }
 
   function onPointerMove(ev) {
+    updateBrushCursor(ev);
     if (!state.dragging) {
       if (state.tool === 'select' && state.selected >= 0 && state.selected < state.shapes.length) {
         var hp = stagePoint(ev);
@@ -2667,8 +2770,9 @@
       if (d.type === 'mosaic') mosaicMetrics(d);
       pushUndo();
       state.shapes.push(d);
-      // 2026-12-31：马赛克松手即成品，并自动选中（可选中的 8 手柄微调）；一笔一步撤销。
-      if (d.type === 'mosaic') state.selected = state.shapes.length - 1;
+      // 2027-01-01 用户反馈「打马赛克的时候为什么一直有个框选的框」：松手即成品，不再自动选中
+      // （不画选框/8 手柄；需要微调时切到「选择」工具点一下才出现手柄）。一笔一步撤销。
+      state.selected = -1;
       render();
       updateHistoryButtons();
     } else if (d.type === 'number') {
@@ -3028,7 +3132,7 @@
     var all = els.app.querySelectorAll('[data-t]');
     for (var i = 0; i < all.length; i++) all[i].textContent = T(all[i].getAttribute('data-t'));
     // 确认框若正开着（替换新图的三选一），按当前模式重刷文案，避免被通用 data-t 覆盖回关闭模式。
-    if (els.confirm && els.confirm.hidden === false) applyReplaceLabels();
+    if (els.confirm && els.confirm.hidden === false) applyReplaceLabels(state.replaceScene);
     var titled = els.app.querySelectorAll('[data-t-title]');
     for (var j = 0; j < titled.length; j++) {
       var tip = T(titled[j].getAttribute('data-t-title'));
@@ -3069,6 +3173,13 @@
     if (els.mosaicStrength) els.mosaicStrength.setAttribute('aria-label', T('mosaicStrength'));
     if (els.wmPosGrid) els.wmPosGrid.setAttribute('aria-label', T('wmPos'));
     syncParamControls();
+    // E-30：HUD 面板内动态文案/按钮状态随语言刷新
+    updateSelPanel();
+    syncThemeButtons();
+    if (els.setPanel && !els.setPanel.hidden) {
+      if (editorPrefs) renderEditorPrefs();
+      else setPrefsStatus(editorPrefsUnavailable ? 'hudSetUnavailable' : 'hudSetLoading');
+    }
   }
 
   /* ---------- 图片载入 ---------- */
@@ -3177,7 +3288,34 @@
     for (var i = 0; i < sw.length; i++) {
       sw[i].classList.toggle('active', sw[i].getAttribute('data-color').toLowerCase() === String(hex).toLowerCase());
     }
+    // P1-07（2027-01-01）：参数栏改颜色对当前选中的已画对象即时生效（每次改动 push 一条 undo、modified=true、render），
+    // 同时 state.color 已更新，下一笔默认值照旧。马赛克（样式/强度/笔粗单独管理）与水印（文字/透明度单独管理）除外。
+    var selC = selectedShape();
+    if (selC && selC.type !== 'watermark' && selC.type !== 'mosaic' && String(selC.color || '').toLowerCase() !== String(hex).toLowerCase()) {
+      pushUndo();
+      selC.color = hex;
+      state.modified = true;
+      render();
+    }
     updateInfo();
+  }
+
+  // 2027-01-01：笔刷类工具（画笔/高亮/马赛克）的涂抹光标——圆环直径跟随当前笔宽（屏幕 CSS px）。
+  function isBrushCursorTool() { return state.tool === 'mosaic' || state.tool === 'pen' || state.tool === 'highlight'; }
+  function brushCursorDiameter() {
+    var s = { type: state.tool, width: state.width };
+    var px = toolStrokeWidth(s);                 // 图像像素宽（马赛克按 live 公式）
+    return Math.max(6, px * (state.displayScale || 1));
+  }
+  function updateBrushCursor(ev) {
+    var bc = els.brushCursor;
+    if (!bc) return;
+    if (!isBrushCursorTool() || !ev) { bc.classList.remove('on'); return; }
+    var r = els.stage.getBoundingClientRect();
+    var d = brushCursorDiameter();
+    bc.style.width = d + 'px'; bc.style.height = d + 'px';
+    bc.style.left = (ev.clientX - r.left) + 'px'; bc.style.top = (ev.clientY - r.top) + 'px';
+    bc.classList.add('on');
   }
 
   function updateActiveTool() {
@@ -3188,7 +3326,12 @@
     syncShapeEntry();
     syncMoreEntry();
     syncParamControls();
-    els.svg.style.cursor = state.tool === 'text' ? 'text' : (state.tool === 'select' ? 'default' : 'crosshair');
+    if (isBrushCursorTool()) {
+      els.svg.style.cursor = 'none';           // 涂抹工具：隐藏系统十字光标，用自绘笔刷圆环
+    } else {
+      els.svg.style.cursor = state.tool === 'text' ? 'text' : (state.tool === 'select' ? 'default' : 'crosshair');
+      if (els.brushCursor) els.brushCursor.classList.remove('on');
+    }
     els.textInput.style.cursor = 'text';
   }
 
@@ -3254,6 +3397,7 @@
   function showShapeMenu(show) {
     if (!els.shapeMenu || !els.shapeBtn) return;
     var open = (typeof show === 'boolean') ? show : els.shapeMenu.hidden;
+    if (open) closeHudPanels();
     els.shapeMenu.hidden = !open;
     els.shapeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) positionShapeMenu();
@@ -3262,7 +3406,7 @@
   function showMoreMenu(show) {
     if (!els.moreMenu || !els.moreBtn) return;
     var open = (typeof show === 'boolean') ? show : els.moreMenu.hidden;
-    if (open) { showShapeMenu(false); closeTextBgMenu(); }
+    if (open) { showShapeMenu(false); closeTextBgMenu(); closeHudPanels(); }
     els.moreMenu.hidden = !open;
     els.moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) positionMoreMenu();
@@ -3270,12 +3414,285 @@
   function showTextBgMenu(show) {
     if (!els.textBgMenu || !els.textBgBtn) return;
     var open = (typeof show === 'boolean') ? show : els.textBgMenu.hidden;
-    if (open) { showMoreMenu(false); showShapeMenu(false); }
+    if (open) { showMoreMenu(false); showShapeMenu(false); closeHudPanels(); }
     els.textBgMenu.hidden = !open;
     els.textBgBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) positionTextBgMenu();
   }
   function closeTextBgMenu() { showTextBgMenu(false); }
+  /* ---------- E-30（2027-01-01）：顶部 HUD 四项（选区 / 主题 / 设置 / 帮助） ---------- */
+
+  function hudPanelDefs() {
+    return [
+      { name: 'sel', btn: els.selBtn, panel: els.selPanel },
+      { name: 'theme', btn: els.themeBtn, panel: els.themePanel },
+      { name: 'set', btn: els.setBtn, panel: els.setPanel },
+      { name: 'help', btn: els.helpBtn, panel: els.helpPanel }
+    ];
+  }
+  function anyHudPanelOpen() {
+    var defs = hudPanelDefs();
+    for (var i = 0; i < defs.length; i++) if (defs[i].panel && !defs[i].panel.hidden) return true;
+    return false;
+  }
+  function closeHudPanels(exceptName) {
+    var defs = hudPanelDefs();
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      if (!d.panel) continue;
+      if (exceptName && d.name === exceptName) continue;
+      d.panel.hidden = true;
+      if (d.btn) d.btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+  function positionHudPanels() {
+    var defs = hudPanelDefs();
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      if (d.panel && !d.panel.hidden) positionMenu(d.panel, d.btn);
+    }
+  }
+  function showHudPanel(name) {
+    var defs = hudPanelDefs();
+    if (state.textEdit) commitTextEdit();
+    showShapeMenu(false); showMoreMenu(false); closeTextBgMenu(); hideContextMenu();
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      if (!d.panel) continue;
+      var open = d.name === name;
+      d.panel.hidden = !open;
+      if (d.btn) d.btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        if (name === 'sel') updateSelPanel();
+        if (name === 'theme') syncThemeButtons();
+        if (name === 'set') loadEditorPrefs();
+        positionMenu(d.panel, d.btn);
+      }
+    }
+  }
+  function toggleHudPanel(name) {
+    var defs = hudPanelDefs();
+    for (var i = 0; i < defs.length; i++) {
+      if (defs[i].name !== name) continue;
+      var willOpen = !!(defs[i].panel && defs[i].panel.hidden);
+      if (willOpen) showHudPanel(name); else closeHudPanels();
+      return;
+    }
+  }
+
+  /* E-30 选区：查看当前选区尺寸，真实改 crop（比例 / 宽高互换 / 重置整图），走撤销快照 */
+  function updateSelPanel() {
+    if (!els.selPanel) return;
+    var hasImg = !!state.img;
+    var sz = hasImg ? canvasSize() : null;
+    if (els.selSize) els.selSize.textContent = hasImg ? (sz.w + ' × ' + sz.h + ' px') : '—';
+    if (els.selImgSize) els.selImgSize.textContent = hasImg ? (state.imgW + ' × ' + state.imgH + ' px') : '—';
+    var cur = (hasImg && state.crop.h > 0) ? (state.crop.w / state.crop.h) : 0;
+    var rats = els.selPanel.querySelectorAll('[data-hud-ratio]');
+    for (var i = 0; i < rats.length; i++) {
+      var key = rats[i].getAttribute('data-hud-ratio');
+      var rw = 0, rh = 0;
+      if (key === 'original') { rw = state.imgW; rh = state.imgH; }
+      else { var pp = String(key || '').split(':'); rw = parseFloat(pp[0]); rh = parseFloat(pp[1]); }
+      var target = (rw > 0 && rh > 0) ? rw / rh : 0;
+      var on = !!(hasImg && target > 0 && Math.abs(cur - target) / target <= 0.01);
+      rats[i].disabled = !hasImg;
+      rats[i].classList.toggle('active', on);
+      rats[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var isSquare = !!(hasImg && Math.round(state.crop.w) === Math.round(state.crop.h));
+    if (els.selSwap) els.selSwap.disabled = !hasImg || isSquare;
+    var isFull = !!(hasImg && state.crop.x === 0 && state.crop.y === 0 &&
+      Math.round(state.crop.w) === state.imgW && Math.round(state.crop.h) === state.imgH);
+    if (els.selReset) els.selReset.disabled = !hasImg || isFull;
+  }
+  // 把 crop 设为整图坐标 (nx,ny,nw,nh)：标注坐标随新原点平移（与 applyCrop 同语义），可一步撤销。
+  function applyHudCropRect(nx, ny, nw, nh) {
+    if (!state.img) return false;
+    if (state.textEdit) commitTextEdit();
+    nw = Math.round(nw); nh = Math.round(nh);
+    if (!(nw >= 16 && nh >= 16)) return false;
+    nw = Math.min(nw, state.imgW); nh = Math.min(nh, state.imgH);
+    nx = Math.max(0, Math.min(state.imgW - nw, Math.round(nx)));
+    ny = Math.max(0, Math.min(state.imgH - nh, Math.round(ny)));
+    var c = state.crop;
+    if (nx === c.x && ny === c.y && nw === c.w && nh === c.h) return false;
+    if (state.cropDraft) { state.cropDraft = null; state.cropDrag = null; }
+    pushUndo();
+    var dx = c.x - nx, dy = c.y - ny;
+    state.shapes.forEach(function (s) {
+      if (s.type === 'watermark') { s.x1 = 0; s.y1 = 0; s.x2 = nw; s.y2 = nh; return; }
+      if (isBrushType(s.type) && s.pts) {
+        (s.pts || []).forEach(function (p) { p.x += dx; p.y += dy; });
+        if (s.type === 'mosaic') {
+          if (isFinite(s.gridX0)) s.gridX0 += dx;
+          if (isFinite(s.gridY0)) s.gridY0 += dy;
+        }
+      } else if (s.type === 'number' || s.type === 'text' || s.type === 'sticker') {
+        s.x += dx; s.y += dy;
+      } else {
+        s.x1 += dx; s.y1 += dy; s.x2 += dx; s.y2 += dy;
+      }
+    });
+    state.crop = { x: nx, y: ny, w: nw, h: nh };
+    state.selected = -1; state.move = null;
+    fitStage();
+    render();
+    updateHistoryButtons();
+    drawOverlay();
+    updateInfo();
+    return true;
+  }
+  // 在当前选区内居中裁出目标比例的最大内接矩形（不扩大选区、不引入未选区域）
+  function applyRatioToCrop(rw, rh) {
+    if (!state.img || !(rw > 0) || !(rh > 0)) return;
+    if (state.textEdit) commitTextEdit();
+    var c = state.crop;
+    var nw = c.w, nh = c.h;
+    if (c.w / c.h > rw / rh) { nh = c.h; nw = c.h * rw / rh; }
+    else { nw = c.w; nh = c.w * rh / rw; }
+    nw = Math.max(16, Math.min(c.w, Math.round(nw)));
+    nh = Math.max(16, Math.min(c.h, Math.round(nh)));
+    var nx = Math.round(c.x + (c.w - nw) / 2);
+    var ny = Math.round(c.y + (c.h - nh) / 2);
+    applyHudCropRect(nx, ny, nw, nh);
+  }
+  function applyHudRatioKey(key) {
+    if (!state.img) return;
+    if (key === 'original') { applyRatioToCrop(state.imgW, state.imgH); return; }
+    var parts = String(key || '').split(':');
+    var rw = parseFloat(parts[0]), rh = parseFloat(parts[1]);
+    if (!(rw > 0) || !(rh > 0)) return;
+    applyRatioToCrop(rw, rh);
+  }
+  // 宽高互换：以当前选区中心为锚；目标尺寸超出整图时等比缩到能放下，再夹回整图内。
+  function swapCropWH() {
+    if (!state.img) return;
+    if (state.textEdit) commitTextEdit();
+    var c = state.crop;
+    var nw = c.h, nh = c.w;
+    var k = Math.min(1, state.imgW / nw, state.imgH / nh);
+    if (k < 1) { nw *= k; nh *= k; }
+    nw = Math.max(16, Math.min(state.imgW, Math.round(nw)));
+    nh = Math.max(16, Math.min(state.imgH, Math.round(nh)));
+    var cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    var nx = Math.round(cx - nw / 2), ny = Math.round(cy - nh / 2);
+    applyHudCropRect(nx, ny, nw, nh);
+  }
+  function resetCropToImage() {
+    if (!state.img) return;
+    if (state.textEdit) commitTextEdit();
+    applyHudCropRect(0, 0, state.imgW, state.imgH);
+  }
+
+  /* E-30 主题：浅色 / 深色 / 跟随系统；只改 html 属性与 CSS 变量，不动 canvas/导出 */
+  function resolveThemePref(pref) {
+    pref = (pref === 'dark' || pref === 'system') ? pref : 'light';
+    if (pref === 'dark') return 'dark';
+    if (pref === 'system') {
+      try { if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; } catch (e) { /* ignore */ }
+    }
+    return 'light';
+  }
+  function applyTheme() {
+    var pref = (state.themePref === 'dark' || state.themePref === 'system') ? state.themePref : 'light';
+    var resolved = resolveThemePref(pref);
+    var de = document.documentElement;
+    de.setAttribute('data-ed-theme', resolved);
+    de.setAttribute('data-ed-theme-pref', pref);
+    if (de.classList) de.classList.toggle('ed-theme-dark', resolved === 'dark');
+    syncThemeButtons();
+  }
+  function syncThemeButtons() {
+    if (!els.themePanel) return;
+    var pref = (state.themePref === 'dark' || state.themePref === 'system') ? state.themePref : 'light';
+    var bs = els.themePanel.querySelectorAll('[data-theme-pref]');
+    for (var i = 0; i < bs.length; i++) {
+      var on = bs[i].getAttribute('data-theme-pref') === pref;
+      bs[i].classList.toggle('active', on);
+      bs[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+  function setThemePref(pref) {
+    if (pref !== 'light' && pref !== 'dark' && pref !== 'system') return;
+    state.themePref = pref;
+    applyTheme();
+  }
+  function bindThemeMedia() {
+    try {
+      if (!window.matchMedia) return;
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var on = function () { if (state.themePref === 'system') applyTheme(); };
+      if (mq.addEventListener) mq.addEventListener('change', on);
+      else if (mq.addListener) mq.addListener(on);
+    } catch (e) { /* ignore */ }
+  }
+
+  /* E-30 设置：复用原生 capture.prefsGet / capture.prefsSet / capture.chooseSaveDir（与截图工具页同一套真实设置） */
+  var editorPrefs = null;
+  var editorPrefsUnavailable = false;
+  function setPrefsStatus(key) {
+    if (!els.setStatus) return;
+    els.setStatus.textContent = key ? T(key) : '';
+  }
+  function renderEditorPrefs() {
+    if (!els.setAskSave) return;
+    var ok = !!(editorPrefs && editorPrefs.ok !== false);
+    if (ok) {
+      els.setAskSave.checked = !!editorPrefs.askSaveDir;
+      els.setSaveOnDone.checked = !!editorPrefs.saveOnDone;
+      if (els.setDirPath) { els.setDirPath.textContent = editorPrefs.saveDir || '—'; els.setDirPath.title = editorPrefs.saveDir || ''; }
+    } else {
+      els.setAskSave.checked = false;
+      els.setSaveOnDone.checked = false;
+      if (els.setDirPath) { els.setDirPath.textContent = '—'; els.setDirPath.title = ''; }
+    }
+    els.setAskSave.disabled = !ok;
+    els.setSaveOnDone.disabled = !ok;
+    if (els.setChooseDir) els.setChooseDir.disabled = !ok;
+    setPrefsStatus(ok ? '' : 'hudSetUnavailable');
+  }
+  function loadEditorPrefs() {
+    if (!els.setPanel) return;
+    editorPrefs = null;
+    editorPrefsUnavailable = false;
+    renderEditorPrefs();
+    setPrefsStatus('hudSetLoading');
+    bridgeCall('capture.prefsGet', {}).then(function (r) {
+      editorPrefs = (r && r.ok) ? r : null;
+      editorPrefsUnavailable = !editorPrefs;
+      renderEditorPrefs();
+    }).catch(function () {
+      editorPrefs = null;
+      editorPrefsUnavailable = true;
+      renderEditorPrefs();
+    });
+  }
+  function saveEditorPref(patch) {
+    if (!editorPrefs || editorPrefs.ok === false) { renderEditorPrefs(); return; }
+    var prevAsk = !!editorPrefs.askSaveDir, prevDone = !!editorPrefs.saveOnDone;
+    bridgeCall('capture.prefsSet', patch).then(function (r) {
+      if (r && r.ok) { editorPrefs = r; renderEditorPrefs(); return; }
+      if (editorPrefs) { editorPrefs.askSaveDir = prevAsk; editorPrefs.saveOnDone = prevDone; }
+      renderEditorPrefs();
+      toast((r && r.msg) || T('hudSetFail'), true);
+    }).catch(function () {
+      if (editorPrefs) { editorPrefs.askSaveDir = prevAsk; editorPrefs.saveOnDone = prevDone; }
+      renderEditorPrefs();
+      toast(T('hudSetFail'), true);
+    });
+  }
+  function chooseEditorSaveDir() {
+    if (!editorPrefs || editorPrefs.ok === false) return;
+    bridgeCall('capture.chooseSaveDir', {}).then(function (r) {
+      if (r && r.ok) {
+        if (r.saveDir) editorPrefs = r;
+        renderEditorPrefs();
+        return;
+      }
+      toast((r && r.msg) || T('hudSetFail'), true);
+    }).catch(function () { toast(T('hudSetFail'), true); });
+  }
   // 更多入口激活态：放大镜/水印/识字窗口 属于「更多」，选中时入口高亮并显示当前工具名。
   function syncMoreEntry() {
     if (!els.moreBtn) return;
@@ -3413,27 +3830,30 @@
       if (els.mosaicStrength) els.mosaicStrength.value = String(Math.max(1, Math.min(3, Number(state.mosaicStrength) || 2)));
     }
     // 形状/直线：描边/实心 + 实线/虚线
-    var outline = isOutlineShapeType(tool);
+    // P1-07（2027-01-01）：参数栏随“当前工具”或“当前选中的已画对象”显示，选中对象后也能改填充/虚线/箭头端/字号。
+    var selType = sel ? sel.type : '';
+    var outline = isOutlineShapeType(tool) || (!!sel && (isOutlineShapeType(selType) || selType === 'arrow'));
     els.shapeStyle.hidden = !outline;
     if (outline) {
-      var canFill = isFillShapeType(tool);
+      var canFill = isFillShapeType(tool) || (!!sel && isFillShapeType(selType));
       els.fillStroke.hidden = !canFill;
       els.fillSolid.hidden = !canFill;
-      var isFill = canFill && state.fillMode === 'fill';
+      var isFill = canFill && ((!!sel && isFillShapeType(selType)) ? (sel.fill === 'fill') : (state.fillMode === 'fill'));
       els.fillStroke.setAttribute('aria-pressed', isFill ? 'false' : 'true');
       els.fillStroke.classList.toggle('active', !isFill);
       els.fillSolid.setAttribute('aria-pressed', isFill ? 'true' : 'false');
       els.fillSolid.classList.toggle('active', isFill);
-      var isDash = state.dashMode === 'dashed';
+      var isDash = (!!sel ? ((sel.dash || 'solid') === 'dashed') : (state.dashMode === 'dashed'));
       els.lineSolid.setAttribute('aria-pressed', isDash ? 'false' : 'true');
       els.lineSolid.classList.toggle('active', !isDash);
       els.lineDashed.setAttribute('aria-pressed', isDash ? 'true' : 'false');
       els.lineDashed.classList.toggle('active', isDash);
     }
     // 箭头端样式
-    els.arrowStyle.hidden = tool !== 'arrow';
-    if (tool === 'arrow') {
-      var ah = state.arrowHead || 'solid';
+    var isArrowParam = tool === 'arrow' || (!!sel && selType === 'arrow');
+    els.arrowStyle.hidden = !isArrowParam;
+    if (isArrowParam) {
+      var ah = (!!sel && selType === 'arrow') ? (sel.head || 'solid') : (state.arrowHead || 'solid');
       var asl = [els.arrowSolid, els.arrowThin, els.arrowBoth];
       for (var a = 0; a < asl.length; a++) {
         if (!asl[a]) continue;
@@ -3443,9 +3863,10 @@
       }
     }
     // 文字：字号数值 + Aa 底色
-    els.textOpts.hidden = tool !== 'text';
-    if (tool === 'text') {
-      var tsz = Number(state.textSize) || 28;
+    var isTextParam = tool === 'text' || (!!sel && selType === 'text');
+    els.textOpts.hidden = !isTextParam;
+    if (isTextParam) {
+      var tsz = Number((!!sel && selType === 'text') ? (sel.size || 28) : state.textSize) || 28;
       if (!TEXT_SIZES.some(function (v) { return v === tsz; })) tsz = 28;
       if (els.textSize) els.textSize.value = String(tsz);
       var bgs = els.textBgMenu.querySelectorAll('[data-bg]');
@@ -3528,11 +3949,54 @@
     syncParamControls();
     updateInfo();
   }
+  // P1-07（2027-01-01）：参数栏对“当前选中的已画对象”即时生效——与马赛克 setMosaicStyle/setMosaicBrush 同一套路：
+  // 值确实变化时 push 一条 undo、state.modified=true、render；state.* 同时更新为“下一笔默认值”。
+  // 按对象类型只改它真正拥有的字段：填充只对可填充形状、虚线只对描边形状/箭头、箭头端只对箭头、字号只对文字、
+  // 线宽只对用 width 渲染的对象（文字/步骤气泡/贴纸/马赛克不走这里，马赛克笔粗走 setMosaicBrush）。
+  function shapeTakesWidth(s) {
+    return !!s && (isOutlineShapeType(s.type) || s.type === 'arrow' || s.type === 'pen' || s.type === 'highlight' || s.type === 'magnifier');
+  }
+  function applyFillModeToSelected(mode) {
+    var sel = selectedShape();
+    if (sel && isFillShapeType(sel.type) && (sel.fill || 'stroke') !== mode) {
+      pushUndo(); sel.fill = mode; state.modified = true; render();
+    }
+  }
+  function applyDashModeToSelected(mode) {
+    var sel = selectedShape();
+    if (sel && (isOutlineShapeType(sel.type) || sel.type === 'arrow') && (sel.dash || 'solid') !== mode) {
+      pushUndo(); sel.dash = mode; state.modified = true; render();
+    }
+  }
+  function applyArrowHeadToSelected(head) {
+    var sel = selectedShape();
+    if (sel && sel.type === 'arrow' && (sel.head || 'solid') !== head) {
+      pushUndo(); sel.head = head; state.modified = true; render();
+    }
+  }
+  function applyWidthToSelected(v) {
+    var sel = selectedShape();
+    if (sel && shapeTakesWidth(sel) && sel.width !== v) {
+      pushUndo(); sel.width = v; state.modified = true; render();
+    }
+  }
+  function applyTextSizeToSelected(v) {
+    var sel = selectedShape();
+    if (sel && sel.type === 'text' && sel.size !== v) {
+      pushUndo(); sel.size = v; state.modified = true; render();
+    }
+  }
   function setTextBg(v) {
     state.textBg = v || '';
     if (state.textEdit) {
       state.textEdit.bg = state.textBg;
       els.textInput.style.background = state.textBg || 'rgba(255,255,255,0.10)';
+    } else {
+      // P1-07：选中已画文字时 Aa 底色同样即时生效（与字号/颜色同一套路）；无选中只更新下一笔默认值。
+      var selBg = selectedShape();
+      if (selBg && selBg.type === 'text' && (selBg.bg || '') !== state.textBg) {
+        pushUndo(); selBg.bg = state.textBg; state.modified = true; render();
+      }
     }
     showTextBgMenu(false);
     syncParamControls();
@@ -3560,7 +4024,11 @@
     applyToolWidth(tool);
     applyWidthLabel();
     applyTabToolParams();
-    state.selected = -1; state.move = null;
+    // 2027-01-01：切到马赛克工具时，若已用「选择」工具选中了一个马赛克对象 → 保留选中，
+    // 这样仍可「选择工具点选 → 切回马赛克 → 改样式/强度/笔粗」微调；其它情况清掉选中。
+    var keepSel = tool === 'mosaic' && state.selected >= 0 && state.shapes[state.selected] && state.shapes[state.selected].type === 'mosaic';
+    if (!keepSel) state.selected = -1;
+    state.move = null;
     updateActiveTool();
     updateInfo();
     syncDeleteBtn();
@@ -3634,7 +4102,7 @@
       hideBusy();
       if (res && res.ok) toast(L('已复制到剪贴板', 'Copied to clipboard'));
       else toast((res && res.msg) || T('toastFail'), true);
-    });
+    }, function () { hideBusy(); toast(T('toastFail'), true); });
   }
 
   // 完成（主操作）：合成 → 写剪贴板 PNG → 关闭编辑器。不弹确认、不弹 NSSavePanel。
@@ -3681,17 +4149,39 @@
     return [x, y, w, h];
   }
 
+  // P1-01（2027-01-01）：从编辑器进入长截图/录屏前，若还有未保存标注/改动，先三选一确认
+  //（保存并继续 / 不保存并继续 / 取消）；无改动直接继续；取消留在编辑器、标注保留。
+  // 确认框复用 __captureConfirmReplace(scene)；「保存并继续」由确认框先 doSave，成功后才 resolve 'save'。
+  function continueFromEditorWithConfirm(scene, proceed) {
+    if (!isDirty()) { proceed(); return; }
+    if (state.replaceChoice) return;   // 已有一个待确认（替换/长截图/录屏），不覆盖、不重复
+    window.__captureConfirmReplace(scene).then(function (choice) {
+      if (choice === 'save' || choice === 'discard') proceed();
+    });
+  }
+
   function doLongFromEditor() {
     if (!state.inPlace || !state.inPlaceRect || state.busyCount > 0) return;
     if (state.textEdit) commitTextEdit();
-    bridgeCall('capture.longFromEditor', { rect: currentScreenRect() || state.inPlaceRect }).then(function (res) {
-      if (res && res.ok === false) toast((res.msg) || T('toastFail'), true);
-    }).catch(function () {});
+    continueFromEditorWithConfirm('long', function () {
+      if (state.busyCount > 0) return;
+      bridgeCall('capture.longFromEditor', { rect: currentScreenRect() || state.inPlaceRect }).then(function (res) {
+        if (res && res.ok === false) toast((res.msg) || T('toastFail'), true);
+      }).catch(function () {});
+    });
   }
 
   function doRecordFromEditor() {
     if (!state.inPlace || !state.inPlaceRect || state.busyCount > 0 || state.recordPending) return;
     if (state.textEdit) commitTextEdit();
+    continueFromEditorWithConfirm('record', function () {
+      if (state.busyCount > 0 || state.recordPending) return;
+      startRecordFromEditor();
+    });
+  }
+
+  // 真正发起 capture.recordFromEditor（确认通过 / 无改动后调用）。
+  function startRecordFromEditor() {
     // 2026-12-31 用户反馈：还没开始录，编辑器中间就显示「正在开始录屏…」不对。
     // 现在进入的是原生框选界面（顶部提示「请框选录屏范围 · 按回车键录制整屏 · Esc 取消」），
     // 录制真正开始前不再在画面中间显示“正在开始录屏”这类占位提示；用 recordPending 防重复点击。
@@ -3699,9 +4189,12 @@
     bridgeCall('capture.recordFromEditor', { rect: currentScreenRect() || state.inPlaceRect }).then(function (res) {
       state.recordPending = false;
       if (res && res.ok === false) {
+        // P1-06（2027-01-01）：取消录屏/取消选区是静默路径（用户主动取消不弹错误色 toast），与全局热键路径
+        // （hotkeyFailure 静默名单含 canceled）和“取消不打扰”一致；权限缺失/其它真实失败仍红字提示。
+        var code = String(res.code || '');
+        if (res.canceled === true || res.cancelled === true || code === 'canceled' || code === 'cancelled') return;
         // P1-10：与工具箱开始录屏路径对齐——缺屏幕录制权限时给「打开系统设置」入口，其余失败只提示；
         // 失败时编辑器不关闭、标注保留（原生只有确实开始录制后才收起编辑器）。
-        var code = String(res.code || '');
         if (code.indexOf('permission') === 0) {
           toast((res.msg) || T('toastFail'), true, {
             label: L('打开系统设置', 'Open System Settings'),
@@ -3735,7 +4228,7 @@
       } else {
         toast((res && res.msg) || T('toastFail'), true);
       }
-    });
+    }, function () { hideBusy(); toast(T('toastFail'), true); });
   }
 
   // P1-9/P2-14：编辑器内分享——合成当前标注图，交给原生写临时 PNG 并弹出系统分享面板。
@@ -3919,7 +4412,7 @@
     bridgeCall('capture.copyText', { text: state.lastQrTexts.join('\n') }).then(function (res) {
       if (res && res.ok) toast(T('qrCopyDone'));
       else toast((res && res.msg) || T('toastFail'), true);
-    });
+    }, function () { toast(T('toastFail'), true); });
   }
   // 延迟截图：3s/5s；倒计时 HUD 由原生画，到点隐藏自身并抓屏；Esc 或菜单「取消」调 capture.cancelDelayedCapture。
   function doDelayedCapture(seconds) {
@@ -4117,7 +4610,7 @@
     bridgeCall('capture.copyText', { text: text }).then(function (res) {
       if (res && res.ok) toast(translated ? T('copyTransDone') : L('已复制文字', 'Text copied'));
       else toast((res && res.msg) || T('toastFail'), true);
-    });
+    }, function () { toast(T('toastFail'), true); });
   }
 
   function closeEditorNow() {
@@ -4125,6 +4618,8 @@
       if (!res || !res.ok) {
         try { window.close(); } catch (e) { /* ignore */ }
       }
+    }, function () {
+      try { window.close(); } catch (e) { /* ignore */ }
     });
   }
 
@@ -4138,20 +4633,22 @@
     if (els.confirm) els.confirm.hidden = true;
   }
 
-  // 替换确认文案（只有这一种确认；关闭/红叉/⌘W/Esc/点选区外都直接丢弃关闭）。
-  function applyReplaceLabels() {
+  // 未保存标注三选一确认的文案：scene = replace（再次截图/历史打开，默认）/ long（进入长截图）/ record（进入录屏）/ close（关闭编辑器）。
+  function applyReplaceLabels(scene) {
     var title = $('edConfirmTitle');
     var text = els.confirm ? els.confirm.querySelector('.ed-confirm-text') : null;
+    var sc = (scene === 'long' || scene === 'record' || scene === 'close') ? scene : 'replace';
     if (title) title.textContent = T('replaceTitle');
-    if (text) text.textContent = T('replaceText');
-    if (els.confirmSave) els.confirmSave.textContent = T('replaceSave');
-    if (els.confirmDiscard) els.confirmDiscard.textContent = T('replaceDiscard');
-    if (els.confirmCancel) els.confirmCancel.textContent = T('keepEditing');
+    if (text) text.textContent = sc === 'long' ? T('dirtyLongText') : (sc === 'record' ? T('dirtyRecordText') : (sc === 'close' ? T('dirtyCloseText') : T('replaceText')));
+    if (els.confirmSave) els.confirmSave.textContent = sc === 'replace' ? T('replaceSave') : (sc === 'close' ? T('closeSave') : T('continueSave'));
+    if (els.confirmDiscard) els.confirmDiscard.textContent = sc === 'replace' ? T('replaceDiscard') : (sc === 'close' ? T('closeDiscard') : T('continueDiscard'));
+    if (els.confirmCancel) els.confirmCancel.textContent = sc === 'replace' ? T('keepEditing') : (sc === 'close' ? T('closeCancel') : T('continueCancel'));
   }
 
-  function showReplaceConfirm() {
+  function showReplaceConfirm(scene) {
     if (!els.confirm) return;
-    applyReplaceLabels();
+    state.replaceScene = (scene === 'long' || scene === 'record' || scene === 'close') ? scene : 'replace';
+    applyReplaceLabels(state.replaceScene);
     els.confirm.hidden = false;
     if (els.confirmCancel) { try { els.confirmCancel.focus(); } catch (e) { /* ignore */ } }
   }
@@ -4205,22 +4702,34 @@
     return s ? JSON.parse(JSON.stringify(shapeBBox(s))) : null;
   };
   window.__captureHitTest = function (x, y) { return hitTest({ x: Number(x), y: Number(y) }); };
-  // 替换确认（三选一），Promise 返回 save / discard / cancel。
-  window.__captureConfirmReplace = function () {
+  // 未保存标注确认（三选一），Promise 返回 save / discard / cancel。
+  // scene 可选：replace（默认，再次截图/历史打开）/ long（进入长截图）/ record（进入录屏）。
+  window.__captureConfirmReplace = function (scene) {
     return new Promise(function (resolve) {
       if (state.textEdit) commitTextEdit();
       if (!els.confirm) { resolve('cancel'); return; }
       state.replaceChoice = resolve;
-      showReplaceConfirm();
+      showReplaceConfirm(scene);
     });
   };
 
-  // 关闭 = 取消/丢弃：直接关闭，不弹确认、不保存、不写文件（未保存标注丢弃）。
+  // 关闭编辑器（Esc / 关闭按钮 / ⌘W / 窗口红叉 / 就地模式点选区外）：
+  // P1-02（2027-01-01）：有未保存标注（state.modified 或正在编辑文字）时先走三选一确认
+  // （保存并关闭 / 不保存并关闭 / 取消）；取消＝留在编辑器、标注保留；无改动时保持原行为直接关闭、不打扰。
   function doClose() {
+    if (isDirty()) {
+      if (state.replaceChoice) return;   // 已有待确认（替换/长截图/录屏/关闭），不覆盖、不重复弹
+      continueFromEditorWithConfirm('close', function () { closeEditorNow(); });
+      return;
+    }
     if (state.textEdit) abortTextEdit();
     hideCloseConfirm();
     closeEditorNow();
   }
+  // P1-02：窗口红叉 / ⌘W 走原生 windowShouldClose（同步 Bool），原生拦下后调用这里把关闭意图交给页面，
+  // 由页面按“有改动才三选一”决定（与 Esc / 关闭按钮 / 点选区外同一入口）。返回 true = 页面已受理
+  // （无改动会直接发 capture.closeEditor；有改动会弹确认框），false/不存在 = 原生回退为直接关闭。
+  window.__captureRequestClose = function () { doClose(); return true; };
 
   /* ---------- 事件绑定 ---------- */
 
@@ -4251,6 +4760,7 @@
     els.stage.addEventListener('contextmenu', onContextMenu);
     // B9：双击已有文字对象进入重编辑（仅 select 工具）
     els.svg.addEventListener('dblclick', onDblclick);
+    els.svg.addEventListener('pointerleave', function () { if (els.brushCursor) els.brushCursor.classList.remove('on'); });
     // 点菜单/形状入口以外的地方关闭弹出层
     document.addEventListener('pointerdown', function (e) {
       var t = e.target;
@@ -4258,6 +4768,7 @@
       if (els.shapeMenu && !els.shapeMenu.hidden && !(t && t.closest && t.closest('#edShapeWrap'))) showShapeMenu(false);
       if (els.moreMenu && !els.moreMenu.hidden && !(t && t.closest && t.closest('#edMoreWrap'))) showMoreMenu(false);
       if (els.textBgMenu && !els.textBgMenu.hidden && !(t && t.closest && t.closest('#edTextBgWrap'))) closeTextBgMenu();
+      if (anyHudPanelOpen() && !(t && t.closest && t.closest('.ed-hud'))) closeHudPanels();
     }, true);
     // P1-11：带动作按钮的 toast（如「在访达显示」）：鼠标悬停或焦点在 toast 内时暂停自动隐藏，
     // 离开/失焦后再给 3 秒，保证键盘和鼠标都能点到按钮。
@@ -4313,6 +4824,25 @@
       e.stopPropagation();
       showTextBgMenu(els.textBgMenu.hidden);
     });
+    // E-30：HUD 四项入口（点击打开；再次点击/点外部/Esc 关闭）
+    [['sel', els.selBtn], ['theme', els.themeBtn], ['set', els.setBtn], ['help', els.helpBtn]].forEach(function (p) {
+      if (!p[1]) return;
+      p[1].addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); toggleHudPanel(p[0]); });
+    });
+    if (els.selPanel) els.selPanel.addEventListener('click', function (e) {
+      var t = e.target;
+      var rb = (t && t.closest) ? t.closest('[data-hud-ratio]') : null;
+      if (rb) { applyHudRatioKey(rb.getAttribute('data-hud-ratio')); return; }
+      if (t && t.closest && t.closest('#edSelSwap')) { swapCropWH(); return; }
+      if (t && t.closest && t.closest('#edSelReset')) { resetCropToImage(); return; }
+    });
+    if (els.themePanel) els.themePanel.addEventListener('click', function (e) {
+      var tb = (e.target && e.target.closest) ? e.target.closest('[data-theme-pref]') : null;
+      if (tb) setThemePref(tb.getAttribute('data-theme-pref'));
+    });
+    if (els.setAskSave) els.setAskSave.addEventListener('change', function () { saveEditorPref({ askSaveDir: !!els.setAskSave.checked }); });
+    if (els.setSaveOnDone) els.setSaveOnDone.addEventListener('change', function () { saveEditorPref({ saveOnDone: !!els.setSaveOnDone.checked }); });
+    if (els.setChooseDir) els.setChooseDir.addEventListener('click', chooseEditorSaveDir);
     // B8：删除选中对象（工具栏按钮 / 右键菜单）
     if (els.deleteBtn) els.deleteBtn.addEventListener('click', function () { deleteSelected(); });
     if (els.ctxDelete) els.ctxDelete.addEventListener('click', function () { hideContextMenu(); deleteSelected(); });
@@ -4326,6 +4856,8 @@
       state.width = Math.max(1, Math.min(16, parseInt(els.width.value, 10) || 4));
       if (state.widths) state.widths[state.tool] = state.width;
       els.widthVal.textContent = state.width + ' px';
+      // P1-07：线宽对当前选中的已画对象即时生效（下一笔默认值 state.width 已更新）。
+      applyWidthToSelected(state.width);
       saveStylePrefs();
       updateInfo();
       syncParamControls();
@@ -4349,13 +4881,13 @@
       state.mosaicStrength = sv;
       updateInfo();
     });
-    if (els.fillStroke) els.fillStroke.addEventListener('click', function () { state.fillMode = 'stroke'; syncParamControls(); });
-    if (els.fillSolid) els.fillSolid.addEventListener('click', function () { state.fillMode = 'fill'; syncParamControls(); });
-    if (els.lineSolid) els.lineSolid.addEventListener('click', function () { state.dashMode = 'solid'; syncParamControls(); });
-    if (els.lineDashed) els.lineDashed.addEventListener('click', function () { state.dashMode = 'dashed'; syncParamControls(); });
+    if (els.fillStroke) els.fillStroke.addEventListener('click', function () { state.fillMode = 'stroke'; applyFillModeToSelected('stroke'); syncParamControls(); });
+    if (els.fillSolid) els.fillSolid.addEventListener('click', function () { state.fillMode = 'fill'; applyFillModeToSelected('fill'); syncParamControls(); });
+    if (els.lineSolid) els.lineSolid.addEventListener('click', function () { state.dashMode = 'solid'; applyDashModeToSelected('solid'); syncParamControls(); });
+    if (els.lineDashed) els.lineDashed.addEventListener('click', function () { state.dashMode = 'dashed'; applyDashModeToSelected('dashed'); syncParamControls(); });
     [els.arrowSolid, els.arrowThin, els.arrowBoth].forEach(function (b) {
       if (!b) return;
-      b.addEventListener('click', function () { state.arrowHead = b.getAttribute('data-arrow') || 'solid'; syncParamControls(); });
+      b.addEventListener('click', function () { state.arrowHead = b.getAttribute('data-arrow') || 'solid'; applyArrowHeadToSelected(state.arrowHead); syncParamControls(); });
     });
     if (els.textSize) els.textSize.addEventListener('change', function () {
       var v = parseInt(els.textSize.value, 10) || 28;
@@ -4367,6 +4899,9 @@
         els.textInput.style.lineHeight = sm2.screenLineHeightPx + 'px';
         autoGrowTextarea();
         state.lastEditMetrics = readTextareaMetrics();
+      } else {
+        // P1-07：选中已画文字时改字号即时生效（下一笔默认值 state.textSize 已更新）。
+        applyTextSizeToSelected(v);
       }
       updateInfo();
     });
@@ -4492,6 +5027,8 @@
       var typing = ae === els.textInput || ae === els.ocrText || ae === els.colorPick || ae === els.width || (ae && ae.tagName === 'INPUT') || inControl;
       if (e.key === 'Escape') {
         if (els.confirm && !els.confirm.hidden) { e.preventDefault(); hideCloseConfirm(); return; }
+        // E-30：HUD 面板打开时 Esc 只关面板，不落到关闭编辑器/丢标注
+        if (anyHudPanelOpen()) { e.preventDefault(); closeHudPanels(); return; }
         // 2026-12-31：延迟截图等待中，Esc 只取消倒计时（不会关闭编辑器/丢标注）。
         if (state.delayedBusy) { e.preventDefault(); cancelDelayedCapture(); return; }
         if (els.ctxMenu && !els.ctxMenu.hidden) { e.preventDefault(); hideContextMenu(); return; }
@@ -4598,16 +5135,19 @@
         if (els.shapeMenu && !els.shapeMenu.hidden && els.shapeMenu.contains(t)) return;
         if (els.moreMenu && !els.moreMenu.hidden && els.moreMenu.contains(t)) return;
         if (els.textBgMenu && !els.textBgMenu.hidden && els.textBgMenu.contains(t)) return;
+        if (els.helpPanel && !els.helpPanel.hidden && els.helpPanel.contains(t)) return;
       }
       positionShapeMenu();
       positionMoreMenu();
       positionTextBgMenu();
+      positionHudPanels();
     }, true);
     window.addEventListener('resize', function () {
       hideContextMenu();
       showShapeMenu(false);
       showMoreMenu(false);
       closeTextBgMenu();
+      closeHudPanels();
       if (state.img && !state.textEdit && !state.viewZoomed) fitStage();
     });
     // 应用回到前台且焦点不在任何控件上时，把焦点落回画布（CAP-02）。
@@ -4742,6 +5282,8 @@
         document.body.classList.add('in-place-nodim');
       }
     }
+    applyTheme();
+    bindThemeMedia();
     applyLang();
     loadLongDirection();
     updateHistoryButtons();

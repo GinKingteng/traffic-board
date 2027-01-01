@@ -290,12 +290,18 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     // MARK: - 动作分发
 
     func handle(action: String, params: [String: Any], reply: @escaping ([String: Any]) -> Void) -> Bool {
-        guard action.hasPrefix("launcher.") else { return false }
+        // 启动台浮层的底部冲突引导条（L-09 方案 A）复用工具箱热键桥：只放行这三个动作，
+        // 不放宽 LauncherModule 自己的 launcher.* 范围，也不暴露 reset/pause/resume。
+        let hotkeysBridge = action == "hotkeys.get" || action == "hotkeys.set" || action == "hotkeys.setLaunchOSChoice"
+        guard action.hasPrefix("launcher.") || hotkeysBridge else { return false }
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in
                 _ = self?.handle(action: action, params: params, reply: reply)
             }
             return true
+        }
+        if hotkeysBridge {
+            return HotkeyModule().handle(action: action, params: params, reply: reply)
         }
         switch action {
         case "launcher.list":
@@ -1093,6 +1099,60 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     /// 只按「显示 Dock 图标」偏好决定策略。方案 A：浮层的显示/隐藏都不改 activationPolicy，
     /// 显示时用 nonactivating NSPanel，不抢前台、不抢菜单栏、不切 Space。
+    /// H-04（onOwnSpace 回归修复）：恢复 .regular 前必须确认主界面主窗口（AppDelegate.window）就在当前 Space。
+    /// 不再遍历 NSApp.windows 里的任意窗口：任何可见窗口都算的旧判定会被跨 Space 常驻/辅助窗口污染。
+    /// 纯值判定，供 applyActivationPolicy 与 SelfTest T28 共用。
+    static func windowCountsAsOwnSpace(isVisible: Bool, isOnScreen: Bool, isOnActiveSpace: Bool,
+                                       isPanel: Bool, isMiniaturized: Bool,
+                                       levelIsNormal: Bool, joinsAllSpaces: Bool,
+                                       movesToActiveSpace: Bool, isFullScreenAuxiliary: Bool) -> Bool {
+        // isOnScreen 由 NSWindow.occlusionState.contains(.visible) 提供（NSWindow 没有 isOnScreen 成员）。
+        guard isVisible, isOnScreen, isOnActiveSpace, !isMiniaturized, !isPanel, levelIsNormal else { return false }
+        guard !joinsAllSpaces, !movesToActiveSpace, !isFullScreenAuxiliary else { return false }
+        return true
+    }
+
+    /// 2027-01-01 翻页重构任务 2：native 手势轴分类（纯函数，判定单一真源仍在 JS，这里只做 native 输入滤波）。
+    /// 未分类期入参是「自 .began 起的净累计」dxAcc/dyAcc：
+    ///   横：|dxAcc| ≥ 10 且 |dxAcc| ≥ 1.2×|dyAcc|；纵：|dyAcc| ≥ 10 且 |dyAcc| ≥ 1.2×|dxAcc|；否则 unknown。
+    /// locked 非 unknown 时原样返回（判后不改判；先竖后横列已知边界，按纵向处理）。SelfTest T31 覆盖全部向量。
+    enum PagingAxis { case unknown, horizontal, vertical }
+    /// C3（2027-01-01 返工）：NSEvent.timestamp 是秒，换算为毫秒（单调时基，不用 Date）。产品与 T31 共用此函数。
+    static func gestureElapsedMs(began: TimeInterval, ended: TimeInterval) -> Double {
+        guard began > 0, ended >= began else { return 0 }
+        return (ended - began) * 1000.0
+    }
+
+    static func classifyAxis(dxAcc: CGFloat, dyAcc: CGFloat, locked: PagingAxis = .unknown) -> PagingAxis {
+        if locked != .unknown { return locked }
+        let ax = abs(dxAcc), ay = abs(dyAcc)
+        if ax >= 10 && ax >= 1.2 * ay { return .horizontal }
+        if ay >= 10 && ay >= 1.2 * ax { return .vertical }
+        return .unknown
+    }
+
+    /// 判定一个窗口能否作为「本 App 在当前 Space 有主界面窗口」的证据。调用方只传入主窗口
+    /// （AppDelegate.window，即看板主界面窗口），因此下列辅助窗口不参与判定（一律不算证据）：
+    /// - MenuBarHub.fallbackAnchorView() 的 2×2 透明锚点：非 panel 的 NSWindow，level=.statusBar、
+    ///   collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary]、orderFrontRegardless 后不关闭；
+    /// - 钉图/贴图等 CapturePinPanel：NSPanel + canJoinAllSpaces/fullScreenAuxiliary/stationary；
+    /// - 启动台 OverlayWindow：NSPanel + canJoinAllSpaces/fullScreenAuxiliary（淡出期间仍 isVisible）；
+    /// - 菜单栏面板/浮层等辅助窗口：NSPanel 或非 normal 层级；
+    /// - 截图编辑器等普通辅助窗口（不是主窗口，也不进入这个判定）。
+    /// 主窗口本身：在别的 Space（isOnActiveSpace=false）、不可见、不在屏（isOnScreen=false）或最小化 → 不算。
+    private static func isOwnSpaceWindow(_ w: NSWindow) -> Bool {
+        let b = w.collectionBehavior
+        return windowCountsAsOwnSpace(isVisible: w.isVisible,
+                                      isOnScreen: w.occlusionState.contains(.visible),
+                                      isOnActiveSpace: w.isOnActiveSpace,
+                                      isPanel: w is NSPanel,
+                                      isMiniaturized: w.isMiniaturized,
+                                      levelIsNormal: w.level == .normal,
+                                      joinsAllSpaces: b.contains(.canJoinAllSpaces),
+                                      movesToActiveSpace: b.contains(.moveToActiveSpace),
+                                      isFullScreenAuxiliary: b.contains(.fullScreenAuxiliary))
+    }
+
     private func applyActivationPolicy() {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.applyActivationPolicy() }
@@ -1101,12 +1161,17 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         let target: NSApplication.ActivationPolicy = prefShowDock() ? .regular : .accessory
         lgDebugLog("applyPolicy target=\(target.rawValue) cur=\(NSApp.activationPolicy().rawValue) stack=" + Thread.callStackSymbols.prefix(9).joined(separator: " <- ").replacingOccurrences(of: "\n", with: " "))
         // 2026-12-31 14:56 实测：在其他 App 的全屏 Space 里按 Esc 收起启动台后，恢复 .regular 会把用户
-        // 拉回流光拾账主窗口所在的起始桌面（Safari 全屏被离开）。所以只有在当前 Space 上有本 App 的
-        // 可见窗口（主窗口）时才恢复 .regular；否则保持 .accessory，等 Space 切回（activeSpaceDidChange）
+        // 拉回流光拾账主窗口所在的起始桌面（Safari 全屏被离开）。所以只有在当前 Space 上真有本 App 的
+        // 主界面普通窗口时才恢复 .regular；否则保持 .accessory，等 Space 切回（activeSpaceDidChange）
         // 或 App 再次激活时再恢复。
+        // 2027-01-01 H-04 回归修复：旧判定「任何 isVisible && isOnActiveSpace 的窗口」会被
+        // MenuBarHub.fallbackAnchorView() 的 2×2 锚点（level=.statusBar、canJoinAllSpaces、
+        // fullScreenAuxiliary、orderFrontRegardless 后从不关闭）和钉图（CapturePinPanel）等常驻窗口
+        // 永久置真，保护失效。现在只认主界面主窗口（AppDelegate.window）本身，且必须可见、在屏、
+        // 在当前 Space、未最小化；不遍历 NSApp.windows，锚点/钉图/菜单栏面板/启动台浮层/编辑器都不参与。
         if target == .regular && NSApp.activationPolicy() != .regular {
-            let onOwnSpace = NSApp.windows.contains { $0.isVisible && $0.isOnActiveSpace }
-            if !onOwnSpace { return }
+            guard let mainWindow = (NSApp.delegate as? AppDelegate)?.window,
+                  LauncherModule.isOwnSpaceWindow(mainWindow) else { return }
         }
         if NSApp.activationPolicy() != target {
             _ = NSApp.setActivationPolicy(target)
@@ -1709,8 +1774,12 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 
     /// 本地 NSEvent 监视器回调（主线程；AppKit 在 -[NSApplication sendEvent:] 之前调用，返回 nil 丢弃该事件）。
     /// 闸门：overlay 可见且未淡出 + 事件窗口是 overlay + 指针在 overlayWebView 内 + JS 上报 pagingEnabled。
-    /// 横向手势：began/changed 放行（WebKit 原生跟手），momentum 丢弃，ended/cancelled 只调一次 JS 收尾并本地锁；
-    /// 纵向手势与无 phase 的垂直滚轮：原样放行（不改变现有垂直滚轮翻页 / 文件夹 / 搜索逻辑）。
+    /// 2027-01-01 翻页重构任务 2：
+    /// - began/changed/ended/cancelled 一律放行给 WebKit 原生跟手，不再按本地 lock 吞相位事件；横向 momentum 仍丢弃；
+    /// - 轴分类「净累计 + 10pt 阈值 + 1.2 倍领先」，判定后本手势不改判（classifyAxis 纯函数，T31 覆盖）；
+    /// - 首次判横时调一次 JS __lpGestureBegin（不再依赖 began 的 delta 预分类）；
+    /// - elapsedMs = (ended.timestamp − began.timestamp) × 1000（NSEvent.timestamp 为秒，单调时基，不用 Date）；
+    /// - lock 仅在 phase==[] 经典滚轮路径作冷却/去重与状态上报（该分支保持原样）；纵向手势/未分类手势整段放行。
     private func handlePagingScrollEvent(_ event: NSEvent) -> NSEvent? {
         guard let win = overlayWindow, win.isVisible, !overlayFadingOut,
               let wv = overlayWebView, wv.window === win else {
@@ -1746,7 +1815,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         }
 
         // 2) 无 phase 的经典滚轮：横向档位离散步进（混合模式下已无原生吸附，由 JS 从 pendingTarget 收尾）；
-        //    纵向档位照常放行给现有 JS 垂直滚轮逻辑。
+        //    纵向档位照常放行给现有 JS 垂直滚轮逻辑。lock 仅在此路径作冷却/去重（保持现状）。
         if phase == [] {
             if abs(dx) > abs(dy) && abs(dx) > 0.5 {
                 guard !pagingState.lock else { return nil }
@@ -1766,39 +1835,51 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
         // 3) 触控板 / 精确手势（phase 非空）。轨迹阶段只放行/丢弃，不逐事件调用 JS。
         if phase.contains(.began) {
             pagingState.tracking = true
+            // C3：NSEvent.timestamp 是自系统启动以来的秒（单调时基）；elapsed 用 ended-began 的秒差×1000，
+            // 不再把 Date() 墙钟与 event.timestamp 混减。
+            pagingState.gestureStartAt = event.timestamp
             pagingState.classified = false
             pagingState.horizontal = false
             pagingState.sentBegin = false
+            // 未分类期净累计：.began 的非零 delta 也计入（Minor c）
             pagingState.dxAcc = dx
             pagingState.dyAcc = dy
-            if abs(dx) > 0.01 || abs(dy) > 0.01 {
-                pagingState.classified = true
-                pagingState.horizontal = abs(dx) > abs(dy)
-                if pagingState.horizontal { pagingState.lastGestureHorizontal = true }
-            }
-            // began 阶段的 delta 常为 0，放行无滚动；若已在动画锁定则吞掉（排队）
-            if pagingState.lock { return nil }
-            return event
+            // 2027-01-01 翻页重构任务 0（仪表，不改判定）：手势开始时记录激活态/键窗口/分页开关，供真机日志归因。
+            lgDebugLog("paging gesture began active=\(NSApp.isActive) key=\(win.isKeyWindow) enabled=\(overlayPagingEnabled)")
+            return event   // 不再按 lock 吞 began
         }
 
         guard phase.contains(.changed) || phase.contains(.ended) || phase.contains(.cancelled) else {
             return event   // mayBegin 等预备阶段：忽略
         }
 
-        // 首个非零 changed 判定横/纵（began 的 delta 不能作为方向依据），此后本次手势不改判
+        // 轴分类：未分类期净累计 dxAcc/dyAcc；判横/判纵后本手势不改判（先竖后横列已知边界，按纵向处理）。
         if !pagingState.classified {
             pagingState.dxAcc += dx
             pagingState.dyAcc += dy
-            if abs(pagingState.dxAcc) > 0.01 || abs(pagingState.dyAcc) > 0.01 {
+            let axis = LauncherModule.classifyAxis(dxAcc: pagingState.dxAcc, dyAcc: pagingState.dyAcc)
+            if axis != .unknown {
                 pagingState.classified = true
-                pagingState.horizontal = abs(pagingState.dxAcc) > abs(pagingState.dyAcc)
-                if pagingState.horizontal { pagingState.lastGestureHorizontal = true }
+                pagingState.horizontal = (axis == .horizontal)
+                if pagingState.horizontal {
+                    pagingState.lastGestureHorizontal = true
+                    if !pagingState.sentBegin {
+                        pagingState.sentBegin = true
+                        evalOverlayPagingJS("window.__lpGestureBegin && window.__lpGestureBegin();")
+                    }
+                }
             }
         } else if pagingState.horizontal {
+            // 分类后：横向手势只累计横向分量；纵向手势不累计（不改判）
             pagingState.dxAcc += dx
         }
-        guard pagingState.classified, pagingState.horizontal else {
-            return event   // 纵向手势：完全放行，保持现有逻辑
+        if !pagingState.classified || !pagingState.horizontal {
+            // 未分类 / 纵向：整段放行给 WebKit（不调 Begin/End、不翻页）；ended/cancelled 时复位本段状态
+            if phase.contains(.ended) || phase.contains(.cancelled) {
+                pagingState.resetGesture()
+                pagingState.lastGestureHorizontal = false   // Minor b：未分类/纵向结束复位惯性归属
+            }
+            return event
         }
 
         if phase.contains(.ended) || phase.contains(.cancelled) {
@@ -1807,38 +1888,33 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
             let dxText = String(format: "%.3f", Double(pagingState.dxAcc))
             let cancelledText = cancelled ? "true" : "false"
             let locked = pagingState.lock
+            // C3：elapsedMs = (ended.timestamp − began.timestamp) × 1000；NSEvent.timestamp 单位是秒（TimeInterval），
+            // 单调时基，不混用 Date()；不再依赖首个横向 changed 的 __lpGestureBegin 时刻。
+            let elapsedMs = LauncherModule.gestureElapsedMs(began: pagingState.gestureStartAt, ended: event.timestamp)
+            let elapsedText = String(format: "%.0f", elapsedMs)
             // 复位本次手势（保留 lastGestureHorizontal 供随后 momentum 流丢弃）
-            pagingState.tracking = false
-            pagingState.sentBegin = false
-            pagingState.classified = false
-            pagingState.horizontal = false
-            pagingState.dxAcc = 0
-            pagingState.dyAcc = 0
-            // 2027-01-01 诊断（48 号评审 4.3）：仅记录 ended 时刻/方向/累计位移，不改判定与返回值
-            lgDebugLog("paging gesture ended dir=\(dir) dx=\(dxText) cancelled=\(cancelledText) locked=\(locked)")
-            evalOverlayPagingJS("window.__lpGestureEnd && window.__lpGestureEnd(\(dir), \(dxText), \(cancelledText));")
-            if !locked {
-                // 正常跟手手势结束：本地立即锁（不等 JS 回报），ended 放行（delta≈0），随后 momentum 被丢弃
-                pagingState.lock = true
-                pagingState.lockUntil = now + 0.6
-                return event
-            }
-            // 动画锁定期间的手势：全部吞掉，结束时只发一次 JS 指令（JS 以 pendingTarget 为基准排队/重定向）
-            return nil
+            pagingState.resetGesture()
+            // 2027-01-01 诊断（48 号评审 4.3）：仅记录 ended 时刻/方向/累计位移/耗时，不改判定与返回值
+            lgDebugLog("paging gesture ended dir=\(dir) dx=\(dxText) cancelled=\(cancelledText) elapsedMs=\(elapsedText) locked=\(locked)")
+            evalOverlayPagingJS("window.__lpGestureEnd && window.__lpGestureEnd(\(dir), \(dxText), \(cancelledText), \(elapsedText));")
+            // 不再本地锁/吞 ended：放行给 WebKit（delta≈0）；随后 momentum 由 lastGestureHorizontal 丢弃。
+            // 动画期的锁由 JS pagingState(locked=true/false) 上报维护，native 不再用它吞相位事件。
+            return event
         }
 
-        // changed：锁定期间吞掉（排队，不动 WebKit 的 scrollLeft）；未锁且首次横向则通知 JS Begin 一次并放行跟手
-        if pagingState.lock { return nil }
-        if !pagingState.sentBegin {
-            pagingState.sentBegin = true
-            evalOverlayPagingJS("window.__lpGestureBegin && window.__lpGestureBegin();")
-        }
+        // changed（已判横）：不再按 lock 吞；Begin 已在首次判横时发过一次 → 放行给 WebKit 原生跟手
         return event
     }
 
     // MARK: - 浮层消息桥（launcherBridge）
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // 2027-01-01 翻页重构任务 0（仪表）：JS 侧翻页诊断回传，仅调试开关打开时写盘；在任何 action 处理之前拦截，不进 handle(action:)。
+        if message.name == "launcherBridge", let body = message.body as? [String: Any],
+           (body["action"] as? String) == "pagingLog" {
+            if lgDebugLogEnabled { lgDebugLog("pagingLog " + ((body["text"] as? String) ?? "")) }
+            return
+        }
         // 启动台搜索框的输入焦点上报（独立浮层 WKWebView）：聚焦时热键不触发、字符正常输入。
         if message.name == "launcherBridge", let body = message.body as? [String: Any],
            (body["action"] as? String) == "setTextInputFocus" {
@@ -1891,6 +1967,10 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === overlayWebView else { return }
         overlayReady = true
+        // 2027-01-01 翻页重构任务 0（仪表）：仅在原生调试日志开关打开时打开 JS 诊断开关（JS 才会经 launcherBridge 回传 pagingLog）。
+        if lgDebugLogEnabled {
+            webView.evaluateJavaScript("window.__lpPagingDebugLog && window.__lpPagingDebugLog(true)", completionHandler: nil)
+        }
         if overlayWindow?.isVisible == true {
             if let s = overlayWindow?.screen ?? overlayTargetScreen() { applyOverlayInsets(for: s) }
             refreshOverlay()
@@ -2109,6 +2189,7 @@ final class LauncherModule: NSObject, FeatureModule, WKScriptMessageHandler, WKN
 /// 方案 C 原生手势状态（仅主线程访问；monitor 回调与事件处理都在主线程）。
 private struct LauncherPagingState {
     var tracking = false              // 当前手势（began…ended/cancelled）跟踪中
+    var gestureStartAt: TimeInterval = 0 // 当前手势 .began 时刻（event.timestamp，秒，单调时基；ended/cancelled 时算 elapsedMs 传 JS）
     var classified = false            // 横/纵已判定
     var horizontal = false            // 本次手势为横向
     var sentBegin = false             // 已通知 JS __lpGestureBegin
@@ -2122,6 +2203,7 @@ private struct LauncherPagingState {
 
     mutating func resetGesture() {
         tracking = false
+        gestureStartAt = 0
         classified = false
         horizontal = false
         sentBegin = false
@@ -2135,10 +2217,17 @@ func makeLauncherModule() -> FeatureModule {
 }
 
 
-/// 临时调试日志（启动台首次点击排查用，验证后删除）。
-func lgDebugLog(_ s: String) {
+/// 启动台调试日志开关：**默认关闭**（2027-01-01 P1 修复：交付构建默认静默，不写文件；@autoclosure 让关闭时
+/// 调用点参数零求值——不再每次 mouseDown/Up/策略切换构造字符串、不再做 Thread.callStackSymbols 等开销）。
+/// 仍可主动开启排查：启动前设置环境变量 `LIUGUANG_LAUNCHER_DEBUG_LOG=1`，日志仍写 /tmp/launcher_click_debug.log。
+/// 注意：翻页调试日志 PAGING_DEBUG_LOG / __lpPagingDebugLog 是另一套机制，行为未改。
+private let lgDebugLogEnabled: Bool = ProcessInfo.processInfo.environment["LIUGUANG_LAUNCHER_DEBUG_LOG"] == "1"
+
+/// 临时调试日志（启动台点击/策略排查用，仅调试会话按需开启；交付构建默认静默零开销）。
+func lgDebugLog(_ s: @autoclosure () -> String) {
+    guard lgDebugLogEnabled else { return }
     let p = "/tmp/launcher_click_debug.log"
-    let line = "\(Date().timeIntervalSince1970) \(s)\n"
+    let line = "\(Date().timeIntervalSince1970) \(s())\n"
     if let d = line.data(using: .utf8) {
         if FileManager.default.fileExists(atPath: p), let fh = FileHandle(forWritingAtPath: p) {
             fh.seekToEndOfFile(); fh.write(d); fh.closeFile()

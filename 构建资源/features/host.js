@@ -100,6 +100,10 @@
       '<button type="button" class="tb-hotkeys-reset" id="tbHotkeysReset">恢复默认</button></div>' +
       '<div class="tb-hotkeys-list" id="tbHotkeysList"></div>' +
       '<div class="tb-hk-conflict" id="tbHotkeysConflict" role="status" hidden></div>' +
+      '<details class="tb-hk-conflict-kept" id="tbHotkeysConflictKept" hidden>' +
+      '<summary id="tbHotkeysConflictKeptSummary"></summary>' +
+      '<div class="tb-hk-conflict-kept-text" id="tbHotkeysConflictKeptText"></div>' +
+      '</details>' +
       '</div>' +
       '</section></div>';
     insertBeforeToast(toolboxPage);
@@ -589,7 +593,7 @@
   }
 
   // ---------- 工具箱：快捷键（显示 / 点击录制 / 保存 / 恢复默认） ----------
-  const hkState = { items: [], editing: "", loaded: false, busy: false, timer: 0, outside: null, launchOSConflict: false };
+  const hkState = { items: [], editing: "", loaded: false, busy: false, timer: 0, outside: null, launchOSConflict: false, launchOSChoice: "" };
 
   function hotkeyCall(action, params){
     return api.call(action, params || {}).catch(function(e){
@@ -631,6 +635,8 @@
       list.innerHTML = '<span class="tb-hotkeys-note">' + (en ? "Loading shortcuts…" : "正在读取快捷键…") + '</span>';
       if(reset) reset.disabled = true;
       if(conflictEl) conflictEl.hidden = true;
+      const foldEl0 = document.getElementById("tbHotkeysConflictKept");
+      if(foldEl0) foldEl0.hidden = true;
       return;
     }
     list.innerHTML = "";
@@ -663,9 +669,85 @@
     if(reset) reset.disabled = hkState.items.every(function(it){ return it.isDefault; });
     if(conflictEl){
       const hint = hotkeyConflictHint(hkState.items, hkState.launchOSConflict, en);
-      conflictEl.textContent = hint;
-      conflictEl.hidden = !hint;
+      // L-09 方案 A：点「保留」后不再显示一次性卡片（只在设置页保留折叠的静态提示）；绑定改回 ⌥Space 时原生清 choice，卡片再次出现。
+      const kept = !!hint && hkState.launchOSChoice === "kept";
+      renderHotkeyConflictCard(conflictEl, kept ? "" : hint, en);
+      const foldEl = document.getElementById("tbHotkeysConflictKept");
+      if(foldEl){
+        foldEl.hidden = !kept;
+        if(kept){
+          const sumEl = document.getElementById("tbHotkeysConflictKeptSummary");
+          const txtEl = document.getElementById("tbHotkeysConflictKeptText");
+          if(sumEl) sumEl.textContent = en ? "LaunchOS shortcut conflict details" : "查看 ⌥Space 冲突说明";
+          if(txtEl) txtEl.textContent = hint;
+        }
+      }
     }
+  }
+
+  // L-09 方案 A：冲突卡片正文沿用 hotkeyConflictHint 的「可能被 LaunchOS 占用」；两按钮：改用 ⌥⇧Space / 保留 ⌥Space。
+  function renderHotkeyConflictCard(el, hint, en){
+    if(!el) return;
+    el.textContent = "";
+    if(!hint){ el.hidden = true; return; }
+    const body = document.createElement("div");
+    body.className = "tb-hk-conflict-body";
+    body.textContent = hint;
+    const actions = document.createElement("div");
+    actions.className = "tb-hk-conflict-actions";
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.id = "tbHotkeysUseAlt";
+    useBtn.className = "tb-hk-conflict-btn primary";
+    useBtn.textContent = en ? "Use ⌥⇧Space instead" : "改用 ⌥⇧Space";
+    useBtn.onclick = function(){ useAlternativeHotkey(); };
+    const keepBtn = document.createElement("button");
+    keepBtn.type = "button";
+    keepBtn.id = "tbHotkeysKeep";
+    keepBtn.className = "tb-hk-conflict-btn";
+    keepBtn.textContent = en ? "Keep ⌥Space" : "保留 ⌥Space";
+    keepBtn.onclick = function(){ keepHotkeyConflict(); };
+    actions.appendChild(useBtn); actions.appendChild(keepBtn);
+    el.appendChild(body); el.appendChild(actions);
+    el.hidden = false;
+  }
+
+  // 一次性选择：点「保留」写 kept（不再主动提示），不改任何绑定。
+  async function keepHotkeyConflict(){
+    if(hkState.busy) return;
+    const en = currentLangCode === "en";
+    hkState.busy = true;
+    try{
+      const r = await hotkeyCall("hotkeys.setLaunchOSChoice", { choice: "kept" });
+      if(r && r.ok === true){
+        hkState.launchOSChoice = "kept";
+        paintHotkeyBar();
+      } else if(typeof toast === "function"){
+        toast((r && r.msg) || (en ? "Could not save your choice" : "选择未保存"), true);
+      }
+    } finally { hkState.busy = false; }
+  }
+
+  // 用户明确点「改用」才改键：走现有 hotkeys.set（原生内部注册 / 失败回滚旧绑定 / 成功才 save）。
+  // 只有 ok==true 才写 choice=switched 并 toast 成功；失败提示原文、保留旧键、不写 choice。
+  async function useAlternativeHotkey(){
+    if(hkState.busy) return;
+    const en = currentLangCode === "en";
+    hkState.busy = true;
+    try{
+      const r = await hotkeyCall("hotkeys.set", { id: "launcher", keyCode: 49, modifiers: 2560 });
+      if(!(r && r.ok === true)){
+        await refreshHotkeys();
+        if(typeof toast === "function") toast((r && r.msg) || (en ? "Could not set shortcut" : "快捷键未生效"), true);
+        return;
+      }
+      const saved = await hotkeyCall("hotkeys.setLaunchOSChoice", { choice: "switched" });
+      await refreshHotkeys();
+      if(typeof toast === "function"){
+        if(saved && saved.ok === true) toast(en ? "Now using ⌥⇧Space" : "已改用 ⌥⇧Space", false);
+        else toast((saved && saved.msg) || (en ? "Shortcut changed, but the choice was not saved" : "快捷键已改，但选择未保存"), true);
+      }
+    } finally { hkState.busy = false; }
   }
 
   async function refreshHotkeys(){
@@ -676,6 +758,7 @@
       hkState.items = r.items;
       hkState.axTrusted = r.axTrusted !== false;
       hkState.launchOSConflict = r.launchOSConflict === true;
+      hkState.launchOSChoice = (r.launchOSChoice === "kept" || r.launchOSChoice === "switched") ? r.launchOSChoice : "";
       hkState.loaded = true;
       paintHotkeyBar();
     }

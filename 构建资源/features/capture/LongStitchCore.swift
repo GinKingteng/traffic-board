@@ -1501,6 +1501,106 @@ enum LongStitchCore {
         if canvasIsFirstFrame && bottomGuard > 0 && frameTopDocY > 0 { return true }
         return false
     }
+
+    // MARK: - T-10 完成前终端补抓 / T-06 固定底栏末尾补齐一次（2027-01-01，纯函数，不改既有接缝/尾帧语义）
+
+    /// T-10：终端补抓触发判定（纯函数）。末段需要补尾（needsTerminalAppend 为真）、队尾还有未消费帧
+    /// （最后提交落后于当前滚动）、最后定位帧较旧（> staleMs 未被刷新），或画面底部检测到固定底栏
+    /// （末尾要把底栏只补一次，需要当前帧的底栏像素）时，完成前先重新抓一帧当前画面。
+    static func terminalRecaptureNeeded(tailNeeds: Bool, pendingBacklog: Int, lastLocatedAgeMs: Int,
+                                        hasFixedBottom: Bool, staleMs: Int = 250) -> Bool {
+        if tailNeeds || pendingBacklog > 0 || lastLocatedAgeMs > staleMs { return true }
+        return hasFixedBottom
+    }
+
+    /// T-10：完成前终端补抓的结果——决定 terminalAppend 用「新抓到的当前帧」还是「缓存末帧」。
+    struct LongTerminalTail {
+        var frame: CGImage
+        var offset: Int
+        var bands: LongFixedBands
+        var ownBottomBand: Int
+        /// not_attempted | capture_failed | size_mismatch | unlocated | gap | above_top | review | used
+        var result: String = "not_attempted"
+        /// true = 必须记缺口（pendingGap → partial）：重抓帧没拿到 / 尺寸不符 / 对不上 / 滚过头接不上。
+        var needsGap: Bool = false
+    }
+
+    /// T-10：用重抓帧对缓存末帧做一次对齐（computeStep，与生产同一实现），给出终端补拼要用的尾帧与位置。
+    /// 不写回 s、不改画布、不改质量状态。重抓失败（nil/尺寸不符/对不上）或滚过头接不上时回退缓存末帧并标记 needsGap；
+    /// 用户只是往上回看（above_top/review）时回退缓存末帧且不算缺口（画布尾部已覆盖的内容没有变少）。
+    /// 重抓帧被采用（used）时，位置/固定带与 handleLongVerticalStep 的逐帧跟踪口径一致：
+    /// top/bottom 取 max(旧, 新)，ownBottom 只在非 identical 帧更新（identical 沿用旧值，D 修订）。
+    static func resolveTerminalTail(recaptured: CGImage?, attempted: Bool,
+                                    cachedFrame: CGImage, cachedOffset: Int,
+                                    cachedBands: LongFixedBands, cachedOwnBottom: Int,
+                                    canvas: CGImage, canvasGray: LongGrayFrame,
+                                    canvasIsFirstFrame: Bool, totalLength: Int,
+                                    lastSeamDocY: Int, useVisionProposal: Bool = true) -> LongTerminalTail {
+        var out = LongTerminalTail(frame: cachedFrame, offset: cachedOffset, bands: cachedBands,
+                                   ownBottomBand: cachedOwnBottom, result: "not_attempted")
+        guard attempted else { return out }
+        guard let newFrame = recaptured else { out.result = "capture_failed"; out.needsGap = true; return out }
+        guard newFrame.width == cachedFrame.width, newFrame.height == cachedFrame.height else {
+            out.result = "size_mismatch"; out.needsGap = true; return out
+        }
+        let st = computeStep(prev: cachedFrame, cur: newFrame, canvas: canvas, canvasGray: canvasGray,
+                             pos: cachedOffset, totalLength: totalLength,
+                             useVisionProposal: useVisionProposal,
+                             canvasIsFirstFrame: canvasIsFirstFrame, lastBands: cachedBands,
+                             preferDelta: nil,
+                             lastSeamDocY: lastSeamDocY >= 0 ? lastSeamDocY : nil)
+        guard let next = st.nextOffset else {
+            out.result = "unlocated"; out.needsGap = true; return out
+        }
+        switch st.kind {
+        case "aboveTop":
+            out.result = "above_top"; return out
+        case "review":
+            out.result = "review"; return out
+        case "gap", "tooFast":
+            out.result = "gap"; out.needsGap = true; return out
+        default:
+            break
+        }
+        guard next >= 0, next < totalLength else {
+            out.result = "gap"; out.needsGap = true; return out
+        }
+        out.frame = newFrame
+        out.offset = next
+        out.bands = LongFixedBands(top: max(cachedBands.top, st.topBand),
+                                   bottom: max(cachedBands.bottom, st.bottomBand),
+                                   left: st.leftBand, right: st.rightBand)
+        out.ownBottomBand = st.kind == "identical" ? cachedOwnBottom : st.bottomBand
+        out.result = "used"
+        return out
+    }
+
+    /// T-06：完成时把固定底栏（末帧最后 bottomBand + 8 行安全余量）完整拼到成图末尾一次，不裁切。
+    /// 前提：画布已覆盖到末帧有效内容底（canvas.height ≥ frameTopDocY + H − bandGuard），否则返回 nil
+    /// （不拼：避免用底栏盖住/掩盖还没补齐的缺口）。追加段从末尾一直到帧底，底栏必然完整；
+    /// aligned = 画布恰好到内容底：与画布末尾无缝衔接并补回被 guard 多排除的 ≤8 行内容；
+    /// end = 画布已长于末帧（末帧停在回看位置）：只把末帧最后 guard 行的固定栏块贴在成图末尾（已有画布行不动）。
+    static func appendFixedFooterOnce(canvas: CGImage, frame: CGImage, frameTopDocY: Int,
+                                      bottomBand: Int) -> (composed: CGImage, appendedRows: Int, mode: String)? {
+        let W = canvas.width, H = frame.height
+        guard bottomBand > 0, frame.width == W, H > 0, canvas.height > 0, frameTopDocY >= 0 else { return nil }
+        let guardRows = bandGuard(bottomBand, frameHeight: H)
+        guard guardRows > 0, guardRows <= H else { return nil }
+        let contentBottom = frameTopDocY + H - guardRows
+        guard canvas.height >= contentBottom else { return nil }
+        let newH = canvas.height + guardRows
+        guard W > 0, W * newH <= 150_000_000 else { return nil }
+        guard let ctx = CGContext(data: nil, width: W, height: newH, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .none
+        // CGContext 原点在左下：top 段画在上方（y = guardRows），真正的像素拷贝不插值。
+        ctx.draw(canvas, in: CGRect(x: 0, y: guardRows, width: W, height: canvas.height))
+        guard let footerBlock = frame.cropping(to: CGRect(x: 0, y: H - guardRows, width: W, height: guardRows)) else { return nil }
+        ctx.draw(footerBlock, in: CGRect(x: 0, y: 0, width: W, height: guardRows))
+        guard let composed = ctx.makeImage() else { return nil }
+        return (composed, guardRows, canvas.height == contentBottom ? "aligned" : "end")
+    }
 }
 
 struct LongAlignResult {

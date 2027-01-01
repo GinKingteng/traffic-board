@@ -78,10 +78,23 @@
 .tb-hk.editing .tb-hk-keys{border-color:var(--blue);color:var(--blue);font-family:inherit;font-weight:600}
 .tb-hk.inactive .tb-hk-keys{border-color:#f0b9b2;color:#b8443a;background:#fff5f3}
 .tb-hk-warn{font-size:11px;font-weight:600;color:#b8443a;white-space:nowrap}
-/* 启动台 ⌥Space 与 LaunchOS 冲突：黄色提示行（不阻塞改键；LaunchOS 未运行或改绑别键时隐藏） */
-.tb-hk-conflict{margin-top:9px;padding:6px 10px;border-radius:8px;border:1px solid #f0d58a;background:#fff8e1;color:#8a5a00;font-size:12px;line-height:1.5}
+/* 启动台 ⌥Space 与 LaunchOS 冲突：一次性选择卡片（正文 + 两个按钮；LaunchOS 未运行或改绑别键时隐藏） */
+.tb-hk-conflict{margin-top:9px;padding:8px 11px;border-radius:8px;border:1px solid #f0d58a;background:#fff8e1;color:#8a5a00;font-size:12px;line-height:1.5}
 .tb-hk-conflict[hidden]{display:none}
 .tb-hk-conflict:before{content:"⚠ ";font-weight:700}
+.tb-hk-conflict-body{display:inline}
+.tb-hk-conflict-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:7px}
+.tb-hk-conflict-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border-radius:8px;border:1px solid #dcc27e;background:#fff;color:#8a5a00;font:inherit;font-size:12px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+.tb-hk-conflict-btn:hover{background:#fffdf5;border-color:#c9a94f}
+.tb-hk-conflict-btn.primary{background:#8a5a00;border-color:#8a5a00;color:#fff}
+.tb-hk-conflict-btn.primary:hover{background:#9c6700;border-color:#9c6700}
+.tb-hk-conflict-btn:focus-visible{outline:2px solid #c9a94f;outline-offset:2px}
+/* 点过「保留」后：卡片隐藏，只留折叠的静态提示（用户仍可点键帽随时改键） */
+.tb-hk-conflict-kept{margin-top:9px;padding:0 2px;color:#8a5a00;font-size:12px;line-height:1.5}
+.tb-hk-conflict-kept[hidden]{display:none}
+.tb-hk-conflict-kept summary{cursor:pointer;font-weight:600;padding:2px 0;outline:none}
+.tb-hk-conflict-kept summary:focus-visible{outline:2px solid #c9a94f;outline-offset:2px;border-radius:4px}
+.tb-hk-conflict-kept-text{margin-top:4px}
 @media(max-width:720px){.tb-hotkeys-list{gap:6px}.tb-hk{height:34px}}
 
 /* 工具箱：一句话说明用法 + 快捷键区压紧（快捷键只是设置，不是动作按钮） */

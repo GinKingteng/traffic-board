@@ -29,6 +29,11 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
         return popover?.contentViewController?.view.window
     }
     private var savedPolicy: NSApplication.ActivationPolicy?
+    /// H-04 相邻修复（2027-01-01）：快捷面板关闭时若当前不在本 App 主窗口所在的 Space（例如别的 App
+    /// 全屏 Space），savedPolicy 暂不恢复 regular，挂起等待 Space 切回 / 本 App 再次激活时再尝试，
+    /// 避免把系统拉回起始桌面；这两个观察者只在挂起期间存在，恢复成功后立即移除。
+    private var pendingPolicyActivateObserver: NSObjectProtocol?
+    private var pendingPolicySpaceObserver: NSObjectProtocol?
     private var globalEscMonitor: Any?
     /// 用户 2026-12-30 要求：三个页签统一用日历面板的尺寸（760×480），切换页签窗口不再变大小；
     /// 剪贴板/翻译在这个尺寸内适配（内容滚动），不再各自设置窗口大小。
@@ -97,7 +102,7 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
             return
         }
         if let pop = popover, pop.isShown { pop.performClose(nil) }
-        if let p = savedPolicy { savedPolicy = nil; _ = NSApp.setActivationPolicy(p) }
+        restoreSavedPolicy()
     }
 
     func show(tab: String, anchor: NSView?) {
@@ -300,9 +305,76 @@ final class MenuBarHub: NSObject, WKScriptMessageHandler, NSPopoverDelegate, WKU
     func popoverDidClose(_ notification: Notification) {
         if let m = escMonitor { NSEvent.removeMonitor(m); escMonitor = nil }
         if let m = globalEscMonitor { NSEvent.removeMonitor(m); globalEscMonitor = nil }
-        if let p = savedPolicy { savedPolicy = nil; _ = NSApp.setActivationPolicy(p) }
+        restoreSavedPolicy()
         HotkeyCenter.shared.setWebTextInputFocused(false, source: "hub")
         webView?.evaluateJavaScript("window.__hubHide && window.__hubHide()", completionHandler: nil)
+    }
+
+    // MARK: - 激活策略恢复（H-04 相邻修复，2027-01-01）
+
+    /// 纯判定（供 restoreSavedPolicy 与 SelfTest T29 共用）：saved == .regular 时，只有「主界面主窗口可见、
+    /// 却不在当前活跃 Space」（当前 Space 是别的 App 全屏 Space / 别的桌面）才拒绝恢复 regular（保持 .accessory
+    /// 不激活，避免在关闭快捷面板时把系统拉回起始桌面；与 LauncherModule.applyActivationPolicy 的 H-04
+    /// 根因同一机制）。主窗口存在且在当前 Space（普通桌面）照常恢复 regular。
+    /// 若主窗口不存在或不可见（关闭/隐藏/从未显示），没有可见窗口会把系统拉到别处，仍按原值恢复 regular，
+    /// 避免退化为常驻 accessory（Dock 图标 / 主窗口激活入口丢失）。非 regular 的保存值按原值恢复。
+    static func shouldRestoreSavedPolicy(saved: NSApplication.ActivationPolicy,
+                                     mainWindowExists: Bool,
+                                     mainWindowIsVisible: Bool,
+                                     mainWindowIsOnActiveSpace: Bool) -> Bool {
+        guard saved == .regular else { return true }
+        if mainWindowExists && mainWindowIsVisible && !mainWindowIsOnActiveSpace { return false }
+        return true
+    }
+
+    /// 读取主界面主窗口（AppDelegate.window，只看它，不看 fallbackAnchorView / 钉图 / 面板等跨 Space 常驻
+    /// 辅助窗口；与 LauncherModule H-04 同一窗口身份）的 Space 证据。主窗口缺失时 exists=false。
+    private func mainWindowSpaceEvidence() -> (exists: Bool, visible: Bool, onActiveSpace: Bool) {
+        guard let mainWindow = (NSApp.delegate as? AppDelegate)?.window else { return (false, false, false) }
+        return (true, mainWindow.isVisible, mainWindow.isOnActiveSpace)
+    }
+
+    /// 恢复 show() 时保存的激活策略。仅当 shouldRestoreSavedPolicy 通过才 setActivationPolicy(saved)；
+    /// 不通过时保留 savedPolicy、保持 .accessory 不激活，并注册观察者等 Space 切回 / 本 App 再次激活时重试。
+    /// 普通桌面上主窗口就在当前 Space，关闭面板即正常恢复 regular（不会退化为常驻 accessory）。
+    private func restoreSavedPolicy() {
+        guard let p = savedPolicy else { return }
+        let ev = mainWindowSpaceEvidence()
+        if MenuBarHub.shouldRestoreSavedPolicy(saved: p, mainWindowExists: ev.exists,
+                                               mainWindowIsVisible: ev.visible,
+                                               mainWindowIsOnActiveSpace: ev.onActiveSpace) {
+            savedPolicy = nil
+            stopPendingPolicyObservers()
+            if NSApp.activationPolicy() != p { _ = NSApp.setActivationPolicy(p) }
+        } else {
+            startPendingPolicyObserversIfNeeded()
+        }
+    }
+
+    /// 挂起期间的重试：只在快捷面板不再显示时尝试恢复（避免面板还开着时 didBecomeActive 把策略提前恢复）。
+    private func retryPendingPolicyRestore() {
+        guard popover?.isShown != true else { return }
+        restoreSavedPolicy()
+    }
+
+    private func startPendingPolicyObserversIfNeeded() {
+        if pendingPolicyActivateObserver == nil {
+            pendingPolicyActivateObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.retryPendingPolicyRestore()
+            }
+        }
+        if pendingPolicySpaceObserver == nil {
+            pendingPolicySpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.retryPendingPolicyRestore() }
+            }
+        }
+    }
+
+    private func stopPendingPolicyObservers() {
+        if let o = pendingPolicyActivateObserver { NotificationCenter.default.removeObserver(o); pendingPolicyActivateObserver = nil }
+        if let o = pendingPolicySpaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); pendingPolicySpaceObserver = nil }
     }
 
     /// 截图/长截图/整屏/录屏会话期间禁止 transient 自动关闭：AppKit 在点击 popover 外部（如截图遮罩）时

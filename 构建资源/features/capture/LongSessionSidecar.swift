@@ -67,6 +67,13 @@ struct LongSessionTraceSummary: Codable, Sendable {
     // 手动高频连续抓帧诊断（追加在末尾并带默认值，保持既有构造/T26 兼容）
     var captureDrops: Int = 0            // 队满丢弃的帧数
     var effectiveFps: Double = 0         // 高频抓帧平均帧率（捕获帧数 / 定时器运行秒数）
+    // P1-10 / T-10 / T-06（2027-01-01，追加在末尾并带默认值，保持既有构造/T26 兼容）
+    var pendingFramesMax: Int = 0        // 待消费队列帧数高水位（内存/积压有界断言）
+    var pendingBytesMax: Int = 0         // 待消费队列字节数高水位
+    var captureDuplicatesSkipped: Int = 0 // 队尾同指纹的纯重复帧跳过数（不占队列、不计 drops）
+    var terminalRecaptureAttempted: Bool = false // 完成前是否重新抓了当前画面（T-10）
+    var terminalRecaptureResult: String = ""     // used | capture_failed | unlocated | gap | above_top | review | size_mismatch | not_attempted
+    var footerAppendRows: Int = 0        // 固定底栏末尾补齐追加的行数（含完整底栏，T-06）
 }
 
 struct LongSessionTrace: Codable, Sendable {

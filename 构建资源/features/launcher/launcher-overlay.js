@@ -53,6 +53,11 @@
   var lastSnapAt = 0;
   var programmaticTarget = null;
   var programmaticUntil = 0;
+  // 2027-01-01 翻页重构任务 3：settleTo 进行中、commitScrollLeft 尚未提交的目标（内部状态 + 诊断；不参与 onScroll 守卫）
+  var settleInFlightTarget = null;
+  var settleCallCount = 0;       // settleTo 调用计数（诊断；测试断言「新路径是否被调用」）
+  var legacyCallCount = 0;       // legacyStartTransformPaging 调用计数（诊断；hybrid=false 回退路径）
+  var lastSettle = null;         // 最近一次 settleTo 的提交记录（诊断：target/ok/visualNow/got/tx0/dur）
   var snapRestoreTimer = null;
   var pagingToken = 0;
   var pagingTimer = null;
@@ -72,6 +77,7 @@
   var gestureActive = false;       // 横向手势进行中（WebKit 原生跟手滚动），页码/圆点暂停随 scrollLeft 同步
   var gestureBasePage = 0;         // 手势开始时的基准页
   var gestureStartLeft = 0;        // 手势开始时的 scrollLeft（松手位移 = 当前 scrollLeft - 它）
+  var gestureStartTime = 0;        // 手势开始时刻（performance.now 单调时钟；53 号速度判据用）
   var lastPagingStateMsg = '';     // 最近一次上报原生的 pagingState 去重键
   var lastKeyEscapeAt = 0;
   var pending = new Map();
@@ -123,6 +129,17 @@
     if (api && typeof api.call === 'function') return true;
     if (IS_TAB) return false;
     return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.launcherBridge);
+  }
+
+  // 2027-01-01 翻页重构任务 0（仪表）：仅 JS 调试开关打开时，把翻页诊断经 launcherBridge 回传 native 落盘
+  // （native 侧只在 LIUGUANG_LAUNCHER_DEBUG_LOG=1 时写 /tmp/launcher_click_debug.log）。默认关闭、零字符串构造。
+  function pagingLog(text) {
+    if (!PAGING_DEBUG_LOG) return;
+    try {
+      var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.launcherBridge;
+      if (h) h.postMessage({ action: 'pagingLog', text: String(text) });
+    } catch (e) { /* ignore */ }
+    try { if (window.console && console.log) console.log('[lpPaging] ' + text); } catch (e2) { /* ignore */ }
   }
 
   function call(action, params) {
@@ -207,6 +224,121 @@
     refs.toast.classList.add('is-show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { if (refs.toast) refs.toast.classList.remove('is-show'); }, isError ? 4000 : 2600);
+  }
+
+  // ---------- L-09 方案 A：启动台底部一次性非阻塞引导条（独立节点 + 独立函数） ----------
+  // 条件：launchOSConflict && choice==nil。不拦截 Esc/点击/翻页、不主动 focus、不切 Space/不激活 App；
+  // 选择后写 choice 并隐藏；这里不改任何翻页阈值/计时/finish 逻辑。
+  var hotkeyGuideBusy = false;
+  var hotkeyGuideSeq = 0;
+
+  function hotkeyGuideEls() {
+    return {
+      box: document.getElementById('loHotkeyGuide'),
+      text: document.getElementById('loHkGuideText'),
+      use: document.getElementById('loHkGuideUse'),
+      keep: document.getElementById('loHkGuideKeep')
+    };
+  }
+
+  function positionHotkeyGuide() {
+    var els = hotkeyGuideEls();
+    if (!els.box) return;
+    var inset = 90;
+    try {
+      if (root) {
+        var v = parseFloat(getComputedStyle(root).getPropertyValue('--lo-inset-bottom'));
+        if (isFinite(v) && v > 0) inset = v;
+      }
+    } catch (e) { /* ignore */ }
+    els.box.style.bottom = (inset + 56) + 'px';
+  }
+
+  function updateHotkeyGuideTexts() {
+    var els = hotkeyGuideEls();
+    if (!els.box) return;
+    if (els.text) els.text.textContent = t('⌥Space 可能被 LaunchOS 占用；可改用 ⌥⇧Space，或保留 ⌥Space（不再主动提示）。',
+      '⌥Space may be taken by LaunchOS. Use ⌥⇧Space instead, or keep ⌥Space (we won\'t ask again).');
+    if (els.use) els.use.textContent = t('改用 ⌥⇧Space', 'Use ⌥⇧Space instead');
+    if (els.keep) els.keep.textContent = t('保留 ⌥Space', 'Keep ⌥Space');
+  }
+
+  function showHotkeyGuide() {
+    var els = hotkeyGuideEls();
+    if (!els.box) return;
+    positionHotkeyGuide();
+    updateHotkeyGuideTexts();
+    els.box.hidden = false;
+  }
+
+  function hideHotkeyGuide() {
+    var els = hotkeyGuideEls();
+    if (els.box) els.box.hidden = true;
+  }
+
+  // 只读 hotkeys.get：launchOSConflict（绑定 ⌥Space 且 LaunchOS 运行）且 choice 未设置才显示。
+  function refreshHotkeyGuide() {
+    if (IS_TAB) return;
+    var seq = ++hotkeyGuideSeq;
+    if (!bridgeAvailable()) { hideHotkeyGuide(); return; }
+    call('hotkeys.get', {}).then(function (r) {
+      if (seq !== hotkeyGuideSeq) return; // 只采用最近一次查询结果
+      var items = (r && Array.isArray(r.items)) ? r.items : [];
+      var launcher = null;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i] && items[i].id === 'launcher') { launcher = items[i]; break; }
+      }
+      var stillSpace = !!launcher && launcher.keyCode === 49 && launcher.modifiers === 2048;
+      var conflict = !!(r && r.ok && r.launchOSConflict === true && stillSpace);
+      var choice = (r && (r.launchOSChoice === 'kept' || r.launchOSChoice === 'switched')) ? r.launchOSChoice : '';
+      if (conflict && !choice) showHotkeyGuide();
+      else hideHotkeyGuide();
+    }).catch(function () { hideHotkeyGuide(); });
+  }
+
+  // 用户明确点「改用」才改键：走同一个 hotkeys.set；只有 ok==true 才写 choice=switched。
+  function useAlternativeHotkeyFromGuide() {
+    if (hotkeyGuideBusy) return;
+    hotkeyGuideBusy = true;
+    call('hotkeys.set', { id: 'launcher', keyCode: 49, modifiers: 2560 }).then(function (r) {
+      if (!(r && r.ok === true)) {
+        showToast((r && r.msg) || t('快捷键未生效', 'Could not set shortcut'), true);
+        return null;
+      }
+      return call('hotkeys.setLaunchOSChoice', { choice: 'switched' }).then(function (saved) {
+        if (!(saved && saved.ok === true)) {
+          showToast((saved && saved.msg) || t('快捷键已改，但选择未保存', 'Shortcut changed, but the choice was not saved'), true);
+          refreshHotkeyGuide(); // 键已改、choice 未写：按最新绑定重新判定（引导条不再适用时隐藏）
+          return;
+        }
+        hideHotkeyGuide();
+        showToast(t('已改用 ⌥⇧Space', 'Now using ⌥⇧Space'), false);
+      });
+    }).catch(function () {
+      showToast(t('快捷键未生效', 'Could not set shortcut'), true);
+    }).then(function () { hotkeyGuideBusy = false; });
+  }
+
+  // 点「保留」写 kept，不改任何绑定；之后不再主动提示。
+  function keepHotkeyConflictFromGuide() {
+    if (hotkeyGuideBusy) return;
+    hotkeyGuideBusy = true;
+    call('hotkeys.setLaunchOSChoice', { choice: 'kept' }).then(function (r) {
+      if (r && r.ok === true) {
+        hideHotkeyGuide();
+      } else {
+        showToast((r && r.msg) || t('选择未保存', 'Could not save your choice'), true);
+      }
+    }).catch(function () {
+      showToast(t('选择未保存', 'Could not save your choice'), true);
+    }).then(function () { hotkeyGuideBusy = false; });
+  }
+
+  function bindHotkeyGuide() {
+    if (IS_TAB) return;
+    var els = hotkeyGuideEls();
+    if (els.use) els.use.addEventListener('click', useAlternativeHotkeyFromGuide);
+    if (els.keep) els.keep.addEventListener('click', keepHotkeyConflictFromGuide);
   }
 
   function focusSearch() {
@@ -491,6 +623,9 @@
       refs.overlayBtn.title = t('全屏启动台', 'Open full-screen Launcher');
       refs.overlayBtn.setAttribute('aria-label', t('全屏启动台', 'Open full-screen Launcher'));
     }
+    // 列表加载后语言可能由 zh 切到 en：若底部冲突引导条正在显示，同步其文案（不改变显示条件）。
+    var guideEl = document.getElementById('loHotkeyGuide');
+    if (guideEl && !guideEl.hidden) updateHotkeyGuideTexts();
   }
 
   function renderEmpty(q) {
@@ -644,89 +779,115 @@
     return tx;
   }
 
-  // 2026-12-31（调研 19 号，方案 B）：程序化翻页（点圆点 / 方向键 / 搜索命中 / 垂直滚轮）
-  // 改为在 .lp-track 上做合成层 transform（手势 180ms / 程序化 240ms，cubic-bezier(.2,.78,.22,1)）。
-  // 2027-01-01 修复（48 号评审 4.1）：交还顺序改为「先清 transform 并强制重算滚动范围 → 再写 scrollLeft →
-  // 读回校验 |scrollLeft - target*w| <= 1 → 通过才 syncDots/syncPageFromScroll/清锁/report」；
-  // 失败（仍被 WebKit clamp/回写）则保留锁、下一帧重试，且不把 model.page 改回旧页。
-  function finishPaging(token, target) {
+  // 2027-01-01 翻页重构任务 3（v3 C2）：把旧 finishPaging 的「提交」拆成不发任何状态的事务函数：
+  //   先清 transform 并强制布局（解除它对滚动溢出范围的收缩 → 写目标值不被 clamp，LP-02）→ 写 vp.scrollLeft=target*w →
+  //   读回 |got-target*w|≤1 → 失败最多重试 2 次（每次 16ms 后重来）。期间不写 model.page、不 syncDots、不改
+  //   programmaticTarget、不 report、不 stopPagingRun。返回 {ok, got, attempts}；被新的 settle/Begin 打断时 aborted:true。
+  // 诊断 finishLast 保留（token/target/w/left/scrollWidth/before/afterWrite/txAtFinish/retry/attempt/aborted）。
+  function commitScrollLeft(target, cb, tokenArg) {
+    var vp = refs.viewport, track = refs.track;
+    if (!vp || !track) { if (cb) cb({ ok: false, got: 0, attempts: 0, aborted: true }); return; }
+    var w = vp.clientWidth || 0;
+    var left = target * w;
+    var token = (typeof tokenArg === 'number') ? tokenArg : pagingToken;
+    var attempt = 0;
+    var before = vp.scrollLeft;
+    var txAtStart = readTrackTx(track);
+    function tryWrite() {
+      if (token !== pagingToken) {
+        if (finishLast) finishLast.aborted = true;
+        if (cb) cb({ ok: false, got: vp.scrollLeft, attempts: attempt, aborted: true });
+        return;
+      }
+      // ① 先清 transform（解除对可滚范围的收缩）并强制重算几何：必须在写 scrollLeft 之前（47/48 号根因）
+      track.style.transition = 'none';
+      track.style.transform = '';
+      void vp.scrollWidth;
+      // ② 再交还 scrollLeft，并读回校验（LP-02：读回 ≤1px 才算到位）
+      vp.scrollLeft = left;
+      var got = vp.scrollLeft;
+      finishLast = { ts: Date.now(), token: token, target: target, w: w, left: left, scrollWidth: vp.scrollWidth, before: before, afterWrite: got, txAtFinish: txAtStart, retry: finishRetryCount, attempt: attempt };
+      if (PAGING_DEBUG_LOG) {
+        pagingLog('commit target=' + target + ' w=' + w + ' left=' + left + ' scrollWidth=' + vp.scrollWidth +
+          ' before=' + before + ' got=' + got + ' attempt=' + attempt + ' txBefore=' + txAtStart + ' retry=' + finishRetryCount);
+      }
+      if (Math.abs(got - left) > 1) {
+        finishRetryCount++;
+        finishLast.retry = finishRetryCount;
+        finishLast.attempt = attempt;
+        if (PAGING_DEBUG_LOG) pagingLog('settle fail readback target=' + target + ' want=' + left + ' got=' + got + ' retry=' + finishRetryCount + ' attempt=' + attempt);
+        // 51 号核实（必改）：重试必须有上限。最多重试 2 次；等待期间不提交、不发状态。
+        if (attempt < 2) {
+          attempt++;
+          finishAttempt = attempt;
+          finishLast.attempt = attempt;
+          pagingTimer = setTimeout(tryWrite, 16);
+          return;
+        }
+        finishLast.aborted = true;
+        finishLast.attempt = attempt;
+        if (PAGING_DEBUG_LOG) pagingLog('settle fail aborted target=' + target + ' got=' + got + ' want=' + left + ' attempts=' + attempt + ' retry=' + finishRetryCount);
+        if (cb) cb({ ok: false, got: got, attempts: attempt });
+        return;
+      }
+      if (cb) cb({ ok: true, got: got, attempts: attempt });
+    }
+    tryWrite();
+  }
+
+  // 2027-01-01 翻页重构任务 3（v3 C2/C4）：旧 finishPaging 改名 legacyFinishPaging，仅 __lpPagingHybrid(false) 回退与旧测试使用；
+  // 内部改用 commitScrollLeft（读回/重试/到位才 finish 的 LP-02 语义保留），成功/失败清理保持旧行为，不再自行写 scrollLeft。
+  function legacyFinishPaging(token, target) {
     if (token !== pagingToken) return;
     var vp = refs.viewport, track = refs.track;
     if (!vp || !track) return;
-    var w = vp.clientWidth || 0;
-    var left = target * w;
-    // ① 先清 transform（解除它对滚动溢出范围的收缩）并强制重算几何：
-    //    此步必须在写 scrollLeft 之前——transform 仍生效时写目标值会被 WebKit 按 transform 后的可滚上限 clamp（47/48 号根因）。
-    var txAtFinish = readTrackTx(track);
-    var before = vp.scrollLeft;
-    track.style.transition = 'none';
-    track.style.transform = '';
-    void vp.scrollWidth;              // 必须：让 WebKit 在「无 transform」的几何上重算 maxScrollLeft
-    // ② 再交还 scrollLeft，并读回校验
-    vp.scrollLeft = left;
-    var afterWrite = vp.scrollLeft;
-    if (Math.abs(afterWrite - left) > 1) {
-      vp.scrollLeft = left;           // 第二次仍失败 → 下一帧再试
-      afterWrite = vp.scrollLeft;
-    }
-    finishLast = { ts: Date.now(), token: token, target: target, w: w, left: left, scrollWidth: vp.scrollWidth, before: before, afterWrite: afterWrite, txAtFinish: txAtFinish, retry: finishRetryCount };
-    if (PAGING_DEBUG_LOG) {
-      try {
-        console.log('[lpPaging] finish target=' + target + ' w=' + w + ' left=' + left + ' scrollWidth=' + vp.scrollWidth +
-          ' before=' + before + ' afterWrite=' + afterWrite + ' tx=' + txAtFinish + ' retry=' + finishRetryCount);
-      } catch (e) { /* ignore */ }
-    }
-    if (Math.abs(afterWrite - left) > 1) {
-      finishRetryCount++;
-      if (finishLast) finishLast.retry = finishRetryCount;
-      if (PAGING_DEBUG_LOG) { try { console.warn('[lpPaging] finish readback failed target=' + target + ' want=' + left + ' got=' + afterWrite + ' retry=' + finishRetryCount + ' attempt=' + finishAttempt); } catch (e) { /* ignore */ } }
-      // 51 号核实（必改）：重试必须有上限。最多重试 2 次；锁保持（programmaticTarget 仍非 null），不做 sync/syncDots/清锁/report。
-      if (finishAttempt < 2) {
-        finishAttempt++;
-        if (finishLast) finishLast.attempt = finishAttempt;
-        pagingTimer = setTimeout(function () { finishPaging(token, target); }, 16);
+    commitScrollLeft(target, function (res) {
+      if (token !== pagingToken) return;   // 已被新的动画/收尾接管
+      if (!res || !res.ok) {
+        // 达到重试上限（2 次）仍失败：放弃 target，按当前 scrollLeft 对齐页码/圆点并释放锁（不无限重试、不锁死手势）
+        if (finishLast) { finishLast.aborted = true; finishLast.attempt = finishAttempt; }
+        if (PAGING_DEBUG_LOG) pagingLog('legacy finish aborted target=' + target + ' scrollLeft=' + vp.scrollLeft + ' w=' + (vp.clientWidth || 0) + ' attempt=' + finishAttempt);
+        track.style.transition = '';
+        track.style.transform = '';
+        track.style.willChange = '';
+        vp.classList.remove('is-paging');
+        programmaticTarget = null;
+        programmaticUntil = 0;
+        stopPagingRun();
+        forwardActive = false;
+        forwardSnapped = false;
+        if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+        vp.classList.remove('is-forwarding');
+        syncPageFromScroll();   // 按当前 scrollLeft 就近页对齐（model.page 以实际位置为准）
+        syncDots();
+        reportPagingState();
         return;
       }
-      // 达到重试上限（2 次）仍失败：放弃 target，用当前 scrollLeft 对齐页码/圆点并释放锁（不无限重试、不锁死手势）
-      if (finishLast) { finishLast.aborted = true; finishLast.attempt = finishAttempt; }
-      if (PAGING_DEBUG_LOG) { try { console.warn('[lpPaging] finish aborted after retries target=' + target + ' scrollLeft=' + vp.scrollLeft + ' w=' + w); } catch (e) { /* ignore */ } }
+      // ③ 校验通过，才结束动画状态（到位才 finish，旧语义）
       track.style.transition = '';
+      track.style.transform = '';
       track.style.willChange = '';
       vp.classList.remove('is-paging');
       programmaticTarget = null;
       programmaticUntil = 0;
       stopPagingRun();
+      // 2026-12-31 17:44 实测「往左滑一页就翻不动了」：吸附后若一直保持 forwardActive&&forwardSnapped，
+      // 后续惯性事件被无限忽略（惯性可能持续 1–2 秒，用户紧接着再滑也被吞）。动画一结束就复位手势状态。
       forwardActive = false;
       forwardSnapped = false;
       if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
       vp.classList.remove('is-forwarding');
-      syncPageFromScroll();   // 按当前 scrollLeft 就近页对齐（model.page 以实际位置为准）
+      syncPageFromScroll();
       syncDots();
       reportPagingState();
-      return;
-    }
-    // ③ 校验通过，才结束动画状态
-    track.style.transition = '';
-    track.style.willChange = '';
-    vp.classList.remove('is-paging');
-    programmaticTarget = null;
-    programmaticUntil = 0;
-    stopPagingRun();
-    // 2026-12-31 17:44 实测「往左滑一页就翻不动了」：吸附后若一直保持 forwardActive&&forwardSnapped，
-    // 后续惯性事件被无限忽略（惯性可能持续 1–2 秒，用户紧接着再滑也被吞）。动画一结束就复位手势状态。
-    forwardActive = false;
-    forwardSnapped = false;
-    if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
-    vp.classList.remove('is-forwarding');
-    syncPageFromScroll();
-    syncDots();
-    reportPagingState();
+      if (PAGING_DEBUG_LOG) pagingLog('legacy finish ok target=' + target + ' got=' + res.got + ' attempts=' + res.attempts);
+    }, token);
   }
 
   // 2027-01-01 修复（48 号评审 4.2）：到位才 finish —— transitionend + 每 16ms 读 tx 校验 + 硬上限 animMs+400。
-  // 不再用固定 setTimeout(animMs+40) 到点就清 transform；硬上限到点仍未到位时先补 tx 到 delta 再 finish。
-  // 时长参数不变（手势 180ms / 程序化默认 240ms）、cubic-bezier(.2,.78,.22,1) 与起步阶段均未动。
-  function startTransformPaging(target, durationMs) {
+  // 2027-01-01 翻页重构任务 3（C4）：改名为 legacyStartTransformPaging，只在 __lpPagingHybrid(false) 回退路径使用
+  // （hybrid=true 的手势/程序化全部走 settleTo 残差收尾）。时长/曲线/到位判定保持原样；finish 改调 legacyFinishPaging。
+  function legacyStartTransformPaging(target, durationMs) {
     var animMs = (typeof durationMs === 'number' && durationMs > 0) ? durationMs : 240;
     var vp = refs.viewport, track = refs.track;
     if (!vp || !track) return false;
@@ -735,6 +896,7 @@
     var left = target * w;
     var from = vp.scrollLeft;
     if (Math.abs(from - left) <= 1) return false;
+    legacyCallCount++;
     stopPagingRun();
     finishAttempt = 0;         // 新一次动画：重试计数归零
     pagingToken++;
@@ -759,7 +921,7 @@
       var tx = readTrackTx(track);
       if (Math.abs(tx - delta) > 0.5) return false;
       run.ended = true;
-      finishPaging(token, target);
+      legacyFinishPaging(token, target);
       return true;
     };
     var onEnd = function (e) {
@@ -789,7 +951,7 @@
         track.style.transform = 'translate3d(' + delta + 'px,0,0)';
         void track.offsetWidth;
         run.ended = true;
-        finishPaging(token, target);
+        legacyFinishPaging(token, target);
       };
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(apply);
@@ -829,6 +991,9 @@
   function syncPageFromScroll() {
     var vp = refs.viewport;
     if (!vp || vp.hidden) return;
+    // 2027-01-01 翻页重构任务 3（onScroll 守卫）：手势跟手 / 收尾（提交或残差动画，programmaticTarget 非空）期间
+    // 绝不写 model.page；显式收尾与失败对齐都在清锁之后再调用这里。只在两者都空闲时按 scrollLeft 同步。
+    if (gestureActive || programmaticTarget != null) return;
     var w = vp.clientWidth || 0;
     if (!w) return;
     var pages = model.pages || 1;
@@ -840,7 +1005,12 @@
     var vp = refs.viewport;
     if (!vp) { syncDots(); return; }
     var smooth = !!(opts && opts.smooth) && !prefersReducedMotion();
-    if (smooth && startTransformPaging(model.page)) return;
+    if (smooth) {
+      // 2027-01-01 翻页重构任务 3（C4）：hybrid=true 程序化（圆点/方向键/搜索/垂直滚轮）走 settleTo(240ms)；
+      // hybrid=false 完整回退旧 startTransformPaging/finishPaging（legacy 240ms transform 收尾 + scroll-snap）。
+      if (hybridPaging) { if (settleTo(model.page, 240)) return; }
+      else if (legacyStartTransformPaging(model.page)) { return; }
+    }
     clearProgrammatic();
     var left = model.page * (vp.clientWidth || 0);
     if (Math.abs(vp.scrollLeft - left) > 1) vp.scrollLeft = left;
@@ -881,7 +1051,11 @@
   }
   function reportPagingState() { if (hybridPaging) postPagingState(); }
 
-  // 纯函数：由「基准页 + 移动量 + 阈值」决定目标页（每次手势最多 ±1 页、边界夹住；取消则不提交）。
+  // 纯函数：由「基准页 + 移动量 + 阈值（+ 可选速度判据）」决定目标页（每次手势最多 ±1 页、边界夹住；取消则不提交）。
+  // 2027-01-01（53 号评审定稿）：位移 + 速度双判据——
+  //   翻页 = |moved| ≥ minMoved 且（|moved| ≥ threshold 或 |dx|/max(dt,16) ≥ velocityThreshold）；
+  //   未传新参数（dx/elapsedMs/minMoved/velocityThreshold）时保持旧语义（|moved| ≥ threshold）；
+  //   cancelled 不翻；方向用 moved 符号；速度分子用 native 累计 dx；dt ≤ 0 不启用速度。
   function decidePagingTarget(opts) {
     opts = opts || {};
     var pages = Math.max(1, opts.pages || 1);
@@ -889,19 +1063,160 @@
     if (opts.cancelled) return base;
     var moved = Number(opts.moved) || 0;
     var threshold = Number(opts.threshold) || 0;
-    if (moved === 0 || Math.abs(moved) < threshold) return base;
+    var dx = Number(opts.dx) || 0;
+    var dt = Number(opts.elapsedMs) || 0;
+    var minMoved = Number(opts.minMoved) || 0;
+    var vT = Number(opts.velocityThreshold) || 0;
+    var S = Math.abs(moved);
+    var useVelocity = (vT > 0) && (dt > 0) && (dx !== 0);
+    if (useVelocity) {
+      if (S < minMoved) return base;                     // 抖动/微移：即使很快也不翻
+      if (!(S >= threshold)) {
+        var v = Math.abs(dx) / Math.max(dt, 16);         // dt 下限 16ms 防除零/高估
+        if (v < vT) return base;                         // 慢拖且位移不够：回弹
+      }
+    } else {
+      if (moved === 0 || S < threshold) return base;     // 旧语义（无新参数 / dt≤0 / dx=0）
+    }
     var dir = moved > 0 ? 1 : -1;
     return Math.max(0, Math.min(pages - 1, base + dir));
   }
-  function gestureThreshold(w) { return Math.max(48, w * 0.10); }
+  // 静态位移阈值（2027-01-01 53 号：0.10w → 0.08w；1920→153.6、1440→115.2、400→48）
+  function gestureThreshold(w) { return Math.max(48, w * 0.08); }
+  // 速度路径的最小位移（防误触/抖动）：0.03w，下限 24px（1920→57.6、1440→43.2、400→24）
+  function gestureMinMoved(w) { return Math.max(24, w * 0.03); }
+  var GESTURE_VELOCITY_THRESHOLD = 0.6;   // px/ms（≈600px/s；53 号定稿初值，真机采样校准 0.5–0.7）
 
-  // 收尾到目标页：统一走既有 transform 程序化过渡（240ms cubic-bezier(.2,.78,.22,1)、280ms 兜底 finish）；
-  // 若当前正在动画（native 锁定期间排队的手势），先冻结视觉位置（cancelPagingToScroll）再从那里重新动画，视觉不跳。
-  function settleGestureTo(target) {
+  // 2027-01-01 翻页重构任务 3（v3 C1/C2）：统一收尾 settleTo(target, dur)。
+  // 1) 进入时记 txBefore=readTrackTx(track)、visualNow=vp.scrollLeft − txBefore（现行约定：视觉 = scrollLeft − tx）；
+  // 2) commitScrollLeft 完成「清 transform→强制布局→写 scrollLeft=target*w→读回≤1px→失败有界重试」；
+  // 3) ok 的同一 task 内提交 model.page=target、syncDots、programmaticTarget=target，并用 tx0=got−visualNow 写残差
+  //    （got − tx0 = visualNow，视觉不跳），强制 reflow 后 transition 到 0；transitionend（propertyName 含 transform）
+  //    或硬超时兜底（max(260, dur+80)ms）结束 → 清 transform/锁/is-paging/forward，syncPageFromScroll/syncDots/report(locked=false)；
+  // 4) 失败不启动残差动画、不把 model 更新成 target：按 got 就近对齐（syncPageFromScroll/syncDots）、清锁/定时器/forward、report；
+  // 5) prefersReducedMotion 或残差≈0：commit ok 后直接到位（不动画）。手势松手 180ms；程序化 240ms。
+  // 残差符号纯函数（C1 数值反例：w=1920、from=2120、target=2→got=3840 → tx0=+1720，首帧视觉 3840−1720=2120）。
+  function residualTx(got, visualNow) { return got - visualNow; }
+  function visualAt(scrollLeft, tx) { return scrollLeft - tx; }
+
+  function settleTo(target, dur) {
     var vp = refs.viewport, track = refs.track;
     if (!vp || !track) return false;
     var w = vp.clientWidth || 0;
     if (!w) return false;
+    var pages = model.pages || 1;
+    target = Math.max(0, Math.min(pages - 1, Number(target) || 0));
+    var animMs = (typeof dur === 'number' && dur > 0) ? dur : 240;
+    gestureActive = false;
+    settleCallCount++;
+    var txBefore = readTrackTx(track);
+    var visualNow = vp.scrollLeft - txBefore;
+    var reduced = prefersReducedMotion();
+    stopPagingRun();                 // 取消上一段收尾的调度（不清 transform：commit 自己清）
+    finishAttempt = 0;               // 新一次收尾：重试计数归零
+    pagingToken++;                   // 旧 transitionend/定时器回调全部失效
+    var token = pagingToken;
+    settleInFlightTarget = target;
+    commitScrollLeft(target, function (res) {
+      if (token !== pagingToken) return;   // 被新的 settle/Begin 打断，不再处理
+      settleInFlightTarget = null;
+      if (!res || !res.ok) {
+        // 失败：不启动残差动画、不把 model 更新成 target；按 got（当前 scrollLeft）就近对齐、清锁/定时器/forward、report
+        if (finishLast) { finishLast.aborted = true; finishLast.attempt = finishAttempt; }
+        track.style.transition = '';
+        track.style.transform = '';
+        track.style.willChange = '';
+        programmaticTarget = null;
+        programmaticUntil = 0;
+        stopPagingRun();
+        vp.classList.remove('is-paging');
+        vp.classList.remove('is-forwarding');
+        forwardActive = false;
+        forwardSnapped = false;
+        if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+        syncPageFromScroll();
+        syncDots();
+        reportPagingState();
+        lastSettle = { token: token, target: target, ok: false, visualNow: visualNow, got: (res && res.got), tx0: null, dur: animMs, reduced: reduced, attempts: (res && res.attempts) };
+        if (PAGING_DEBUG_LOG) pagingLog('settle fail target=' + target + ' dur=' + animMs + ' visualNow=' + visualNow + ' got=' + (res && res.got) + ' aborted=' + !!(res && res.aborted));
+        return;
+      }
+      var got = res.got;
+      var tx0 = residualTx(got, visualNow);   // C1：视觉 = scrollLeft − tx → 起点 tx0 使 got − tx0 = visualNow
+      model.page = target;
+      syncDots();
+      programmaticTarget = target;
+      programmaticUntil = Date.now() + 900;
+      lastSettle = { token: token, target: target, ok: true, visualNow: visualNow, got: got, tx0: tx0, dur: animMs, reduced: reduced, attempts: res.attempts };
+      if (finishLast) { finishLast.visualNow = visualNow; finishLast.tx0 = tx0; finishLast.animMs = animMs; }
+      if (PAGING_DEBUG_LOG) pagingLog('settle ok target=' + target + ' dur=' + animMs + ' visualNow=' + visualNow + ' got=' + got + ' tx0=' + tx0 + ' reduced=' + reduced);
+      if (reduced || Math.abs(tx0) < 0.5) {
+        // 不做残差动画：直接到位（scrollLeft 已由 commit 提交；残差为 0 时 0→0 过渡不会触发 transitionend，直接结束免锁等待）
+        track.style.transition = '';
+        track.style.transform = '';
+        track.style.willChange = '';
+        programmaticTarget = null;
+        programmaticUntil = 0;
+        stopPagingRun();
+        vp.classList.remove('is-paging');
+        vp.classList.remove('is-forwarding');
+        forwardActive = false;
+        forwardSnapped = false;
+        if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+        syncPageFromScroll();
+        syncDots();
+        reportPagingState();
+        if (PAGING_DEBUG_LOG) pagingLog('settle direct target=' + target + ' scrollLeft=' + vp.scrollLeft + ' tx0=' + tx0 + ' reduced=' + reduced);
+        return;
+      }
+      vp.classList.add('is-paging');
+      reportPagingState();           // 同 task 上报 locked=true（programmaticTarget 已提交）
+      track.style.willChange = 'transform';
+      track.style.transition = 'none';
+      track.style.transform = 'translate3d(' + tx0 + 'px,0,0)';
+      void track.offsetWidth;        // 强制 reflow：残差起点落地后再起过渡
+      track.style.transition = 'transform ' + animMs + 'ms cubic-bezier(.2,.78,.22,1)';
+      track.style.transform = 'translate3d(0px,0,0)';
+      var run = { token: token, target: target, delta: 0, tx0: tx0, animMs: animMs, ended: false, onEnd: null, hard: null };
+      pagingRun = run;
+      var finish = function () {
+        if (run.ended || token !== pagingToken || pagingRun !== run) return;
+        run.ended = true;
+        track.style.transition = '';
+        track.style.transform = '';
+        track.style.willChange = '';
+        vp.classList.remove('is-paging');
+        vp.classList.remove('is-forwarding');
+        programmaticTarget = null;
+        programmaticUntil = 0;
+        stopPagingRun();
+        forwardActive = false;
+        forwardSnapped = false;
+        if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
+        syncPageFromScroll();
+        syncDots();
+        reportPagingState();
+        if (PAGING_DEBUG_LOG) pagingLog('settle done target=' + target + ' scrollLeft=' + vp.scrollLeft + ' tx=' + readTrackTx(track));
+      };
+      var onEnd = function (e) {
+        if (e && e.target && e.target !== track) return;
+        if (e && e.propertyName && String(e.propertyName).indexOf('transform') < 0) return;
+        finish();
+      };
+      run.onEnd = onEnd;
+      try { track.addEventListener('transitionend', onEnd); } catch (e) { /* ignore */ }
+      // 硬超时兜底：手势 180ms → 260ms；程序化 240ms → 320ms（dur+80，且不低于 260ms）
+      run.hard = setTimeout(finish, Math.max(260, animMs + 80));
+      pagingTimer = run.hard;
+    }, token);
+    return true;
+  }
+
+  // 2027-01-01 翻页重构任务 3（C4）：旧手势收尾（legacy），仅 hybrid=false 回退路径使用。
+  // 若当前正在动画（排队手势），先冻结视觉位置（cancelPagingToScroll）再从那里重新动画，视觉不跳。
+  function legacySettleGestureTo(target) {
+    var vp = refs.viewport, track = refs.track;
+    var w = vp.clientWidth || 0;
     var pages = model.pages || 1;
     target = Math.max(0, Math.min(pages - 1, Number(target) || 0));
     gestureActive = false;
@@ -909,26 +1224,64 @@
     var left = target * w;
     if (!prefersReducedMotion() && Math.abs(vp.scrollLeft - left) > 1) {
       model.page = target;
-      if (startTransformPaging(target, 180)) return true;   // 手势松手：180ms 立即收尾（Launchpad 式），不等惯性
+      if (legacyStartTransformPaging(target, 180)) { pagingLog('legacy settle ok target=' + target + ' started=180ms'); return true; }
     }
     clearProgrammatic();
     if (Math.abs(vp.scrollLeft - left) > 1) vp.scrollLeft = left;
     model.page = target;
     syncDots();
     reportPagingState();
+    if (PAGING_DEBUG_LOG) pagingLog('legacy settle ok target=' + target + ' started=direct scrollLeft=' + vp.scrollLeft);
     return true;
   }
 
-  // 隐藏/失焦/异常：立即把当前动画目标交还为 scrollLeft（防止下次显示停半页）。
+  // 收尾到目标页的统一入口：hybrid=true 走新 settleTo(180ms) 残差收尾；hybrid=false 走旧 legacy 路径。
+  function settleGestureTo(target) {
+    var vp = refs.viewport, track = refs.track;
+    if (!vp || !track) { pagingLog('settle fail target=' + target + ' reason=no-viewport'); return false; }
+    var w = vp.clientWidth || 0;
+    if (!w) { pagingLog('settle fail target=' + target + ' reason=zero-width'); return false; }
+    var pages = model.pages || 1;
+    target = Math.max(0, Math.min(pages - 1, Number(target) || 0));
+    gestureActive = false;
+    if (!hybridPaging) return legacySettleGestureTo(target);
+    return settleTo(target, 180);   // 手势松手：180ms 立即收尾（Launchpad 式），不等惯性
+  }
+
+  // 隐藏/失焦/异常（以及 __lpPagingHybrid(false) 回退时）：立即把当前收尾目标交还为 scrollLeft（防止下次显示停半页）。
+  // 2027-01-01 翻页重构任务 3：覆盖「残差动画中」与「commit 重试等待中」（settleInFlightTarget）两种情形。
   function finishPagingNow() {
     gestureActive = false;
-    if (programmaticTarget != null) {
-      var t = programmaticTarget;
-      clearProgrammatic();
-      var vp = refs.viewport;
-      if (vp) vp.scrollLeft = t * (vp.clientWidth || 0);
+    var vp = refs.viewport, track = refs.track;
+    var t = programmaticTarget != null ? programmaticTarget : settleInFlightTarget;
+    if (t != null) {
+      if (track) {
+        track.style.transition = 'none';
+        track.style.transform = '';
+        track.style.willChange = '';
+      }
+      if (vp) {
+        vp.scrollLeft = t * (vp.clientWidth || 0);
+        vp.classList.remove('is-paging');
+        vp.classList.remove('is-forwarding');
+      }
+      programmaticTarget = null;
+      programmaticUntil = 0;
+      settleInFlightTarget = null;
+      pagingToken++;
+      stopPagingRun();
+      forwardActive = false;
+      forwardSnapped = false;
+      if (forwardIdle) { clearTimeout(forwardIdle); forwardIdle = null; }
       model.page = t;
       syncDots();
+    } else if (pagingRun || pagingTimer) {
+      // 没有目标但仍有调度残留：清干净，避免锁/定时器悬空
+      if (track) { track.style.transition = ''; track.style.transform = ''; track.style.willChange = ''; }
+      if (vp) { vp.classList.remove('is-paging'); }
+      stopPagingRun();
+      programmaticTarget = null;
+      programmaticUntil = 0;
     }
     reportPagingState();
   }
@@ -2515,10 +2868,9 @@
   function applyScrollSync() {
     var vp = refs.viewport;
     if (!vp || vp.hidden) return;
-    // 方案 C：横向手势原生跟手滚动期间，页码/圆点保持手势前状态（松手结算由 __lpGestureEnd 同步）
-    if (gestureActive) return;
-    // transform 翻页进行中（pagingTimer 存在）：不按 scrollLeft 同步页码，结束后由 finishPaging 收尾
-    if (programmaticTarget != null && pagingTimer) return;
+    // 2027-01-01 翻页重构任务 3（onScroll 守卫）：手势跟手（gestureActive）或收尾（programmaticTarget 非空，含残差动画）
+    // 期间不写 model.page（只保留诊断读取），避免 scrollLeft 赋值/跟手把页码改回旧页；两者都空闲才按 scrollLeft 同步。
+    if (gestureActive || programmaticTarget != null) return;
     syncPageFromScroll();
   }
 
@@ -2565,7 +2917,7 @@
     var pages = model.pages || 1;
     var p = Math.max(0, Math.min(pages - 1, Math.round(vp.scrollLeft / Math.max(1, w))));
     model.page = p;
-    if (!startTransformPaging(p)) syncPageFromScroll();
+    if (!legacyStartTransformPaging(p)) syncPageFromScroll();
     syncDots();
   }
 
@@ -2603,7 +2955,7 @@
       lastSnapAt = Date.now();
       if (target !== model.page) {
         model.page = target;
-        startTransformPaging(target);
+        legacyStartTransformPaging(target);
         syncDots();
       }
     }
@@ -2757,6 +3109,7 @@
       fetchList({ full: true, silent: model.loaded });
     }
     if (hybridPaging) { lastPagingStateMsg = ''; reportPagingState(); }
+    refreshHotkeyGuide();
   };
 
   // 关闭：原生在开始窗口淡出（~0.11s）前调用，让内容同步淡出
@@ -2781,6 +3134,7 @@
     visible = true;
     bootRoot(el, null);
     bindGlobalEvents();
+    bindHotkeyGuide();
     if (!bridgeAvailable()) {
       model.loading = false;
       model.error = t('原生桥不可用：请从流光拾账中打开启动台浮层。', 'Native bridge unavailable: open the Launcher from 流光拾账.');
@@ -2894,53 +3248,117 @@
     if (refs.viewport) refs.viewport.classList.toggle('lp-hybrid-paging', next);
     var changed = next !== hybridPaging;
     hybridPaging = next;
-    if (!hybridPaging) gestureActive = false;
+    if (!hybridPaging) {
+      gestureActive = false;
+      // 2027-01-01 翻页重构任务 3（C4 完整回退）：切回旧路径时把进行中的新收尾（残差动画/commit 重试）立即落位并清锁，
+      // 避免动画悬空/锁残留；之后手势走原生 scroll-snap、程序化走 legacyStartTransformPaging/legacyFinishPaging。
+      if (programmaticTarget != null || settleInFlightTarget != null || pagingRun || pagingTimer) finishPagingNow();
+    }
     if (changed) { lastPagingStateMsg = ''; }
     if (hybridPaging) reportPagingState();
     else postPagingState();   // 关闭时也要让原生知道 enabled=false
     return hybridPaging;
   };
 
-  // 原生 monitor 在首个横向 changed 时调用一次：记录手势基准页与起始 scrollLeft（跟手由 WebKit 原生滚动完成）
+  // 原生 monitor 在首次判横时调用一次：记录手势基准页与起始 scrollLeft（跟手由 WebKit 原生滚动完成）。
+  // 2027-01-01 翻页重构任务 2（C6）：若 programme 收尾/残差动画进行中（programmaticTarget!=null），新手势可打断：
+  //   先读当前 computed tx（getComputedStyle）→ transition='none' → 把 tx 写回 inline（冻结当前帧，不跳变）→
+  //   base=programmaticTarget、model.page=base、gestureStartLeft=vp.scrollLeft（已是 target*w）→ 清 programmaticTarget/定时器/token →
+  //   gestureActive=true。冻结的残差在整段手势期间保持不变（visual = scrollLeft − tx）。
   window.__lpGestureBegin = function () {
     if (!hybridPaging || !pagingEnabledNow()) return false;
-    if (programmaticTarget != null) return false; // 动画中：native 锁定会吞掉本次手势，结束后经 __lpGestureEnd 排队处理
     if (gestureActive) return true;
-    var vp = refs.viewport;
+    var vp = refs.viewport, track = refs.track;
+    var nowMs = (window.performance && performance.now) ? performance.now() : Date.now();
+    if (programmaticTarget != null) {
+      var txNow = track ? readTrackTx(track) : 0;
+      var frozenBase = programmaticTarget;
+      if (track) {
+        track.style.transition = 'none';
+        track.style.transform = 'translate3d(' + txNow + 'px,0,0)';   // 与现行 translate3d 约定等价，冻结在当前残差
+      }
+      model.page = frozenBase;
+      gestureBasePage = frozenBase;
+      gestureStartLeft = vp ? vp.scrollLeft : 0;
+      gestureStartTime = nowMs;
+      programmaticTarget = null;
+      programmaticUntil = 0;
+      settleInFlightTarget = null;
+      stopPagingRun();          // 停旧动画的轮询/监听/兜底（不清 transform：残差冻结在 inline 值）
+      pagingToken++;            // 旧 transitionend/timer 回调全部失效
+      gestureActive = true;
+      if (PAGING_DEBUG_LOG) pagingLog('gestureBegin interrupt enabled=' + pagingEnabledNow() + ' base=' + gestureBasePage + ' txNow=' + txNow + ' scrollLeft=' + gestureStartLeft + ' dx=0 moved=0 elapsed=0 v=0 target=none');
+      return true;
+    }
     gestureActive = true;
     gestureBasePage = model.page;
     gestureStartLeft = vp ? vp.scrollLeft : 0;
+    gestureStartTime = nowMs;
+    if (PAGING_DEBUG_LOG) pagingLog('gestureBegin enabled=' + pagingEnabledNow() + ' base=' + gestureBasePage + ' scrollLeft=' + gestureStartLeft + ' programmaticTarget=' + programmaticTarget + ' dx=0 moved=0 elapsed=0 v=0 target=none');
     return true;
   };
 
   // 原生 monitor 在手势 ended/cancelled 时调用一次：settle 到目标页（±1 页、按位移阈值；取消回弹基准页）
-  window.__lpGestureEnd = function (dir, dx, cancelled) {
+  // 2027-01-01 P0（翻页速度口径一致）：第 4 个可选参数 elapsedMs 由 native 从手势 .began 起算（不再只从首个横向
+  // changed 的 JS Begin 起算，避免 dt 偏小速度高估）；缺省（旧调用/未传）回退自身 gestureStartTime（向后兼容，3 参数语义不变）。
+  window.__lpGestureEnd = function (dir, dx, cancelled, elapsedMs) {
     if (!hybridPaging || !pagingEnabledNow()) { gestureActive = false; return false; }
     var vp = refs.viewport;
     if (!vp) return false;
     var w = vp.clientWidth || 0;
     if (!w) return false;
+    // 2027-01-01（53 号）：耗时缺省时用 Begin/End 的单调时钟差；无 Begin → 0 → 不启用速度判据
+    var nowMs = (window.performance && performance.now) ? performance.now() : Date.now();
+    var fallbackElapsed = gestureStartTime ? Math.max(0, nowMs - gestureStartTime) : 0;
+    gestureStartTime = 0;
+    var hasNativeElapsed = (typeof elapsedMs === 'number' && isFinite(elapsedMs));
+    var elapsed = hasNativeElapsed ? Math.max(0, elapsedMs) : fallbackElapsed;
     var base;
     var moved;
+    var velocityDx = 0;
+    var velocityElapsed = 0;
     if (programmaticTarget != null) {
       base = programmaticTarget;            // 动画中排队的手势：以 pendingTarget 为基准
       moved = Number(dx) || 0;              // 原生累计 scrollingDeltaX（动画中 WebKit 未滚动）
+      // 2027-01-01 P0：排队路径也用 native 传来的 elapsedMs（从 .began 起算）做速度判据；
+      // 缺省 elapsedMs（旧 3 参数调用）→ elapsed=0 → 不启用速度 → 只走静态阈值 0.08w（向后兼容，53 号 §五）
+      velocityDx = Number(dx) || 0;
+      velocityElapsed = elapsed;
     } else if (gestureActive) {
       base = gestureBasePage;
-      moved = vp.scrollLeft - gestureStartLeft;   // 以真实跟手位移为准
-      if (Math.abs(moved) < 1 && dx) moved = Number(dx) || 0;
+      // 2027-01-01 翻页重构任务 1（moved 与方向同源）：
+      // 方向用 native 累计 dx 的符号（|dx|<1 时用 scrollLeftΔ，兼容旧 3 参语义）；幅度同号（或 |Δ|<1）取
+      // max(|dx|,|Δ|)，异号且 |Δ|≥1 幅度=0（回弹 base，不翻错页）。阈值/速度公式数值不变。
+      var deltaLeft = vp.scrollLeft - gestureStartLeft;
+      var nativeDx = Number(dx) || 0;
+      if (Math.abs(nativeDx) < 1) {
+        moved = deltaLeft;
+      } else {
+        var dirSign = nativeDx > 0 ? 1 : -1;
+        var ad = Math.abs(deltaLeft);
+        var sameSign = (deltaLeft === 0) || ((deltaLeft > 0) === (dirSign > 0));
+        var mag = (sameSign || ad < 1) ? Math.max(Math.abs(nativeDx), ad) : 0;
+        moved = dirSign * mag;
+      }
+      velocityDx = Number(dx) || 0;
+      velocityElapsed = elapsed;
     } else {
       base = model.page;
       moved = Number(dx) || 0;
+      velocityDx = Number(dx) || 0;
+      velocityElapsed = elapsed;
     }
     gestureActive = false;
-    var target = decidePagingTarget({ base: base, moved: moved, threshold: gestureThreshold(w), pages: model.pages || 1, cancelled: !!cancelled });
+    var target = decidePagingTarget({
+      base: base, moved: moved, threshold: gestureThreshold(w), minMoved: gestureMinMoved(w),
+      dx: velocityDx, elapsedMs: velocityElapsed, velocityThreshold: GESTURE_VELOCITY_THRESHOLD,
+      pages: model.pages || 1, cancelled: !!cancelled
+    });
     gestureEndCount++;
     if (PAGING_DEBUG_LOG) {
-      try {
-        console.log('[lpPaging] gestureEnd at=' + Date.now() + ' base=' + base + ' moved=' + moved + ' target=' + target +
-          ' dx=' + dx + ' cancelled=' + !!cancelled + ' cancelPagingCount=' + cancelPagingCount);
-      } catch (e) { /* ignore */ }
+      pagingLog('gestureEnd enabled=' + pagingEnabledNow() + ' base=' + base + ' moved=' + moved + ' target=' + target +
+        ' dx=' + dx + ' elapsed=' + elapsed + ' v=' + (elapsed > 0 ? (Math.abs(velocityDx) / Math.max(elapsed, 16)).toFixed(3) : '0') +
+        ' cancelled=' + !!cancelled + ' cancelPagingCount=' + cancelPagingCount);
     }
     settleGestureTo(target);
     return true;
@@ -2951,7 +3369,7 @@
     if (!hybridPaging || !pagingEnabledNow()) return false;
     var base = programmaticTarget != null ? programmaticTarget : model.page;
     var d = (Number(dir) || 0) > 0 ? 1 : -1;
-    settleGestureTo(base + d);
+    settleTo(base + d, 240);   // 程序化（鼠标横向滚轮步进）：240ms 残差收尾（C4：hybrid=true 走新路径）
     return true;
   };
 
@@ -2965,7 +3383,21 @@
   // 只读纯函数（无 DOM、无副作用），供测试表驱动
   window.__lpPagingCore = {
     decideTarget: decidePagingTarget,
-    gestureThreshold: gestureThreshold
+    gestureThreshold: gestureThreshold,
+    gestureMinMoved: gestureMinMoved,
+    VELOCITY_THRESHOLD: GESTURE_VELOCITY_THRESHOLD,
+    // 2027-01-01 翻页重构任务 3（C1 纯函数）：残差符号 tx0=got−visualNow；视觉=scrollLeft−tx
+    residualTx: residualTx,
+    visualAt: visualAt
+  };
+
+  // 2027-01-01 翻页重构任务 3：新收尾函数的测试钩子（供 launcher-paging 定向驱动/读取；不改变产品默认路径）。
+  window.__lpPagingTest = {
+    commitScrollLeft: commitScrollLeft,
+    settleTo: settleTo,
+    applyScrollSync: applyScrollSync,
+    residualTx: residualTx,
+    visualAt: visualAt
   };
 
   // 只读调试面：getter，零写入、零定时器、不注册事件（只在被读取时读取内存态；clientWidth 一次布局读在读取时发生）
@@ -2997,13 +3429,18 @@
           gestureActive: gestureActive,
           gestureBasePage: gestureBasePage,
           gestureStartLeft: gestureStartLeft,
+          gestureStartTime: gestureStartTime,
           finishRetry: finishRetryCount,
           cancelPagingCount: cancelPagingCount,
           gestureEndCount: gestureEndCount,
           finishAttempt: finishAttempt,
           debugLog: PAGING_DEBUG_LOG,
           lastFinish: finishLast,
-          pagingRun: pagingRun ? { token: pagingRun.token, target: pagingRun.target, delta: pagingRun.delta, animMs: pagingRun.animMs, ended: pagingRun.ended } : null
+          settleCallCount: settleCallCount,
+          legacyCallCount: legacyCallCount,
+          settleInFlightTarget: settleInFlightTarget,
+          lastSettle: lastSettle,
+          pagingRun: pagingRun ? { token: pagingRun.token, target: pagingRun.target, delta: pagingRun.delta, tx0: pagingRun.tx0, animMs: pagingRun.animMs, ended: pagingRun.ended } : null
         };
       }
     });

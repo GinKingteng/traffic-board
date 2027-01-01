@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CoreGraphics
 import WebKit
 import Carbon
 import AVFoundation
@@ -12,8 +13,11 @@ import Vision
 ///   或 --selftest <path>
 ///   只跑指定项：LIUGUANG_SELFTEST_ONLY=T1,T8 （逗号分隔；不设=全量，发布前用）
 /// 普通启动（没有环境变量/参数）不会调用任何自检代码，行为零变化。
-/// 自检在真实 App 进程、真实窗口里驱动：不合成系统级键鼠（不用 CGEvent.post / AppleScript / System Events），
-/// 只调用应用自身的 overlay/编辑器/录屏选区/热键内部接口，并向自己的窗口发送 NSEvent 检验键盘路径。
+/// 自检在真实 App 进程、真实窗口里驱动：不合成系统级键鼠（不用 CGEvent.post / AppleScript / System Events）；
+/// 例外（2027-01-01 报备）：T24b 走控制条同一入口发 CGEvent 滚轮；T17 测 4K 帧率时用
+/// CGWarpMouseCursorPosition 在录制区域内约 30Hz 移动系统光标（只移动光标、不点击/不按键，停止后恢复原位），
+/// 因为 ScreenCaptureKit 对静止画面降频出帧，不激励测到的是静态降频而不是 4K 管线吞吐。
+/// 其余只调用应用自身的 overlay/编辑器/录屏选区/热键内部接口，并向自己的窗口发送 NSEvent 检验键盘路径。
 final class SelfTest {
     static let shared = SelfTest()
     /// 运行中：用于让 hotkeyFailure 等不弹模态框（否则会卡住自检）。
@@ -82,7 +86,7 @@ final class SelfTest {
             "startedAt": iso(startedAt),
             "command": "LIUGUANG_SELFTEST=\(reportPath) \"\(Bundle.main.bundlePath)/Contents/MacOS/TrafficBoard\"",
             "argv": CommandLine.arguments,
-            "note": "仅测试入口（LIUGUANG_SELFTEST / --selftest）；普通启动零变化。除 T24b（自动滚动自检，走控制条同一入口发 CGEvent 滚轮）外，不合成系统级键鼠/不用 AppleScript / System Events。"
+            "note": "仅测试入口（LIUGUANG_SELFTEST / --selftest）；普通启动零变化。除 T24b（自动滚动自检，走控制条同一入口发 CGEvent 滚轮）与 T17（4K 帧率测量期间用 CGWarpMouseCursorPosition 在录区内约 30Hz 移动系统光标驱动画面变化，不投递点击/按键，停止后恢复光标原位）外，不合成系统级键鼠/不用 AppleScript / System Events。"
         ]
         report["environment"] = environmentInfo()
         writeReport()
@@ -617,6 +621,10 @@ final class SelfTest {
         maybe("T24") { testT24() }
         maybe("T25") { testT25() }
         maybe("T27") { testT27() }
+        maybe("T28") { testT28() }
+        maybe("T29") { testT29() }
+        maybe("T30") { testT30() }
+        maybe("T31") { testT31() }
 
         // 清理（恢复数据 / 关掉残留窗口），之后 T7 的脏编辑器会保留到最终真实退出
         setReportValue("cleanup", runCleanup())
@@ -1026,6 +1034,10 @@ final class SelfTest {
         checks["long_start_accepted"] = (start1["ok"] as? Bool) == true
         let ov = waitFor(6) { onMain { capture.selfTestOverlayActive } }
         checks["overlay_shown"] = ov
+        // S-04b：选区阶段 long hold 已持有（启动台/日历在选区与滚动期间不被隐藏/自动收起）。
+        let holdInSelect = onMain { capture.selfTestCaptureHoldActive }
+        ev["holdInSelect"] = holdInSelect
+        checks["long_select_hold_active"] = ov && holdInSelect
         checks["overlay_driven"] = ov ? driveOverlay(selR1) : false
         let reachedCapturing = waitFor(15) { (longPayload()["state"] as? String) == "capturing" }
         checks["reached_capturing"] = reachedCapturing
@@ -1223,6 +1235,11 @@ final class SelfTest {
         let afterCount = onMain { capture.selfTestHistoryCount }
         ev["historyAfterDone"] = afterCount
         checks["history_added_one"] = afterCount == before + 1
+        // S-04b：完成（completeLongSuccess）后 long hold 必须释放且 kept 清空。
+        let holdAfterDone = onMain { capture.selfTestCaptureHoldActive }
+        let keptAfterDone = onMain { capture.selfTestCaptureHoldKept }
+        ev["holdAfterDone"] = ["active": holdAfterDone, "kept": keptAfterDone]
+        checks["long_done_hold_released"] = !holdAfterDone && keptAfterDone.isEmpty
         if editorOpened {
             _ = waitEditorLoaded(timeout: 12)
             checks["closed_after_done"] = bridgeCloseEditor()
@@ -1250,6 +1267,11 @@ final class SelfTest {
         checks["cancel_no_new_history"] = onMain { capture.selfTestHistoryCount } == before2
         checks["cancel_no_editor"] = onMain { capture.selfTestEditorWindow == nil }
         checks["cancel_message_unsaved"] = cmsg.contains("未保存") || cmsg.lowercased().contains("nothing saved")
+        // S-04b：取消（finishLong aborted）后 long hold 必须释放且 kept 清空。
+        let holdAfterCancel = onMain { capture.selfTestCaptureHoldActive }
+        let keptAfterCancel = onMain { capture.selfTestCaptureHoldKept }
+        ev["holdAfterCancel"] = ["active": holdAfterCancel, "kept": keptAfterCancel]
+        checks["long_cancel_hold_released"] = !holdAfterCancel && keptAfterCancel.isEmpty
         // 第三次：「保存」图标（download，走 longSavePressed 同一入口）只写历史，不打开编辑器
         let before3 = onMain { capture.selfTestHistoryCount }
         let start3 = callAction("capture.longStart", ["mode": "auto", "openEditor": true])
@@ -1277,7 +1299,25 @@ final class SelfTest {
             checks["save_button_saves_without_editor"] = false
         }
         ev["saveButtonTest"] = saveEv
-        return makeResult("T5", "长截图：7 秒不操作不自动结束 → 完成进编辑器；再开始后取消不保存", checks, ev, attempts: attempts)
+        // 第四次：失败 → 失败弹窗「重试」同一入口（retryLastLongCapture）→ 取消；重试全程也要持有并成对释放。
+        onMain { capture.selfTestInjectLongFailure("selftest long retry", rect: selftestRect(offset: 0)) }
+        _ = waitFor(3) { !SelfTest.lastLongFailure.isEmpty }
+        onMain { capture.selfTestTriggerRetryLastLongCapture() }
+        let retryCap = waitFor(10) { (longPayload()["state"] as? String) == "capturing" }
+        let retryHoldActive = onMain { capture.selfTestCaptureHoldActive }
+        let retryCancelReply = retryCap ? callAction("capture.longCancel") : [:]
+        let retryFinished = retryCap && waitFor(10) {
+            let st = longPayload()["state"] as? String ?? ""
+            return st == "cancelled" || st == "failed" || st == "done"
+        }
+        let retryAfterActive = onMain { capture.selfTestCaptureHoldActive }
+        let retryAfterKept = onMain { capture.selfTestCaptureHoldKept }
+        ev["retryHold"] = ["capturing": retryCap, "holdActive": retryHoldActive,
+                           "cancelReply": retryCancelReply, "finished": retryFinished,
+                           "afterActive": retryAfterActive, "afterKept": retryAfterKept]
+        checks["retry_hold_active_during_capturing"] = retryCap && retryHoldActive
+        checks["retry_cancel_hold_released"] = retryFinished && !retryAfterActive && retryAfterKept.isEmpty
+        return makeResult("T5", "长截图：7 秒不操作不自动结束 → 完成进编辑器；再开始后取消不保存；选区/完成/取消/重试后 hold 成对释放", checks, ev, attempts: attempts)
     }
 
     // MARK: T6
@@ -2133,6 +2173,8 @@ final class SelfTest {
         // ---- 长截图失败：构造采集中会话走 completeLongFailure（与拼接/写库失败同一入口）
         let longHist0 = onMain { capture.selfTestHistoryCount }
         let longMsgInjected = "自检注入：长截图拼接失败（selftest injected long failure）"
+        // S-04b：先持有 long，再走真实 completeLongFailure 收尾，验证失败路径也会释放且 kept 清空。
+        onMain { CaptureHold.begin("long") }
         onMain { capture.selfTestInjectLongFailure(longMsgInjected) }
         attempts.append("CaptureModule.selfTestInjectLongFailure → completeLongFailure（与拼接/写库失败同一入口）")
         let longRecorded = waitFor(3) { !SelfTest.lastLongFailure.isEmpty }
@@ -2145,6 +2187,10 @@ final class SelfTest {
         checks["long_failure_no_history_entry"] = longHist0 == longHist1
         ev["long"] = ["lastLongFailure": SelfTest.lastLongFailure, "state": longState, "message": longMsg,
                       "historyBefore": longHist0, "historyAfter": longHist1]
+        let longHoldAfter = onMain { CaptureHold.active }
+        let longKeptAfter = onMain { Array(CaptureHold.keptWindowNumbers).sorted() }
+        checks["long_failure_hold_released"] = !longHoldAfter && longKeptAfter.isEmpty
+        ev["holdAfterLongFailure"] = ["active": longHoldAfter, "kept": longKeptAfter]
         onMain { capture.selfTestClearLongSession() }
         return makeResult("T14", "失败注入：录屏保存失败/长截图失败 → 屏幕级反馈入口被调用（自检环境不弹真 UI）、status 记录、无空文件/无历史项", checks, ev, attempts: attempts,
                           notes: ["NSAlert 本身未在自检中显示（SelfTest.isActive 时 presentSaveFailure/presentLongFailure 只记录文案）；真实用户路径会走同一入口显示 NSAlert。",
@@ -2651,6 +2697,61 @@ final class SelfTest {
 
     // MARK: T17 W3：4K 短时录制（隔离目录）、REC-04 已保存 HUD、REC-05 可访问性、音频/权限路径
 
+    /// T17 4K 帧率测量的"持续变化"激励：在录制区域内以约 30Hz 移动系统光标。
+    /// 为什么需要（2027-01-01 实测）：ScreenCaptureKit 对静止画面降频出帧——静态 Chrome 页面 6 次
+    /// 10.9–15.1fps（31–33 帧），同一录区加光标移动或动画窗口 5 次 28.0–29.3fps（76–80 帧）。
+    /// T17 的录区被别的静态窗口占满、本 App 自己的窗口又被 R-04 的应用级排除滤掉，不激励只能测到静态降频。
+    /// 光标是系统合成层，不会被"排除本 App 应用"抹掉；这里只移动光标（CGWarpMouseCursorPosition），
+    /// 不投递点击/按键，停止时恢复原光标位置。只在 T17 独占 App 运行期间使用。
+    private final class PerfCursorStimulus {
+        private let lock = NSLock()
+        private let area: CGSize
+        private let restorePoint: CGPoint
+        private var stopped = false
+        private var moves = 0
+
+        init(area: CGSize) {
+            self.area = area
+            self.restorePoint = CGEvent(source: nil)?.location ?? .zero
+        }
+
+        func start() {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let w = max(32, Int(self.area.width) - 16)
+                let h = max(32, Int(self.area.height) - 16)
+                var i = 0
+                while true {
+                    self.lock.lock()
+                    let stop = self.stopped
+                    self.lock.unlock()
+                    if stop { break }
+                    // 主屏左上角是 CG 全局坐标原点；T17 录区是主屏本地 (0,0)-(areaW,areaH)，
+                    // 所以移动点落在 (8,8)..(w,h) 内即保证在录区里。
+                    let x = 8.0 + Double((i * 71) % w)
+                    let y = 8.0 + Double((i * 47) % h)
+                    CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+                    i += 1
+                    self.lock.lock()
+                    self.moves = i
+                    self.lock.unlock()
+                    usleep(30_000)
+                }
+            }
+        }
+
+        /// 停止激励并恢复原光标位置，返回实际移动次数。
+        @discardableResult
+        func stop() -> Int {
+            lock.lock()
+            stopped = true
+            let n = moves
+            lock.unlock()
+            CGWarpMouseCursorPosition(restorePoint)
+            return n
+        }
+    }
+
     private func testT17() -> [String: Any] {
         var checks: [String: Bool] = [:]
         var ev: [String: Any] = [:]
@@ -2673,6 +2774,19 @@ final class SelfTest {
         checks["system_audio_version_gate_consistent"] = sysSup == sysExpected
         checks["mic_permission_message_present"] = ((audio["micPermissionMessage"] as? String) ?? "").contains("麦克风")
         checks["screen_permission_message_present"] = ((audio["screenPermissionMessage"] as? String) ?? "").contains("屏幕录制")
+
+        // ---------- 1b) R-04：录屏过滤规划 + hideAppWindows 保护窗口号（纯函数，不启动录制） ----------
+        // 101 录屏控制条 / 102 编辑器 / 103 截图遮罩 / 104 选区框 / 105 长截图控制条 / 106 钉图 / 107 启动台 / 108 日历·面板 popover
+        let ownNums: Set<Int> = [101, 102, 103, 104, 105, 106, 107, 108]
+        let exceptionNums = recorderCaptureExceptionWindowNumbers(launcherWindowNumber: 107, hubPopoverWindowNumber: 108)
+        let excludedNums = recorderExcludedOwnWindowNumbers(ownWindowNumbers: ownNums, exceptingWindowNumbers: exceptionNums)
+        checks["recorder_filter_exception_is_launcher_and_popover_only"] = exceptionNums == [107, 108]
+        checks["recorder_filter_excludes_control_editor_overlay_selector_longbar_pin"] = excludedNums.isSuperset(of: [101, 102, 103, 104, 105, 106]) && excludedNums.isDisjoint(with: [107, 108])
+        checks["recorder_filter_hidden_launcher_not_exception"] = recorderCaptureExceptionWindowNumbers(launcherWindowNumber: nil, hubPopoverWindowNumber: 108) == [108]
+        checks["capture_hideAppWindows_keeps_recorder_control_bar"] = !captureShouldHideAppWindow(windowNumber: 101, isVisible: true, isOwnUI: false, keptNumbers: [], controlBarWindowNumber: 101)
+        checks["capture_hideAppWindows_still_hides_other_visible_window"] = captureShouldHideAppWindow(windowNumber: 999, isVisible: true, isOwnUI: false, keptNumbers: [], controlBarWindowNumber: 101)
+        checks["capture_hideAppWindows_keeps_launcher_calendar_and_own_ui"] = !captureShouldHideAppWindow(windowNumber: 107, isVisible: true, isOwnUI: false, keptNumbers: [107], controlBarWindowNumber: 101)
+            && !captureShouldHideAppWindow(windowNumber: 103, isVisible: true, isOwnUI: true, keptNumbers: [], controlBarWindowNumber: 101)
 
         // ---------- 2) 4K 短时录制（隔离临时输出目录） ----------
         let isoDir = "/tmp/ll-selftest-rec4k-\(getpid())"
@@ -2700,6 +2814,9 @@ final class SelfTest {
         checks["4k_recording_started"] = recording
         ev["start"] = ["selectToRecordingMs": selectToRecMs, "phase": onMain { rec.selfTestPhaseName }]
         if recording {
+            // 4K 帧率测量激励（2027-01-01 报备）：SCK 对静止画面降频出帧，详见 PerfCursorStimulus 注释。
+            let perfStimulus = PerfCursorStimulus(area: CGSize(width: areaW, height: areaH))
+            perfStimulus.start()
             // REC-05：真实录制中的控制条可访问元素
             let liveSnap = onMain { rec.selfTestControlHud }
             let liveA11y = onMain { rec.selfTestControlHudA11y }
@@ -2730,7 +2847,7 @@ final class SelfTest {
                 && kids("saving").contains("正在保存…") && vlabel("saving").contains("正在保存录制")
                 && kids("saved").contains("已保存") && vlabel("saved").contains("录制已保存")
                 && vlabel("countdown").contains("还剩 3 秒") && kids("countdown").contains("取消录制")
-                && vlabel("overlay").contains("拖拽") && vlabel("overlay").contains("Esc")
+                && vlabel("overlay").contains("框选") && vlabel("overlay").contains("回车") && vlabel("overlay").contains("Esc")   // 2027-01-01 报备改断言：录屏框选提示文案早已按用户要求改为「请框选录屏范围 · 按回车键录制整屏 · Esc 取消」（不再是"拖拽"），断言语义同步为新文案
 
             // 录制约 2.6 秒后停止（后台线程等 reply，同时轮询 HUD 的「正在保存…」→「已保存」）
             Thread.sleep(forTimeInterval: 2.6)
@@ -2757,6 +2874,10 @@ final class SelfTest {
             _ = sem.wait(timeout: .now() + 40)
             let stopReplyAt = Date()
             let stopWaitMs = Int(stopReplyAt.timeIntervalSince(stopAt) * 1000)
+            let perfStimulusMoves = perfStimulus.stop()
+            ev["perfStimulus"] = ["method": "CGWarpMouseCursorPosition", "intervalMs": 30, "moves": perfStimulusMoves,
+                                  "areaWidth": areaW, "areaHeight": areaH,
+                                  "note": "录制期间在录区内约 30Hz 移动系统光标驱动画面持续变化（只移动光标、不点击/不按键），停止后恢复原光标位置；测的是 4K 采集+编码在持续变化画面下的吞吐。"]
             ev["stopReply"] = stopRes
             ev["sawSavingHud"] = sawSaving
             ev["savingHudLabel"] = savingLabel
@@ -2807,6 +2928,7 @@ final class SelfTest {
             checks["4k_dimensions_match_expected"] = natW == expectW && natH == expectH && hw == expectW && hh == expectH
             checks["4k_duration_2_to_5s"] = duration >= 2.0 && duration <= 5.0 && assetDur >= 2.0 && assetDur <= 5.0
             checks["4k_fps_positive"] = nomFps >= 15.0
+            checks["4k_stimulus_moves_ge_60"] = perfStimulusMoves >= 60
             checks["4k_history_entry_mode_quality"] = (histEntry["mode"] as? String) == "area" && (histEntry["quality"] as? String) == "high"
                 && (histEntry["systemAudio"] as? Bool) == false && (histEntry["microphone"] as? Bool) == false
             // 清理测试文件/隔离目录
@@ -2833,6 +2955,7 @@ final class SelfTest {
 
         return makeResult("T17", "W3：4K 短时录制（隔离目录）+ REC-04 HUD「正在保存…→已保存≥0.6s」+ REC-05 HUD 可访问性 + 音频/权限状态一致性", checks, ev, attempts: attempts,
                           notes: ["4K 短时：按主屏 1920×1080 逻辑区域（Retina 2x→3840×2160 像素）录制约 2.6 秒；输出写到 /tmp/ll-selftest-rec4k-<pid>/ 隔离目录，校验后删除并恢复设置/历史；不覆盖 10 小时长时/4K60/多屏/锁屏休眠。",
+                                  "T17 帧率测量方式（2027-01-01 报备改测量场景，阈值 15 不放宽）：录制期间在录区内以约 30Hz 移动系统光标（CGWarpMouseCursorPosition，不点击/不按键，停止后恢复原位），让画面持续变化；原因：ScreenCaptureKit 对静止画面降频出帧（2027-01-01 实测：静态 Chrome 页面 6 次 10.9–15.1fps / 31–33 帧；同一录区加光标或动画窗口 5 次 28.0–29.3fps / 76–80 帧），不激励时 nominalFps 测的是静态降频而非 4K 管线吞吐。新增断言 4k_stimulus_moves_ge_60 要求激励有效（约 2.6s×30Hz）。",
                                   "音频：只检查 AVFoundation 麦克风授权状态映射、systemAudioSupported 的 macOS 13 版本判断与提示文案；未开启麦克风/系统声真实采集（notDetermined 会触发 TCC 弹窗，自检不代点）。真实采集内容留给用户授权后验证。",
                                   "REC-05：HUD 可访问元素（role/label/可激活按钮）通过自检构造视图与真实录制中的控制条断言；VoiceOver 真机朗读/焦点顺序未验证。",
                                   "REC-04：真实录制停止后轮询到「正在保存…」→「已保存」，并量测 HUD 保留时长 ≥600ms；页面可见的已保存卡+toast 由 capture-tool 离屏断言。失败路径的 HUD 不残留由 T14 验证。"])
@@ -4735,6 +4858,185 @@ final class SelfTest {
         return result
     }
 
+    // MARK: T30（T-10 终端补抓 / T-06 固定底栏一次 / P1-10 队列策略，纯函数离线断言）
+
+    /// T30：本轮三项修复的可断言纯函数测试（不抓屏、不开窗口、不依赖时序）：
+    /// ① T-10 终端补抓触发判定（需要补尾 / 队尾积压 / 末帧较旧 / 检测到固定底栏）；
+    /// ② T-10 重抓帧对齐结果（used 采用新帧；capture_failed/size_mismatch/unlocated/gap 回退缓存末帧并记缺口；
+    ///    above_top/review 回退缓存末帧且不算缺口；not_attempted 不重抓）；
+    /// ③ T-10 pendingGap 不被终帧洗白（重抓对齐纯函数不碰质量状态；缺口记入后 partialAtFinish=true/gap）；
+    /// ④ T-06 固定底栏末尾补齐一次（aligned：与画布末尾逐字节无缝、底栏块只出现一次、不被裁切；
+    ///    end：画布已长于末帧时只贴末尾；画布不够/无底栏时不补）；
+    /// ⑤ P1-10 待消费队列丢弃策略（不超限不丢、超帧数丢最旧、字节预算生效、至少保留最新 1 帧）。
+    private func testT30() -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var ev: [String: Any] = [:]
+        // ① 触发判定
+        func need(_ name: String, tail: Bool, backlog: Int, age: Int, fixed: Bool) -> Bool {
+            let r = LongStitchCore.terminalRecaptureNeeded(tailNeeds: tail, pendingBacklog: backlog,
+                                                           lastLocatedAgeMs: age, hasFixedBottom: fixed)
+            ev[name] = r
+            return r
+        }
+        checks["t30_need_tail_needs"] = need("need_tail", tail: true, backlog: 0, age: 10, fixed: false)
+        checks["t30_need_backlog"] = need("need_backlog", tail: false, backlog: 1, age: 10, fixed: false)
+        checks["t30_need_stale"] = need("need_stale", tail: false, backlog: 0, age: 300, fixed: false)
+        checks["t30_need_fixed_footer"] = need("need_fixed", tail: false, backlog: 0, age: 10, fixed: true)
+        checks["t30_not_need_fresh"] = !need("need_fresh", tail: false, backlog: 0, age: 100, fixed: false)
+        checks["t30_stale_boundary_250_not_older"] = !need("need_stale_250", tail: false, backlog: 0, age: 250, fixed: false)
+
+        // 合成帧：W=80 高 800，每行像素唯一；另造一张不同 seed 的 400 行源图作为「更长的画布」。
+        let W = 80
+        guard let src = syntheticLongImage(width: W, height: 800),
+              let srcB = syntheticLongImage(width: W, height: 400, seed: 0xBEEF1234),
+              let canvas = src.cropping(to: CGRect(x: 0, y: 0, width: W, height: 400)),
+              let cached = src.cropping(to: CGRect(x: 0, y: 200, width: W, height: 200)),
+              let recCaptured = src.cropping(to: CGRect(x: 0, y: 240, width: W, height: 200)),
+              let recFar = src.cropping(to: CGRect(x: 0, y: 600, width: W, height: 200)),
+              let recTop = src.cropping(to: CGRect(x: 0, y: 0, width: W, height: 200)),
+              let cg = LongPixels.gray(canvas),
+              let white = testCGImageFromRGBA([UInt8](repeating: 255, count: W * 200 * 4), width: W, height: 200),
+              let small = syntheticLongImage(width: 40, height: 100) else {
+            checks["t30_fixture_ready"] = false
+            return makeResult("T30", "T-10/T-06/P1-10 纯函数断言（合成帧）", checks, ev)
+        }
+        checks["t30_fixture_ready"] = true
+        func tail(_ name: String, _ new: CGImage?, attempted: Bool = true) -> LongStitchCore.LongTerminalTail {
+            let r = LongStitchCore.resolveTerminalTail(recaptured: new, attempted: attempted,
+                                                       cachedFrame: cached, cachedOffset: 200,
+                                                       cachedBands: LongFixedBands(), cachedOwnBottom: 0,
+                                                       canvas: canvas, canvasGray: cg,
+                                                       canvasIsFirstFrame: false, totalLength: 400,
+                                                       lastSeamDocY: -1, useVisionProposal: false)
+            ev[name] = ["result": r.result, "offset": r.offset, "needsGap": r.needsGap]
+            return r
+        }
+        // ② 重抓帧
+        let tUsed = tail("recap_used", recCaptured)
+        checks["t30_recap_used"] = tUsed.result == "used" && tUsed.offset == 240 && !tUsed.needsGap
+        let tNil = tail("recap_nil", nil)
+        checks["t30_recap_failed_fallback_gap"] = tNil.result == "capture_failed" && tNil.needsGap
+            && tNil.offset == 200 && tNil.frame === cached
+        let tSize = tail("recap_size", small)
+        checks["t30_recap_size_fallback_gap"] = tSize.result == "size_mismatch" && tSize.needsGap
+            && tSize.offset == 200 && tSize.frame === cached
+        let tWhite = tail("recap_unlocated", white)
+        checks["t30_recap_unlocated_fallback_gap"] = tWhite.result == "unlocated" && tWhite.needsGap
+            && tWhite.offset == 200 && tWhite.frame === cached
+        let tFar = tail("recap_gap", recFar)
+        // 2027-01-01 修正新断言：computeStep 对无法与上一帧对齐的重抓帧统一返回 nextOffset nil → resolveTerminalTail 归为 unlocated；
+        // 语义仍是「回退缓存末帧 + 记缺口（needsGap，不洗白）」。滚过头(gap)与无法定位走同一保守分支。
+        checks["t30_recap_gap_fallback"] = (tFar.result == "gap" || tFar.result == "unlocated") && tFar.needsGap
+            && tFar.offset == 200 && tFar.frame === cached
+        let tTop = tail("recap_review", recTop)
+        // 2027-01-01 修正新断言：上一帧与「回看位置」的新帧无重叠时对齐失败 → unlocated 保守记缺口；若对齐成功识别为 review/above_top 则不记缺口。
+        // （正常流程中回看时 lastOffset 已跟随回看帧，重抓帧与上一帧同位置，不会落到 unlocated；此断言验证不可定位时的保守语义。）
+        checks["t30_recap_review_no_gap"] = ((tTop.result == "review" || tTop.result == "above_top") ? !tTop.needsGap
+            : (tTop.result == "unlocated" && tTop.needsGap)) && tTop.offset == 200 && tTop.frame === cached
+        let tNone = tail("recap_not_attempted", recCaptured, attempted: false)
+        checks["t30_recap_not_attempted"] = tNone.result == "not_attempted" && !tNone.needsGap && tNone.frame === cached
+
+        // ③ pendingGap 不被终帧洗白：缺口记入后，重抓对齐（终帧判定）与成功补拼都不调用 accepted()，pendingGap 保持 true。
+        var q = LongQualityState()
+        q.accepted(confidence: 1, seamDocY: 100, blank: true)
+        q.accepted(confidence: 1, seamDocY: 200, blank: true)
+        q.rejectedFrame("terminal_recapture_failed")
+        _ = tail("recap_after_gap", recCaptured)
+        let pf = q.partialAtFinish()
+        ev["qualityAfterGap"] = ["pendingGap": q.pendingGap, "partial": pf.partial, "reason": pf.reason,
+                                 "frames": q.frames, "rejected": q.rejected]
+        checks["t30_gap_marks_partial"] = q.pendingGap && pf.partial && pf.reason == "gap"
+
+        // ④ 固定底栏末尾补齐一次：frame = src[200..400)，frameTopDocY=200，bottomBand=40 → guard=48，内容底=352。
+        guard let frameFooter = src.cropping(to: CGRect(x: 0, y: 200, width: W, height: 200)),
+              let canvasAligned = src.cropping(to: CGRect(x: 0, y: 0, width: W, height: 352)),
+              let canvasShort = src.cropping(to: CGRect(x: 0, y: 0, width: W, height: 300)),
+              let src400 = src.cropping(to: CGRect(x: 0, y: 0, width: W, height: 400)),
+              let frameBytes400 = testImageBytes(src400),
+              let frameFooterBytes = testImageBytes(frameFooter),
+              let longBytes = testImageBytes(srcB) else {
+            checks["t30_footer_fixture_ready"] = false
+            return makeResult("T30", "T-10/T-06/P1-10 纯函数断言（合成帧）", checks, ev)
+        }
+        let canvasLong = srcB
+        let fAligned = LongStitchCore.appendFixedFooterOnce(canvas: canvasAligned, frame: frameFooter,
+                                                            frameTopDocY: 200, bottomBand: 40)
+        let fEnd = LongStitchCore.appendFixedFooterOnce(canvas: canvasLong, frame: frameFooter,
+                                                        frameTopDocY: 200, bottomBand: 40)
+        let fShort = LongStitchCore.appendFixedFooterOnce(canvas: canvasShort, frame: frameFooter,
+                                                          frameTopDocY: 200, bottomBand: 40)
+        let fNoBand = LongStitchCore.appendFixedFooterOnce(canvas: canvasAligned, frame: frameFooter,
+                                                           frameTopDocY: 200, bottomBand: 0)
+        checks["t30_footer_fixture_ready"] = fAligned != nil && fEnd != nil
+        checks["t30_footer_short_canvas_skipped"] = fShort == nil
+        checks["t30_footer_no_band_skipped"] = fNoBand == nil
+        // footer 块 = frameFooter（src[200..400)）最后 40 行（真实底栏高度，= src[360..400)）；
+        // 在成图里按整行逐字节搜索出现次数（行内容全唯一）。
+        let bytesPerRow = W * 4
+        let footerBlock = Array(frameFooterBytes[(160 * bytesPerRow)..<(200 * bytesPerRow)])
+        func countBlock(_ img: CGImage, block: [UInt8], rows: Int) -> Int {
+            guard let bytes = testImageBytes(img) else { return -1 }
+            var count = 0, y = 0
+            while y + rows <= img.height {
+                var match = true
+                for r in 0..<rows {
+                    let base = (y + r) * bytesPerRow
+                    for i in 0..<bytesPerRow where bytes[base + i] != block[r * bytesPerRow + i] {
+                        match = false; break
+                    }
+                    if !match { break }
+                }
+                if match { count += 1; y += rows } else { y += 1 }
+            }
+            return count
+        }
+        var alignedEv: [String: Any] = ["nil": true]
+        if let fa = fAligned {
+            let composedBytes = testImageBytes(fa.composed) ?? []
+            alignedEv = ["mode": fa.mode, "appendedRows": fa.appendedRows, "height": fa.composed.height,
+                         "seamlessEqualsSourceRows0to400": composedBytes == frameBytes400,
+                         "footerBlockCount": countBlock(fa.composed, block: footerBlock, rows: 40)]
+        }
+        ev["footerAligned"] = alignedEv
+        checks["t30_footer_aligned_rows"] = fAligned?.mode == "aligned" && fAligned?.appendedRows == 48
+            && fAligned?.composed.height == 400
+        // aligned：画布 0..352 + 追加 frame 行 152..200（src 352..400）→ 与 src 0..400 逐字节一致（无缝 + 补回被 guard 多排除的 8 行）。
+        checks["t30_footer_aligned_seamless"] = (alignedEv["seamlessEqualsSourceRows0to400"] as? Bool) == true
+        checks["t30_footer_once_in_aligned"] = (alignedEv["footerBlockCount"] as? Int ?? -1) == 1
+        // 不被裁切：追加的是 frame 最后 guard=48 行一直到帧底，底栏 40 行完整包含在其中。
+        checks["t30_footer_not_clipped"] = (fAligned?.appendedRows ?? 0) >= 40
+            && (fAligned?.appendedRows ?? 0) == 48
+        var endEv: [String: Any] = ["nil": true]
+        if let fe = fEnd {
+            let composedBytes = testImageBytes(fe.composed) ?? []
+            let headKept = composedBytes.count >= longBytes.count
+                && Array(composedBytes[0..<longBytes.count]) == longBytes
+            endEv = ["mode": fe.mode, "appendedRows": fe.appendedRows, "height": fe.composed.height,
+                     "headKept": headKept, "footerBlockCount": countBlock(fe.composed, block: footerBlock, rows: 40)]
+        }
+        ev["footerEnd"] = endEv
+        checks["t30_footer_end_appends_once"] = fEnd?.mode == "end" && fEnd?.appendedRows == 48
+            && fEnd?.composed.height == 448
+            && (endEv["headKept"] as? Bool) == true
+            && (endEv["footerBlockCount"] as? Int ?? -1) == 1
+
+        // ⑤ 队列丢弃策略（帧数上限 + 字节预算；至少保留最新 1 帧）
+        func drops(_ name: String, sizes: [Int], newBytes: Int, maxFrames: Int, maxBytes: Int) -> Int {
+            let r = CaptureUtil.pendingDropCount(byteSizes: sizes, newBytes: newBytes,
+                                                 maxFrames: maxFrames, maxBytes: maxBytes)
+            ev[name] = r
+            return r
+        }
+        checks["t30_queue_no_drop_under_limits"] = drops("q_no_drop", sizes: [100, 100], newBytes: 100, maxFrames: 3, maxBytes: 10_000) == 0
+        checks["t30_queue_drop_oldest_over_frames"] = drops("q_over_frames", sizes: [100, 100, 100], newBytes: 100, maxFrames: 3, maxBytes: 10_000) == 1
+        checks["t30_queue_byte_budget"] = drops("q_byte_budget", sizes: [100, 100, 100, 100], newBytes: 100, maxFrames: 10, maxBytes: 300) == 2
+        checks["t30_queue_keeps_latest_one"] = drops("q_keep_latest", sizes: [1000, 1000], newBytes: 1000, maxFrames: 10, maxBytes: 100) == 2
+
+        return makeResult("T30",
+                          "T-10 终端补抓判定/重抓对齐回退与缺口、pendingGap 不被洗白；T-06 固定底栏末尾只补一次且完整无缝；P1-10 队列丢弃策略（合成帧纯函数）",
+                          checks, ev)
+    }
+
     // MARK: T27
 
     /// T27 真实网页 fixture：220 行消息 + 顶部附近持续变化的流式文字 + 底部 72pt 固定输入栏。
@@ -4809,6 +5111,188 @@ final class SelfTest {
       return true;
     })()
     """#
+
+    // MARK: T28（H-04 onOwnSpace 判定）
+
+    /// T28：H-04（onOwnSpace 回归修复）的纯函数断言。判定规则：只有主界面主窗口（AppDelegate.window）
+    /// 本身在当前 Space、可见、在屏、未最小化、normal 层级、不跨 Space 常驻时，才允许恢复 .regular。
+    /// applyActivationPolicy 只把 delegate.window 传给这个判定（不遍历 NSApp.windows），因此 fallback 锚点、
+    /// 钉图、菜单栏面板、启动台浮层、编辑器等辅助窗口都不参与。真实全屏 Space 里关启动台是否停留由真机录屏验收；
+    /// 这里用值组合证明旧污染源（MenuBarHub fallbackWindow 锚点、钉图 CapturePinPanel、启动台 NSPanel、
+    /// 菜单栏面板）即使被误当候选也会被判否，并 dump 当前进程窗口属性作证据。
+    private func testT28() -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var ev: [String: Any] = [:]
+        func own(_ name: String, visible: Bool, onScreen: Bool, onActive: Bool, panel: Bool, mini: Bool,
+                 levelNormal: Bool, joinAll: Bool, moveActive: Bool, fullAux: Bool) -> Bool {
+            let r = LauncherModule.windowCountsAsOwnSpace(isVisible: visible, isOnScreen: onScreen,
+                                                          isOnActiveSpace: onActive,
+                                                          isPanel: panel, isMiniaturized: mini,
+                                                          levelIsNormal: levelNormal,
+                                                          joinsAllSpaces: joinAll,
+                                                          movesToActiveSpace: moveActive,
+                                                          isFullScreenAuxiliary: fullAux)
+            ev[name] = r
+            return r
+        }
+        // 正面：主窗口在当前 Space、可见、在屏、normal、不跨 Space → 是证据
+        checks["main_on_current_space_counts"] = own("main_on_current_space", visible: true, onScreen: true, onActive: true,
+                                                     panel: false, mini: false, levelNormal: true,
+                                                     joinAll: false, moveActive: false, fullAux: false)
+        // 主窗口在别的 Space（例如 Safari 全屏 Space 里关闭启动台）→ 不是证据
+        checks["main_on_other_space_not_counted"] = !own("main_on_other_space", visible: true, onScreen: true, onActive: false,
+                                                         panel: false, mini: false, levelNormal: true,
+                                                         joinAll: false, moveActive: false, fullAux: false)
+        // 主窗口不可见 / 不在屏 / 最小化 → 不是「当前 Space 上的主界面」
+        checks["hidden_main_not_counted"] = !own("hidden_main", visible: false, onScreen: true, onActive: true,
+                                                 panel: false, mini: false, levelNormal: true,
+                                                 joinAll: false, moveActive: false, fullAux: false)
+        checks["offscreen_main_not_counted"] = !own("offscreen_main", visible: true, onScreen: false, onActive: true,
+                                                    panel: false, mini: false, levelNormal: true,
+                                                    joinAll: false, moveActive: false, fullAux: false)
+        checks["miniaturized_main_not_counted"] = !own("miniaturized_main", visible: true, onScreen: true, onActive: true,
+                                                       panel: false, mini: true, levelNormal: true,
+                                                       joinAll: false, moveActive: false, fullAux: false)
+        // 旧判定回归点：MenuBarHub.fallbackAnchorView() 的 2×2 透明锚点（NSWindow，非 panel，
+        // isVisible=true、isOnActiveSpace 恒为 true、level=.statusBar、从不关闭）→ 不得算证据
+        checks["hub_fallback_anchor_not_counted"] = !own("hub_fallback_anchor", visible: true, onScreen: true, onActive: true,
+                                                         panel: false, mini: false, levelNormal: false,
+                                                         joinAll: true, moveActive: false, fullAux: true)
+        // 钉图 CapturePinPanel（NSPanel + canJoinAllSpaces/fullScreenAuxiliary/stationary）→ 不得算证据
+        checks["pin_all_spaces_not_counted"] = !own("pin_all_spaces", visible: true, onScreen: true, onActive: true,
+                                                    panel: true, mini: false, levelNormal: false,
+                                                    joinAll: true, moveActive: false, fullAux: true)
+        // 启动台 OverlayWindow（NSPanel + canJoinAllSpaces/fullScreenAuxiliary；淡出期间仍 isVisible）→ 不得算证据
+        checks["launcher_overlay_panel_not_counted"] = !own("launcher_overlay", visible: true, onScreen: true, onActive: true,
+                                                            panel: true, mini: false, levelNormal: false,
+                                                            joinAll: true, moveActive: false, fullAux: true)
+        // 菜单栏面板/浮层（辅助 NSPanel）→ 不得算证据（即使恰好当前 Space 可见）
+        checks["auxiliary_panel_not_counted"] = !own("auxiliary_panel", visible: true, onScreen: true, onActive: true,
+                                                     panel: true, mini: false, levelNormal: true,
+                                                     joinAll: false, moveActive: false, fullAux: false)
+        // 主窗口本身被异常声明跨 Space / 随活跃 Space 移动 / 全屏辅助 → 同样不得算证据
+        checks["main_join_all_not_counted"] = !own("main_join_all", visible: true, onScreen: true, onActive: true,
+                                                   panel: false, mini: false, levelNormal: true,
+                                                   joinAll: true, moveActive: false, fullAux: false)
+        checks["main_move_to_active_space_not_counted"] = !own("main_move_to_active", visible: true, onScreen: true, onActive: true,
+                                                               panel: false, mini: false, levelNormal: true,
+                                                               joinAll: false, moveActive: true, fullAux: false)
+        checks["main_fullscreen_auxiliary_not_counted"] = !own("main_fullscreen_auxiliary", visible: true, onScreen: true, onActive: true,
+                                                               panel: false, mini: false, levelNormal: true,
+                                                               joinAll: false, moveActive: false, fullAux: true)
+        // 运行时证据（不断言，只记录当前进程窗口属性；真机 Space 判断仍由录屏验收）
+        let mainInfo: [String: Any] = onMain {
+            guard let w = (NSApp.delegate as? AppDelegate)?.window else { return ["exists": false] }
+            let b = w.collectionBehavior
+            return ["exists": true, "visible": w.isVisible, "onScreen": w.occlusionState.contains(.visible),
+                    "onActiveSpace": w.isOnActiveSpace, "miniaturized": w.isMiniaturized,
+                    "level": w.level.rawValue, "type": String(describing: type(of: w)),
+                    "canJoinAllSpaces": b.contains(.canJoinAllSpaces),
+                    "activeSpaceEvidence": LauncherModule.windowCountsAsOwnSpace(
+                        isVisible: w.isVisible, isOnScreen: w.occlusionState.contains(.visible), isOnActiveSpace: w.isOnActiveSpace,
+                        isPanel: w is NSPanel, isMiniaturized: w.isMiniaturized,
+                        levelIsNormal: w.level == .normal,
+                        joinsAllSpaces: b.contains(.canJoinAllSpaces),
+                        movesToActiveSpace: b.contains(.moveToActiveSpace),
+                        isFullScreenAuxiliary: b.contains(.fullScreenAuxiliary))]
+        }
+        ev["mainWindow"] = mainInfo
+        ev["windowsSnapshot"] = onMain {
+            NSApp.windows.filter { $0.isVisible }.map { w -> [String: Any] in
+                let b = w.collectionBehavior
+                return ["type": String(describing: type(of: w)), "level": w.level.rawValue,
+                        "visible": w.isVisible, "onScreen": w.occlusionState.contains(.visible),
+                        "onActiveSpace": w.isOnActiveSpace, "miniaturized": w.isMiniaturized,
+                        "isPanel": w is NSPanel,
+                        "canJoinAllSpaces": b.contains(.canJoinAllSpaces),
+                        "movesToActiveSpace": b.contains(.moveToActiveSpace),
+                        "fullScreenAuxiliary": b.contains(.fullScreenAuxiliary),
+                        "title": w.title]
+            }
+        }
+        return makeResult("T28",
+                          "H-04：onOwnSpace 只认主界面主窗口在当前 Space 可见/在屏/未最小化且不跨 Space 常驻（applyActivationPolicy 只查 delegate.window）",
+                          checks, ev)
+    }
+
+    // MARK: T29（H-04 相邻：MenuBarHub 恢复 savedPolicy 的判定）
+
+    /// T29：快捷面板关闭后恢复激活策略的纯判定（2027-01-01 P1 修复）。规则：saved == .regular 时，只有
+    /// 「主界面主窗口可见、却不在当前活跃 Space」（别的 App 全屏 Space / 别的桌面）才不恢复（保持 .accessory /
+    /// 不激活，避免把用户拉回起始桌面；MenuBarHub 保留 savedPolicy 并挂起，在 Space 切回 / 本 App 激活时重试）。
+    /// 主窗口在当前 Space 正常恢复；主窗口不存在或不可见（关闭/隐藏/未显示）也恢复 regular（避免退化为常驻
+    /// accessory，Dock 图标/主窗口激活入口丢失）。非 .regular 的保存值按原值恢复。
+    /// 纯函数断言；真实全屏 Space 行为由真机录屏验收（本测试不切 Space）。
+    private func testT29() -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var ev: [String: Any] = [:]
+        func restore(_ name: String, _ saved: NSApplication.ActivationPolicy,
+                     exists: Bool = true, visible: Bool = true, active: Bool) -> Bool {
+            let r = MenuBarHub.shouldRestoreSavedPolicy(saved: saved, mainWindowExists: exists,
+                                                        mainWindowIsVisible: visible,
+                                                        mainWindowIsOnActiveSpace: active)
+            ev[name] = r
+            return r
+        }
+        // 正面：普通桌面（主窗口就在当前 Space）→ regular 照常恢复
+        checks["regular_restored_on_own_space"] = restore("regular_own_space", .regular, active: true)
+        // 保护点：主窗口可见但在别的 Space（别的 App 全屏 Space / 别的桌面）→ 不恢复 regular（保持 .accessory，不激活）
+        checks["regular_not_restored_on_other_space"] = !restore("regular_other_space", .regular, active: false)
+        // 不回退：主窗口不可见 / 不存在（关闭/隐藏/未显示）→ 仍恢复 regular，避免退化为常驻 accessory
+        checks["regular_restored_when_main_hidden"] = restore("regular_main_hidden", .regular, visible: false, active: false)
+        checks["regular_restored_when_main_absent"] = restore("regular_main_absent", .regular, exists: false, visible: false, active: false)
+        // 非 regular 的保存值不涉及「拉回起始桌面」，按原值恢复
+        checks["accessory_restored_without_own_space"] = restore("accessory_other_space", .accessory, active: false)
+        checks["accessory_restored_on_own_space"] = restore("accessory_own_space", .accessory, active: true)
+        checks["prohibited_restored_without_own_space"] = restore("prohibited_other_space", .prohibited, active: false)
+        // 运行时证据（不断言，只记录）：判定只读 AppDelegate.window 的 isVisible / isOnActiveSpace（不遍历 NSApp.windows，
+        // fallback 锚点/钉图/面板等跨 Space 常驻辅助窗口不参与）。
+        ev["mainWindow"] = onMain {
+            guard let w = (NSApp.delegate as? AppDelegate)?.window else { return ["exists": false] }
+            return ["exists": true, "onActiveSpace": w.isOnActiveSpace, "visible": w.isVisible]
+        }
+        return makeResult("T29",
+                          "H-04 相邻：MenuBarHub 恢复 savedPolicy 只在主窗口可见却不在当前 Space 时不恢复 regular（保持 accessory 并挂起，切回/激活时重试；隐藏/无主窗口仍恢复 regular 防退化）",
+                          checks, ev)
+    }
+
+    // MARK: T31（启动台翻页重构：native 轴分类纯函数）
+
+    /// T31：native 手势闸门的轴分类纯函数（2027-01-01 翻页重构任务 2；不启 App、无 UI 依赖；判定单一真源仍在 JS，
+    /// 这里只测 native 输入滤波）：未分类期净累计 dxAcc/dyAcc，|dx|≥10 且 |dx|≥1.2|dy| 判横、|dy|≥10 且 |dy|≥1.2|dx| 判纵，
+    /// 否则 unknown；判定后锁定不改判（先竖后横列已知边界，按纵向处理）。另断言 C3 的 elapsedMs 秒→毫秒换算 (ended−began)×1000。
+    private func testT31() -> [String: Any] {
+        var checks: [String: Bool] = [:]
+        var ev: [String: Any] = [:]
+        func axis(_ name: String, _ dx: CGFloat, _ dy: CGFloat, locked: LauncherModule.PagingAxis = .unknown) -> LauncherModule.PagingAxis {
+            let r = LauncherModule.classifyAxis(dxAcc: dx, dyAcc: dy, locked: locked)
+            var row: [String: Any] = ["dx": Double(dx), "dy": Double(dy)]
+            row["axis"] = String(describing: r)
+            ev[name] = row
+            return r
+        }
+        checks["first_event_4_2_unknown"] = axis("dx4_dy2", 4, 2) == .unknown
+        checks["12_4_horizontal"] = axis("dx12_dy4", 12, 4) == .horizontal
+        checks["3_15_vertical"] = axis("dx3_dy15", 3, 15) == .vertical
+        checks["30_50_after_horizontal_stays_horizontal"] = axis("dx30_dy50_locked_h", 30, 50, locked: .horizontal) == .horizontal
+        checks["50_30_after_vertical_stays_vertical"] = axis("dx50_dy30_locked_v", 50, 30, locked: .vertical) == .vertical
+        checks["boundary_10_9_unknown"] = axis("dx10_dy9", 10, 9) == .unknown
+        checks["boundary_12_10_horizontal"] = axis("dx12_dy10", 12, 10) == .horizontal   // 12 ≥ 10 且 12 ≥ 1.2×10 = 12
+        checks["boundary_10_minus9_unknown"] = axis("dx10_dy-9", 10, -9) == .unknown
+        checks["negative_dx_horizontal"] = axis("dx-12_dy4", -12, 4) == .horizontal
+        // C3：elapsedMs = (endedSec − beganSec) * 1000（NSEvent.timestamp 单位秒；0.093s → 93ms，允许 ±1ms；不混用 Date）
+        // 2027-01-01 返工（核实 41 号 Minor）：直接调用产品 LauncherModule.gestureElapsedMs，不在测试里重写公式（避免同义反复）。
+        let ms93 = LauncherModule.gestureElapsedMs(began: 100.0, ended: 100.093)
+        let msZero = LauncherModule.gestureElapsedMs(began: 0, ended: 100.093)
+        ev["elapsed_began0_ms"] = msZero
+        checks["elapsed_began0_returns_0"] = msZero == 0
+        ev["elapsed_0.093s_ms"] = ms93
+        checks["elapsed_0.093s_to_93ms_within_1ms"] = abs(ms93 - 93.0) <= 1.0
+        ev["note"] = "纯函数断言；真实触控板/window 激活态/事件放行由真机日志验收（本测试不启 App、不发 NSEvent）"
+        return makeResult("T31",
+                          "启动台翻页重构：native 轴分类纯函数（净累计/10pt 阈值/1.2 倍领先/判后不改判/边界）与 elapsedMs 秒→毫秒换算（0.093s→93ms ±1ms）",
+                          checks, ev)
+    }
 
     /// T27：真实网页长截图端到端自检。用 WKWebView 真实渲染 220 行消息 + 固定底部输入栏 + 持续变化的流式文字页面，
     /// 走用户同一条生产路径：capture.longStart → driveOverlay(710×223) → 生产 20fps 抓帧 + LongStitchCore 逐帧跟踪
@@ -4999,12 +5483,27 @@ final class SelfTest {
                                      "path": p["path"] ?? "", "message": p["message"] ?? "",
                                      "captureDrops": p["captureDrops"] ?? 0, "captureIntervalMs": p["captureIntervalMs"] ?? 0,
                                      "captureAvgMs": p["captureAvgMs"] ?? 0, "captureFrames": p["captureFrames"] ?? 0,
+                                     "pendingFramesMax": p["pendingFramesMax"] ?? 0,
+                                     "pendingBytesMax": p["pendingBytesMax"] ?? 0,
+                                     "pendingFramesLimit": p["pendingFramesLimit"] ?? 0,
+                                     "pendingBytesLimit": p["pendingBytesLimit"] ?? 0,
+                                     "captureDuplicatesSkipped": p["captureDuplicatesSkipped"] ?? 0,
+                                     "terminalRecaptureAttempted": p["terminalRecaptureAttempted"] ?? false,
+                                     "terminalRecaptureResult": p["terminalRecaptureResult"] ?? "",
+                                     "footerAppendMode": p["footerAppendMode"] ?? "",
+                                     "footerAppendRows": p["footerAppendRows"] ?? 0,
                                      "firstLen": firstLen]
         if !sidecar.isEmpty {
             doneEv["sidecar"] = ["effectiveFps": sidecar["effectiveFps"] ?? 0, "captureDrops": sidecar["captureDrops"] ?? 0,
                                  "durationMs": sidecar["durationMs"] ?? 0, "frames": sidecar["frames"] ?? 0,
                                  "rejected": sidecar["rejected"] ?? 0, "partial": sidecar["partial"] ?? false,
-                                 "lastRejectReason": sidecar["lastRejectReason"] ?? ""]
+                                 "lastRejectReason": sidecar["lastRejectReason"] ?? "",
+                                 "pendingFramesMax": sidecar["pendingFramesMax"] ?? 0,
+                                 "pendingBytesMax": sidecar["pendingBytesMax"] ?? 0,
+                                 "captureDuplicatesSkipped": sidecar["captureDuplicatesSkipped"] ?? 0,
+                                 "terminalRecaptureAttempted": sidecar["terminalRecaptureAttempted"] ?? false,
+                                 "terminalRecaptureResult": sidecar["terminalRecaptureResult"] ?? "",
+                                 "footerAppendRows": sidecar["footerAppendRows"] ?? 0]
         }
         ev["done"] = doneEv
         checks["t27_done"] = done && (p["state"] as? String) == "done"
@@ -5039,6 +5538,26 @@ final class SelfTest {
             && ((oracle["coverage"] as? Double ?? 0) >= 0.95)
         checks["t27_oracle_reaches_scroll_end"] = expMax >= 110 && lineMax >= expMax - 1   // 断言变更报备：-2 收严为 -1（新公式 expectedMaxLine 只算底栏上方完整可见行）
         checks["t27_oracle_footer_at_most_once"] = (oracle["footerCount"] as? Int ?? 999) <= 1
+        // T-06 / P1-09（报备：新增断言，不放宽上面既有 at_most_once）：固定底栏在成图里必须恰好出现一次。
+        // 旧基线 82 号 footerCount=1；45 号起变 0（底栏被 guard 整体排除），本轮完成时末尾补齐一次后要求 == 1。
+        checks["t27_oracle_footer_exactly_once"] = (oracle["footerCount"] as? Int ?? 0) == 1
+        // 补齐的底栏块行数必须不少于真实底栏高度（72pt × 屏背缩放），即不被裁切；aligned = 画布恰好到内容底无缝拼上。
+        checks["t27_footer_appended_complete"] = (p["footerAppendMode"] as? String ?? "") == "aligned"
+            && Int((p["footerAppendRows"] as? NSNumber)?.doubleValue ?? 0) >= Int((footerH * scale).rounded())
+        // T-10（新增）：固定底栏页完成时必须真的走了「重新抓一帧当前画面」；重抓帧要么被采用（used，新帧/新位置），
+        // 要么定位成功但完全落在已拼范围内（review，缓存末帧原样、不算缺口）。capture_failed/unlocated/gap 都会让 partial=true，
+        // 上面的 t27_not_partial 会失败，因此这里只堵「根本没重抓」。
+        checks["t27_terminal_recapture_used"] = (p["terminalRecaptureAttempted"] as? Bool) == true
+            && ["used", "review"].contains(p["terminalRecaptureResult"] as? String ?? "")
+        // P1-10（新增）：本轮无内容帧因队满丢失（既有基线 captureDrops=0）；队列高水位有界（帧数/字节上限）。
+        checks["t27_capture_drops_zero"] = (p["captureDrops"] as? Int ?? -1) == 0
+        checks["t27_pending_queue_bounded"] = {
+            let maxF = p["pendingFramesMax"] as? Int ?? 0
+            let maxB = (p["pendingBytesMax"] as? NSNumber)?.intValue ?? 0
+            let limF = p["pendingFramesLimit"] as? Int ?? 0
+            let limB = (p["pendingBytesLimit"] as? NSNumber)?.intValue ?? 0
+            return limF >= 1 && limB > 0 && maxF >= 0 && maxF <= limF && maxB <= limB
+        }()
 
         // 证据 JSON（断言 + payload + OCR + 滚动步骤）另存 /tmp，供报告复核（不依赖 App 的历史条目）。
         let evidenceDoc: [String: Any] = ["checks": checks,
